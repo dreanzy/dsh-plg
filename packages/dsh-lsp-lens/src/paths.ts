@@ -1,4 +1,9 @@
-/** 写入类工具名：原生与 dsh-ops 的 PTC 版本都要覆盖。 */
+/**
+ * 写入类工具名：原生与 dsh-ops 的 PTC 版本都要覆盖。
+ *
+ * `ops_*` 只在装了 `dsh-ops` 的 profile 里出现，本机不装时永不命中——别当死码删：
+ * 这是发布出去的能力，删掉会让装了该插件的用户静默失去回灌。
+ */
 export const WRITE_TOOLS: ReadonlySet<string> = new Set([
   'write',
   'edit',
@@ -7,7 +12,7 @@ export const WRITE_TOOLS: ReadonlySet<string> = new Set([
   'ops_replace',
 ])
 
-/** shell 类工具：执行后触发 git 差分（含后台作业）。 */
+/** shell 类工具：执行后触发 git 差分（含后台作业）。`ops_bash` 同 `WRITE_TOOLS` 的 `ops_*`，不可当死码删。 */
 export const SHELL_TOOLS: ReadonlySet<string> = new Set([
   'bash',
   'pwsh',
