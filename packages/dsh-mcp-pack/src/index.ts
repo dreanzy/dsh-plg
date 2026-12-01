@@ -264,7 +264,11 @@ export function apply(ctx: unknown): void {
       const servers: string[] = []
       // policies 与名册段、`mcp_load` 同出一份求值：这里只筛选，不重算。
       for (const [serverName, policy] of view.policies) {
-        // 禁用的行同样要遮蔽：闸门对「禁用 + eager」的行不摘，遮蔽是它唯一的兜底。
+        // 只放过「启用 + eager」：闸门对**其余全部**走 suppress（`gate.ts` 的 run），
+        // 包括「禁用 + eager」——那些行会被摘掉，工具根本不存在。这里的遮蔽是**闸门失败**
+        // 之后的兜底（loader 不可用、suppress 抛错时工具已经注册且没被摘），不是常规路径。
+        // 本机 10 台全是 lazy，可收窄集里没有它们的工具，`deny` 恒空——只有「已挂载却没被
+        // 摘掉」这种异常情形才会真的施加 restriction。别把它当成主要防线。
         if (policy.enabled && policy.mode === 'eager') continue
         servers.push(serverName)
       }
