@@ -2898,7 +2898,7 @@ const RANK_ORDER = {
           ? h('div', { style: S.probeWarn }, '档位不可用：' + (support.reason ? support.reason : '子智能体插件未启用'))
           : null,
         support.subagents !== false && support.restrict === false
-          ? h('div', { style: S.probeFail }, '官方 subagent 工具未被屏蔽（tools.restrict 不可用），模型可能绕过档位直接委派。')
+          ? h('div', { style: S.probeFail }, '官方 subagent 工具未被遮蔽（tools.restrict 不可用），模型可能绕过档位直接委派。')
           : null,
         h(
           'div',

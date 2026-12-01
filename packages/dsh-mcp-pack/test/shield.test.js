@@ -7,7 +7,7 @@ test('按前缀收窄到指定 server', () => {
   assert.deepEqual(deny, ['mcp__a__x'])
 })
 
-test('多个 server 一并罩住，结果有序', () => {
+test('多个 server 一并遮蔽，结果有序', () => {
   const deny = denyNamesFor(['mcp__b__y', 'mcp__a__x'], ['a', 'b'])
   assert.deepEqual(deny, ['mcp__a__x', 'mcp__b__y'])
 })

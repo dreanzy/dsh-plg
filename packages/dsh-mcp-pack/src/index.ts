@@ -165,7 +165,7 @@ export function apply(ctx: unknown): void {
    * 预加载闸门：`dynamic`/`lazy` 的行根本不挂载。
    *
    * 与 `shield.ts` 的分工：闸门让进程压根不起（模型与 `mcp-resources` 都看不到），
-   * 屏蔽只是兜住「已经挂载的全局工具」。两者叠加才是完整的按需语义。
+   * 遮蔽只是兜住「已经挂载的全局工具」。两者叠加才是完整的按需语义。
    */
   const gate = createGate({
     context: { get: (key) => context.get(key), on: (event, listener) => context.on(event, listener), logger: context.logger },
@@ -257,14 +257,14 @@ export function apply(ctx: unknown): void {
     snapshot,
     // 每个 agent 落地后刷新自检快照，省得排查时还要用户手动点开面板。
     onSettled: () => noteRows(),
-    // 按该 agent 的 cwd 求值，返回需要罩住的 server 名（dynamic/lazy 行）。
+    // 按该 agent 的 cwd 求值，返回需要遮蔽的 server 名（dynamic/lazy 行）。
     shieldedServers: async (agent, cwd) => {
       // 用同一份快照：这里以前自己扫一遍 Loader，既重复又漏掉托管行。
       const view = await snapshot.refresh(cwd, agent)
       const servers: string[] = []
       // policies 与名册段、`mcp_load` 同出一份求值：这里只筛选，不重算。
       for (const [serverName, policy] of view.policies) {
-        // 禁用的行同样要罩住：闸门对「禁用 + eager」的行不摘，遮蔽是它唯一的兜底。
+        // 禁用的行同样要遮蔽：闸门对「禁用 + eager」的行不摘，遮蔽是它唯一的兜底。
         if (policy.enabled && policy.mode === 'eager') continue
         servers.push(serverName)
       }

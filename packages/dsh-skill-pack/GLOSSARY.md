@@ -14,6 +14,11 @@ _Avoid_: 条目、skill 条目、开关
 「关」在本插件里同时关掉两条路径：模型侧（从 `available_skills` 目录消失、`skill` 工具拒绝）与用户侧（`/name` 注入被跳过）。遮蔽副本把 `modelInvocable` 与 `userInvocable` 都置为 `false`，两者缺一都算没关掉。
 _Avoid_: 启用、禁用、打开、隐藏（只描述模型侧）
 
+**遮蔽副本（Shadow copy）**:
+某个能力项被关掉时，本插件在**该 Agent 的作用域层**注册一份同名 skill，把 `modelInvocable` 与 `userInvocable` 都置为 `false`，用它顶掉上游那一份——`dsh-skill` 的层序是「agent 层压 global 层」，同名取最近层。
+
+逐名维护，不是整组句柄：名字离开隐藏集才释放，清单变短不触发任何释放。与 `dsh-mcp-pack` 的[遮蔽](../../dsh-mcp-pack/GLOSSARY.md)不是同一套实现——那里是 `tools.restrict` 的掩码，只改可见性、不动定义；这里必须换定义，因为 skill 的开关语义就在定义里。
+_Avoid_: 屏蔽、封条、影子副本
 **副本（Copy）**:
 以一张 pack 为底深拷贝出来的另一张 pack：项级与组级开关逐条复制，之后**与原 pack 再无关联**——改任一边都不影响另一边，删掉原 pack 副本照常存在，反之亦然。缺省名是「原名 + 空格 + 序号」（`前端` → `前端 2` → `前端 3`），不做尾部数字识别。副本不带任何工作区绑定：绑定是目录到 pack 的一对一映射，副本没有目录。
 _Avoid_: 克隆、clone、派生、继承、模板、子 pack
