@@ -250,7 +250,7 @@ function applyMutation(source, mutation) {
  * 恢复用 `finally`：变异中途抛错（编译失败、测试超时）也必须把文件写回去，
  * 否则下一次跑会基于改坏的源码，报一堆看不懂的错。
  */
-async function runGroup(label, mutations, layers, build) {
+async function runGroup(mutations, layers, build) {
   const results = []
   for (const mutation of mutations) {
     const path = join(ROOT, mutation.file)
@@ -306,7 +306,7 @@ let problems = 0
 let total = 0
 for (const [label, mutations, layers, needsBuild] of groups) {
   console.log('== ' + label + ' ==')
-  const results = await runGroup(label, mutations, layers, needsBuild)
+  const results = await runGroup(mutations, layers, needsBuild)
   for (const result of results) {
     total += 1
     if (result.error !== undefined) {

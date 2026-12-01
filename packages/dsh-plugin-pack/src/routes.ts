@@ -11,7 +11,6 @@ import {
   DEFAULT_PACK_NAME,
   type Bindings,
   type Catalog,
-  type Command,
   type GroupRegistry,
   type Pack,
   type PackBook,
@@ -347,7 +346,6 @@ interface BuildInput {
  */
 function buildPluginView(input: BuildInput): PluginView {
   const { loaded, catalog, pending, tools, scope, deps } = input
-  const defaultPack = defaultPackOf(loaded.packs)
   const assignments = loaded.groups.assignments
 
   const names = tryNames(tools, scope)
