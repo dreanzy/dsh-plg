@@ -168,6 +168,39 @@ const SERVER = [
     to: '  // 变异：忽略 profileContext，退回全扫',
   },
   {
+    // 2026-12-01 加安装指纹时引入：删掉这行，每次事件都「先释放、再注册」一遍段与掩码。
+    // 症状不是报错，而是名册段被反复重装、tools/change 自我驱动成重算风暴——
+    // 「删掉不红」正是这条必须进变异表的原因。
+    name: "mcp 落地丢掉安装指纹（每轮重装）",
+    file: "packages/dsh-mcp-pack/src/hooks.ts",
+    from: "    if (previous !== undefined && previous.key === key) return previous",
+    to: "    void previous",
+  },
+  {
+    // 2026-12-01 加 releaseOnce 时引入：删掉记账，同一 disposer 会被调两次。当前宿主
+    // 的 ctx.effect 自带 epoch 守卫所以看不出来，但 dsh-system-prompt 的段落 undo 是
+    // splice(indexOf(reg), 1)——去掉守卫后第二次会删掉同层最后一项。
+    name: "释放器丢掉一次性记账",
+    file: "packages/dsh-pack-core/src/dispose.ts",
+    from: "  if (released.has(dispose)) return undefined",
+    to: "  if (false && released.has(dispose)) return undefined",
+  },
+  {
+    // 读目录失败当成「确定没有」：面板会显示「什么都没装」，真相是读不出来。
+    name: "读目录失败当成「确定没有 profile」",
+    file: "packages/dsh-plugin-pack/src/catalog.ts",
+    from: "  return (error as { code?: string }).code === 'ENOENT'",
+    to: "  return typeof error === 'object'",
+  },
+  {
+    // 2026-12-01 修 mount 的 bind 时引入：把绑定挪回 dispose() 里，每次都是新函数，
+    // `disposeQuietly` 的幂等键失效，宿主撤销函数被调两次。
+    name: "mount 每次 dispose 都重新绑定（去重失效）",
+    file: "packages/dsh-mcp-pack/src/mount.ts",
+    from: "      if (hostDispose !== null) disposeQuietly(hostDispose)",
+    to: "      if (hostDispose !== null) disposeQuietly(hostDispose.bind(null))",
+  },
+  {
     // 对照：改一行不可达的防御分支。不该被任何一层抓住——被抓住说明这条分支
     // 其实可达（认知错了），或者有测试在断言一件没人能触发的事。
     name: '对照：改不可达的防御分支',
