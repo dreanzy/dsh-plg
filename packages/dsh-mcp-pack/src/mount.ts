@@ -63,12 +63,19 @@ export function mountMcpServer(
     { name: face.name, inject: face.inject, apply: face.apply },
     mountConfig(serverName, def),
   )
+  // 绑定必须在**外面**做一次：`disposeQuietly` 的幂等键是收到的函数本体，
+  // 而 `x.dispose.bind(x)` 每求值一次就是新函数——写在 dispose() 里等于每次都绕过去重，
+  // 宿主撤销函数被调两次（`systemPrompt.section` 的 undo 是 splice(indexOf)）。
+  const hostDispose = (() => {
+    const disposable = handle as { dispose?: unknown } | null
+    if (typeof disposable?.dispose !== 'function') return null
+    return (disposable.dispose as () => unknown).bind(handle)
+  })()
   return {
     serverName,
     dispose() {
       // 卸载失败只影响这一次，没有可回滚的状态；异步 rejection 同样要吞掉。
-      const disposable = handle as { dispose?: unknown } | null
-      if (typeof disposable?.dispose === 'function') disposeQuietly(disposable.dispose.bind(handle))
+      if (hostDispose !== null) disposeQuietly(hostDispose)
     },
   }
 }

@@ -48,3 +48,15 @@ test('模块缺 apply 时明确报错', () => {
   const host = { plugin: () => ({}) }
   assert.throws(() => mountMcpServer(host, {}, 'srv', httpDef), /缺少 apply/u)
 })
+
+test('重复 dispose 只转调宿主一次：绑定在构造时做，幂等键才稳定', () => {
+  let disposed = 0
+  const host = { plugin: () => ({ dispose: () => { disposed += 1 } }) }
+  const handle = mountMcpServer(host, { apply: () => {} }, 'srv', httpDef)
+  // 三条出口会碰这个 handle：`index.ts` 的 mounts 循环、`agent/disposed`、插件卸载。
+  // 若在 dispose() 里现 bind，每次都是新函数，去重被绕过。
+  handle.dispose()
+  handle.dispose()
+  handle.dispose()
+  assert.equal(disposed, 1)
+})

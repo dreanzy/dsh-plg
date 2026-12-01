@@ -11,6 +11,8 @@ export { resolveSession, type RouteContext, type SessionResolution } from './ses
 
 export { createReconciler, type Dispose, type Reconciler } from './reconcile.js'
 
+export { releaseOnce } from './dispose.js'
+
 export type { Envelope, ErrorCode } from './protocol.js'
 
 export {

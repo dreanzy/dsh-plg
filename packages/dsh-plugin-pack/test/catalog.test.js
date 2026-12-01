@@ -9,6 +9,7 @@ import {
   catalogPath,
   defaultCatalogFeed,
   fingerprint,
+  profileScanCertain,
   setProfileDirHint,
 } from '../lib/catalog.js'
 
@@ -591,4 +592,14 @@ test('只有一个 profile 时退回全扫与只扫它等价，不报不确定',
     ['pkg-only'],
   )
   assert.equal(catalog.complete, true, '只有一个 profile 时全扫就是它，不该报残缺')
+})
+
+test('读 profiles/ 失败：只有 ENOENT 算「确定没有」，其余都算读不出来', () => {
+  assert.equal(profileScanCertain({ code: 'ENOENT' }), true, '目录不存在 = 真的一个 profile 都没有')
+  for (const code of ['EACCES', 'EPERM', 'EBUSY', 'ENOTDIR', 'EIO']) {
+    assert.equal(profileScanCertain({ code }), false, code + ' 是读不出来，不该当成「确定没有」')
+  }
+  // 没有 code 的错误（例如被包装过的异常）同样按读不出来处理。
+  assert.equal(profileScanCertain(new Error('boom')), false)
+  assert.equal(profileScanCertain(undefined), false)
 })

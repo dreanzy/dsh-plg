@@ -340,6 +340,21 @@ interface ProfileScope {
 }
 
 /**
+ * 读 `profiles/` 失败时，「列表为空」是不是**确定**的答案。
+ *
+ * 判据只有一条：`ENOENT` 表示这个目录根本不存在，那就是「一个 profile 都没有」，可以确定；
+ * 其它错误（EACCES、EBUSY、ENOTDIR、磁盘错误）表示**读不出来**——此时空列表是观察失败
+ * 而不是事实，`certain` 必须为假。它的消费者是 `complete: !truncated && !scan.scopeUncertain`，
+ * 面板据此标残缺，而不是显示「什么都没装」。
+ *
+ * 抽成纯函数是为了可测：`profileDirs` 本身要读 `DSH_HOME`，在共享进程的测试里改环境会串味。
+ */
+export function profileScanCertain(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) return false
+  return (error as { code?: string }).code === 'ENOENT'
+}
+
+/**
  * 找出要扫的 profile 目录。
  *
  * 顺序：`$DSH_PROFILE_DIR`（测试与显式覆盖）→ `profileContext.dir`（宿主权威）
@@ -365,9 +380,11 @@ async function profileDirs(): Promise<ProfileScope> {
   let entries
   try {
     entries = await readdir(root, { withFileTypes: true })
-  } catch {
-    // 一个 profile 都没有：空目录是正确答案，不是不确定。
-    return { dirs: [], certain: true }
+  } catch (error) {
+    // 只有 ENOENT 才是「一个 profile 都没有」。权限、占用、路径不是目录都算**读不出来**：
+    // 那时列表为空并不代表没装任何东西，按空返回会让面板静默少列，而 `certain` 的语义
+    // 正是「我对这个列表有没有把握」。读不出来就是没把握，让 `complete` 跟着为假。
+    return { dirs: [], certain: profileScanCertain(error) }
   }
 
   const dirs: string[] = []
