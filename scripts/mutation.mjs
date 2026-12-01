@@ -7,9 +7,14 @@
  * 测试一条都没红——补完测试之后，用这个脚本量了一遍才敢说「下次能抓住」。
  *
  * 用法：
- *   node scripts/mutation.mjs          跑全部
- *   node scripts/mutation.mjs client   只跑客户端那组
- *   node scripts/mutation.mjs server   只跑服务端那组
+ *   node scripts/mutation.mjs              跑全部
+ *   node scripts/mutation.mjs client       只跑客户端那组
+ *   node scripts/mutation.mjs server       只跑服务端那组
+ *   node scripts/mutation.mjs server --no-e2e
+ *                                          服务端但不跑 e2e（约 2 分钟，可当日常检查）
+ *
+ * 每条变异默认都跑它那一组的全部层。有一条只由 e2e 守护（下面标了 `requiresE2e`），
+ * `--no-e2e` 时跳过它并明确打印——静默跳过会让「全抓」变成一个假结论。
  *
  * 每个变异：改文件 → 跑指定层 → 恢复。**恢复在 finally 里**，中途失败也不会留下
  * 改坏的文件。服务端变异要先 `tsc`，因为 e2e 与单测跑的是 `lib/` 产物。
@@ -163,6 +168,9 @@ const SERVER = [
     // 抓住它的是 e2e：单测里 profileDirs() 读的是假目录，验不到 profileContext
     // 是否真的注入到了插件进程。
     name: '目录退回扫全部 profile',
+    // 单测里 `profileDirs()` 读的是假目录，验不到 profileContext 是否真的注入到了插件
+    // 进程；能抓住它的只有 e2e。`--no-e2e` 时跳过这一条，不当作「漏网」。
+    requiresE2e: true,
     file: 'packages/dsh-plugin-pack/src/catalog.ts',
     from: '  if (profileDirHint !== null && (await isProfileDir(profileDirHint))) {\n    return { dirs: [profileDirHint], certain: true }\n  }',
     to: '  // 变异：忽略 profileContext，退回全扫',
@@ -253,6 +261,11 @@ function applyMutation(source, mutation) {
 async function runGroup(mutations, layers, build) {
   const results = []
   for (const mutation of mutations) {
+    // 只由 e2e 守护的变异在这一层没有观察者：记成跳过，不计入「漏网」。
+    if (mutation.requiresE2e === true && !layers.some((layer) => layer.name === 'e2e')) {
+      results.push({ name: mutation.name, skipped: '只由 e2e 守护' })
+      continue
+    }
     const path = join(ROOT, mutation.file)
     const original = readFileSync(path, 'utf8')
     const mutated = applyMutation(original, mutation)
@@ -292,10 +305,13 @@ async function runGroup(mutations, layers, build) {
   return results
 }
 
-const which = process.argv[2]
+const args = process.argv.slice(2)
+const noE2e = args.includes('--no-e2e')
+const which = args.find((arg) => arg === 'client' || arg === 'server')
+const serverLayers = noE2e ? SERVER_LAYERS.filter((layer) => layer.name !== 'e2e') : SERVER_LAYERS
 const groups = []
 if (which === undefined || which === 'client') groups.push(['客户端', CLIENT, CLIENT_LAYERS, 'client'])
-if (which === undefined || which === 'server') groups.push(['服务端', SERVER, SERVER_LAYERS, 'server'])
+if (which === undefined || which === 'server') groups.push(['服务端', SERVER, serverLayers, 'server'])
 
 if (groups.length === 0) {
   console.error('用法：node scripts/mutation.mjs [client|server]')
@@ -308,6 +324,10 @@ for (const [label, mutations, layers, needsBuild] of groups) {
   console.log('== ' + label + ' ==')
   const results = await runGroup(mutations, layers, needsBuild)
   for (const result of results) {
+    if (result.skipped !== undefined) {
+      console.log('· 跳过 ' + result.name + '（' + result.skipped + '）')
+      continue
+    }
     total += 1
     if (result.error !== undefined) {
       problems += 1
