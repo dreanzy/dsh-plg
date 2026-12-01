@@ -46,7 +46,8 @@
   ],
   "sideEffects": false,
   "engines": {
-    "node": ">=22"
+    "node": ">=22",
+    "dsh": ">=0.2.2-rc.1 <0.2.3-0"
   },
   "dsh": {
     "bundle": {

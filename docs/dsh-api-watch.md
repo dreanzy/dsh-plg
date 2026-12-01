@@ -145,6 +145,19 @@
 - 判据：开 `LSP_LENS_DEBUG`，读一个受支持文件后看候选池是否收到该路径
 - 退役：宿主把这个字段写进类型声明并导出，本地改为直接引用
 
+## fragile
+
+### tools-view-restrictable
+
+- 包：`@deepseek-ai/dsh-tools`
+- 依赖面：`tools.view(scope)` 的返回值里的 `restrictableNames`（TS 声明为 private，实现挂在 prototype 上）
+- 位置：`packages/dsh-mcp-pack/src/hooks.ts:64`（`denyFor`）
+- 起始版本：0.2.2-rc.1
+- 为什么：`restrict({ deny })` 只能写「可收窄集」里的名字，而可收窄集只能从 `view` 读。`view` 是 TS private、宿主随时可以像 `schemas()` 一样删掉——`0.2.3-alpha.3` 就已经删了。删后 `denyFor` 静默返回空数组：被遮蔽的 server 其工具重新对模型可见，日志一行没有。防它的是 `engines.dsh` 上界（ADR-0019），不是探测。
+- 判据：在装机宿主上确认 `dsh-tools/lib/types/index.d.ts` 仍导出 `view`，或 `lib/index.js` 的 prototype 上仍有 `view(scope)`，且其返回值仍含 `restrictableNames`；同时确认 `package.json` 的 dsh 版本仍落在 `>=0.2.2-rc.1 <0.2.3-0` 内。
+- 退役：改用 `0.2.3` 那代 API（`visible(scope)` / `names(scope).restrictable`）并把 `engines.dsh` 上界抬过 `0.2.3` 之后，本条删除。
+
+
 ## blocked
 
 当前无条目。
