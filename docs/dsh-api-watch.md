@@ -158,6 +158,67 @@
 - 退役：改用 `0.2.3` 那代 API（`visible(scope)` / `names(scope).restrictable`）并把 `engines.dsh` 上界抬过 `0.2.3` 之后，本条删除。
 
 
+### agent-created-serial-dispatch
+
+- 包：`@deepseek-ai/dsh-agent`（派发）/ `@deepseek-ai/dsh-agent-loop`（发布时机）
+- 依赖面：`agent/created` 是 **serial** 派发，监听器被逐个 `await`；任一监听器抛错会让**会话创建失败**
+- 位置：`packages/dsh-mcp-pack/src/hooks.ts`（`onCreated`）、`packages/dsh-skill-pack/src/hooks.ts:414`、`packages/dsh-plugin-pack/src/hooks.ts:19`
+- 起始版本：0.2.2-rc.5（本机实测）
+- 为什么：三个包的 `onCreated` 都挂在会话创建路径上。派发语义从 serial 改成 parallel 不会让任何测试变红，只会让「降级」变成「偶发创建失败」。详见 `packages/dsh-mcp-pack/docs/host-pitfalls.md` 与 `packages/dsh-skill-pack/docs/host-pitfalls.md` 的对应节。
+- 判据：确认 `dsh-agent` 的派发实现仍逐个 `await` 监听器，且失败会冒泡到 `agents.create`；grep 宿主的 `serial(` 与 `"agent/created"` 调用点。
+- 退役：宿主公开「创建期监听器失败只记录、不影响创建」的契约后，本条删除。
+
+### internal-import-receiver
+
+- 包：`@deepseek-ai/dsh-loader`
+- 依赖面：`loader.internal.import(name, baseUrl)` 是 private API，且**必须保住接收者**（`call(internal, …)`）
+- 位置：`packages/dsh-mcp-pack/src/adapter.ts:30-31`
+- 起始版本：0.2.2-rc.5（本机实测）
+- 为什么：`internal` 是宿主内部对象，不在任何公开类型里。它改名或被删时 `probeAdapters` 会报错降级（有 warning，不静默），但按档位指定模型的委派能力会整体消失。详见 `packages/dsh-mcp-pack/docs/host-pitfalls.md` 的「`loader.internal.import` 必须保住接收者」。
+- 判据：在装机宿主上确认 `loader.internal.import` 仍是函数，且脱离接收者调用会抛错（说明依赖 `this`）。
+- 退役：上游导出公开的模块解析入口后，本条删除。
+
+### prompt-section-unique-per-layer
+
+- 包：`@deepseek-ai/dsh-system-prompt`
+- 依赖面：`systemPrompt.section(spec)` 在**同一层内禁止同名重复注册**；空文本的段在渲染阶段被丢弃；`replacement` 省略时宿主自动生成「上一版不再适用」的通知
+- 位置：`packages/dsh-mcp-pack/src/hooks.ts`（名册段）、`packages/dsh-model-pack/src/hooks.ts`（委派段与团队段）
+- 起始版本：0.2.2-rc.5（本机实测）
+- 为什么：mcp 用「作用域层同名段」顶掉上游那一份，整个机制成立的前提就是同层唯一 + 空文本被丢。宿主若改成「同层允许重复、后注册胜出」或「空文本也渲染」，遮蔽就失效或留下空段。详见 `packages/dsh-mcp-pack/docs/host-pitfalls.md` 的「`systemPrompt.section()` 在同一层内禁止同名重复注册」。
+- 判据：确认宿主注册时对同层同名仍抛错（而非静默覆盖）；确认 `renderPrompt` 仍跳过 `text.length === 0` 的段。
+- 退役：宿主提供「按 agent 过滤段」的公开能力后，本条与遮蔽段机制一并删除。
+
+### skills-register-cache-invalidation
+
+- 包：`@deepseek-ai/dsh-skill`
+- 依赖面：`skills.register()` 会让 `skills.get()` 的缓存失效；同层同名 **first-wins**，后来者只告警并得到 no-op disposer
+- 位置：`packages/dsh-skill-pack/src/hooks.ts`（`registerShadows` 与 `verifyShadows`）
+- 起始版本：0.2.2-rc.5（本机实测）
+- 为什么：遮蔽副本的每条路径都建立在「注册即生效、读回要重查」上；若宿主改成缓存不失效，`verifyShadows` 的复验会读到旧值，「关不掉」变成静默失败。first-wins 决定「必须先释放旧副本再注册新的」这一顺序。详见 `packages/dsh-skill-pack/docs/host-pitfalls.md`。
+- 判据：确认 `register` 之后 `get`/`snapshot` 能读到新注册的那一份；确认同层重名返回的 disposer 是 no-op 且有 warning。
+- 退役：宿主提供带版本号的注册/读取契约后，本条删除。
+
+### tools-face-definitions-schemas
+
+- 包：`@deepseek-ai/dsh-tools`
+- 依赖面：`tools.definitions(scope)` 与 `tools.schemas(scope)` 是两档**不同**的读取面，本仓库按前者的 `name`、后者的 `name` 分别取可限制名单
+- 位置：`packages/dsh-plugin-pack/src/routes.ts:285`、`:298`；`packages/dsh-plugin-pack/src/hooks.ts:424`、`:509`
+- 起始版本：0.2.2-rc.5（本机实测）
+- 为什么：两档各自可能抛错或缺失，本仓库对它们分别兜底。上游在 `0.2.3-alpha.3` 已删除 `schemas()`，届时后者恒抛、探测退化为单档——有 warning，不静默，但「可限制名单」会变短。与 `tools-view-restrictable` 是同一类问题的两个面。
+- 判据：确认两个方法仍在 `dsh-tools` 的公开类型或 prototype 上，且返回项仍含 `name`。
+- 退役：随 `tools-view-restrictable` 一起，改用 `0.2.3` 那代 API 后删除。
+
+### agents-service-not-ready-at-apply
+
+- 包：`@deepseek-ai/dsh-agent`
+- 依赖面：`ctx.get('agents')` 在插件 `apply` 阶段常常返回 `undefined`，必须用 `ctx.inject(['agents'], …)` 等就绪
+- 位置：`packages/dsh-mcp-pack/src/index.ts`（`context.inject(['agents'], …)`）、`packages/dsh-mcp-pack/src/hooks.ts`（`bootstrap`）
+- 起始版本：0.2.2-rc.5（本机实测）
+- 为什么：恢复的会话不会再收到 `agent/created`，补施加只能靠 `agents.list()`。同步 `get` 拿到 `undefined` 时若直接 `return`，补施加整段静默跳过——插件装上了但老会话没有工具。详见 `packages/dsh-mcp-pack/docs/host-pitfalls.md` 的「`ctx.get('agents')` 在 apply 时可能未就绪」。
+- 判据：确认 `ctx.inject` 的回调在服务就绪后才跑；确认 `agents.list()` 能枚举当前全部活跃 agent。
+- 退役：宿主保证 `apply` 阶段所有声明依赖的服务已就绪后，本条删除。
+
+
 ## blocked
 
 当前无条目。
