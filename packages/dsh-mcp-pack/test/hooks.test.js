@@ -66,6 +66,38 @@ function fakeAgent(id, cwd, sections) {
   }
 }
 
+
+/** 带 tools 服务的 agent：`view(scope)` 返回当前可收窄名，`restrict` 记下每轮 deny。 */
+function fakeToolAgent(id, cwd, sections, { restrictable, restricts }) {
+  return {
+    id,
+    session: { header: { cwd } },
+    ctx: {
+      get: (key) => {
+        if (key === 'systemPrompt') {
+          return {
+            getSectionOrder: () => 3100,
+            section: (spec) => {
+              sections.push(spec)
+              return () => { spec.__disposed = true }
+            },
+          }
+        }
+        if (key === 'tools') {
+          return {
+            view: () => ({ restrictableNames: restrictable }),
+            restrict: ({ deny }) => {
+              restricts.push([...deny])
+              return () => {}
+            },
+          }
+        }
+        return undefined
+      },
+    },
+  }
+}
+
 const scan = () => ({ rows: [], complete: true, warnings: [] })
 
 test('agent/created 在该 agent 的 ctx 上注册名册段', async () => {
@@ -82,7 +114,7 @@ test('agent/created 在该 agent 的 ctx 上注册名册段', async () => {
   hooks.dispose()
 })
 
-test('重复 created 释放旧段', async () => {
+test('重复 created 同计划不重装：段仍只有一份，也没有旧段可释放', async () => {
   const evented = fakeEventContext()
   const hooks = installHooks({ context: evented.context, pool: fakePool().pool, scan, shieldedServers: async () => [] })
   const sections = []
@@ -91,8 +123,31 @@ test('重复 created 释放旧段', async () => {
   await new Promise((resolve) => setTimeout(resolve, 30))
   await evented.emit('agent/created', { agent })
   await new Promise((resolve) => setTimeout(resolve, 30))
-  assert.equal(sections.length, 2)
-  assert.equal(sections[0].__disposed, true)
+  // 安装指纹相同 ⇒ 这一轮什么都不装。重装会叠加一层新注册，而旧层的 disposer
+  // 已经不在手里；段与新掩码共用同一条「先释放再施加」的路径，所以「不装」比「重装」稳。
+  assert.equal(sections.length, 1)
+  assert.equal(sections[0].__disposed, undefined)
+  hooks.dispose()
+})
+
+test('工具表晚到：tools/change 之后补上掩码，且同指纹只补一次', async () => {
+  const evented = fakeEventContext()
+  const hooks = installHooks({ context: evented.context, pool: fakePool().pool, scan, shieldedServers: async () => ['s1'] })
+  const sections = []
+  const restricts = []
+  /** 可收窄名是「工具表」本身：先空，再补上，模拟 mcp-client 异步连上。 */
+  const restrictable = []
+  const agent = fakeToolAgent('a1', 'D:/proj', sections, { restrictable, restricts })
+  await evented.emit('agent/created', { agent })
+  await new Promise((resolve) => setTimeout(resolve, 30))
+  assert.deepEqual(restricts, [], '工具表为空时没有名字可遮蔽，这轮不该施加空掩码')
+  restrictable.push('mcp__s1__search')
+  await evented.emit('tools/change', {})
+  await new Promise((resolve) => setTimeout(resolve, 300))
+  assert.deepEqual(restricts, [['mcp__s1__search']], '工具表就绪后应补上掩码')
+  await evented.emit('tools/change', {})
+  await new Promise((resolve) => setTimeout(resolve, 300))
+  assert.equal(restricts.length, 1, '结论没变就不该重复施加')
   hooks.dispose()
 })
 

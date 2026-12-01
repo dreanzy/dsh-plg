@@ -54,7 +54,7 @@ function toolsOf(agent: AgentLike): { view?: unknown; restrict?: unknown } | nul
 }
 
 /**
- * 该 agent 这一轮要罩住的工具名：按全局工具表里可限制的名字算 deny。
+ * 该 agent 这一轮要遮蔽的工具名：按全局工具表里可限制的名字算 deny。
  *
  * scope 传 agent 本体：dsh-scope 按对象身份索引，传 ctx 或替身都查不到 agent 层。
  */
@@ -87,6 +87,15 @@ export interface AgentScope {
   sectionError: string | null
   /** 段这一刻是否已注册上。释放由 `reconcile.ts` 记账，这里只留诊断。 */
   readonly hasSection: boolean
+  /**
+   * 本轮的安装指纹：要遮蔽的 server 名 + 要 deny 的工具名。
+   *
+   * 落地前先比它，相同就不重装。没有指纹时每次事件都会「先释放、再注册」，而
+   * `mcp-client` 是异步连上之后才注册工具的——落地时机与工具表就绪不同步，只能靠
+   * 一次 1500 ms 的定时器赌。指纹让「工具表变了但结论没变」的落地变成 no-op，
+   * 于是订阅 `tools/change` 变得便宜（见 `onToolsChange`）。
+   */
+  readonly key: string
 }
 
 export interface HookDeps {
@@ -106,9 +115,9 @@ export interface HookDeps {
    */
   readonly snapshot?: ScopeSnapshot
   /**
-   * 该 agent 在当前工作区里要罩住的 server 名（`dynamic`/`lazy` 行）。
+   * 该 agent 在当前工作区里要遮蔽的 server 名（`dynamic`/`lazy` 行）。
    *
-   * 返回空数组表示不罩任何东西（例如全是 `eager`）。抛错时按空处理并只 warn。
+   * 返回空数组表示不遮蔽任何东西（例如全是 `eager`）。抛错时按空处理并只 warn。
    */
   readonly shieldedServers: (agent: unknown, cwd: string) => Promise<readonly string[]>
 }
@@ -166,6 +175,8 @@ export function installHooks(deps: HookDeps): Hooks {
   // WeakMap 不可枚举，但自检需要「现在有哪些 agent 落了地」，所以并行维护一份按 id 的索引。
   const byId = new Map<string, AgentScope>()
   const offs: Array<() => void> = []
+  /** `tools/change` 的去抖句柄；`null` 表示没有待处理的一轮。 */
+  let toolsChangeTimer: ReturnType<typeof setTimeout> | null = null
   /**
    * 同一 agent 的装配记账：串行、先释放后落地、失败退回无资源。
    *
@@ -181,14 +192,27 @@ export function installHooks(deps: HookDeps): Hooks {
     const inventory = createInventoryState(snapshot, cwd, agent)
     await inventory.refresh()
 
-    // 罩住全局层的那一份：`mcp-client` 挂的工具对模型隐藏，进程照旧。
+    // 遮蔽全局层的那一份：`mcp-client` 挂的工具对模型隐藏，进程照旧。
     // 这两步都要 await，而落地必须同步，所以先在 build 之外算完。
+    let shielded: readonly string[] = []
+    try {
+      shielded = await deps.shieldedServers(agent, cwd)
+    } catch (error) {
+      deps.context.logger.warn(`dsh-mcp-pack: 求值 ${agent.id} 要遮蔽的 server 失败：${String(error)}`)
+    }
     let deny: readonly string[] = []
     try {
-      deny = denyFor(agent, await deps.shieldedServers(agent, cwd))
+      deny = denyFor(agent, shielded)
     } catch (error) {
-      deps.context.logger.warn(`dsh-mcp-pack: 为 ${agent.id} 罩住 MCP 工具失败：${String(error)}`)
+      deps.context.logger.warn(`dsh-mcp-pack: 为 ${agent.id} 计算遮蔽工具失败：${String(error)}`)
     }
+
+    // 计划没变就跳过：这层判断留在调用方，`reconcile` 只管落地（与另外两个包同形）。
+    // `JSON.stringify` 而不是 `join(',')`：工具名与 server 名都可能含分隔符，
+    // `['a,b']` 与 `['a','b']` 的 join 结果相同，计划变更会被误判成没变。
+    const key = JSON.stringify([shielded, deny])
+    const previous = scopes.get(agent as object) ?? byId.get(agent.id)
+    if (previous !== undefined && previous.key === key) return previous
 
     let sectionError: string | null = null
     let hasSection = false
@@ -228,12 +252,12 @@ export function installHooks(deps: HookDeps): Hooks {
           const tools = toolsOf(agent)
           const restrict = tools?.restrict
           if (tools !== null && typeof restrict === 'function') {
-            // deny 已在 build 之前算好（那时旧罩子还生效），这里只落地。
+            // deny 已在 build 之前算好（那时旧遮蔽层还生效），这里只落地。
             const disposer = restrict.call(tools, { deny })
             if (typeof disposer === 'function') disposeRestrict = disposer as () => void
           }
         } catch (error) {
-          deps.context.logger.warn(`dsh-mcp-pack: 为 ${agent.id} 罩住 MCP 工具失败：${String(error)}`)
+          deps.context.logger.warn(`dsh-mcp-pack: 为 ${agent.id} 遮蔽 MCP 工具失败：${String(error)}`)
         }
       }
 
@@ -254,7 +278,7 @@ export function installHooks(deps: HookDeps): Hooks {
     // 落地没成（排队期间被销毁，或被更新的一轮顶掉）：不推进记录，下次事件再试。
     if (!ok) return null
 
-    const scope: AgentScope = { agent, cwd, inventory, sectionError, hasSection }
+    const scope: AgentScope = { agent, cwd, inventory, sectionError, hasSection, key }
     scopes.set(agent as object, scope)
     byId.set(agent.id, scope)
     try {
@@ -263,6 +287,36 @@ export function installHooks(deps: HookDeps): Hooks {
       // 自检刷新失败不影响落地。
     }
     return scope
+  }
+
+  /**
+   * 工具表变化后补一次重算。
+   *
+   * `mcp-client` 是异步连上之后才注册工具的，`agent/created` 那一刻全局工具表常常还是
+   * 空的——此时 `restrict({ deny })` 没有名字可遮蔽（实测：那时 `restrictableNames` 为空）。
+   * 原先靠一次 1500 ms 的定时器赌「连接已完成」：慢连接（远程 server）下那一轮仍为空，
+   * 此后没有事件再触发，掩码就再也不生效。改成订阅 + 去抖：
+   *
+   * - 去抖 200 ms：`tools/change` 是**全局未过滤**通知，本插件自己调 `restrict` 也会收到，
+   *   逐个落地会变成一场自我驱动的重算风暴；合并成一次。
+   * - 指纹在 `reconcileOnce` 里挡住结论未变的落地：订阅变便宜的前提是「同计划不重装」，
+   *   否则每次注册都释放再注册一遍名册段。
+   */
+  const onToolsChange = (): void => {
+    if (toolsChangeTimer !== null) return
+    toolsChangeTimer = setTimeout(() => {
+      toolsChangeTimer = null
+      for (const scope of [...byId.values()]) {
+        void reconcileOnce(scope.agent, scope.cwd).catch((error) => {
+          deps.context.logger.warn(
+            `dsh-mcp-pack: 工具表变化后重算失败（agent=${scope.agent.id}）：${String(error)}`,
+          )
+        })
+      }
+    }, 200)
+    if (typeof toolsChangeTimer === 'object' && typeof toolsChangeTimer.unref === 'function') {
+      toolsChangeTimer.unref()
+    }
   }
 
   const onCreated = async (payload: unknown): Promise<void> => {
@@ -276,20 +330,6 @@ export function installHooks(deps: HookDeps): Hooks {
       } catch (error) {
         // 绝不抛：这个监听器在会话创建路径上。
         deps.context.logger.warn(`dsh-mcp-pack: 为 ${agent.id} 落地工作区策略失败：${String(error)}`)
-      }
-      /**
-       * `mcp-client` 是异步连上之后才注册工具的，而 `agent/created` 那一刻全局工具表
-       * 常常还是空的——此时 `restrict({ deny })` 没有名字可罩。所以补一次重算：
-       * 只补一次，不订阅 `tools/change`（那会让每次注册都触发一轮重算）。
-       */
-      const retry = setTimeout(() => {
-        if (!scopes.has(agent as object)) return
-        void reconcileOnce(agent, cwd).catch((error) => {
-          deps.context.logger.warn(`dsh-mcp-pack: 延迟罩住失败（agent=${agent.id}）：${String(error)}`)
-        })
-      }, 1500)
-      if (typeof retry === 'object' && typeof (retry as { unref?: () => void }).unref === 'function') {
-        (retry as { unref: () => void }).unref()
       }
     } catch (error) {
       // 双保险：整条监听器在会话创建路径上，任何意外都不许冒泡。
@@ -318,12 +358,18 @@ export function installHooks(deps: HookDeps): Hooks {
   try {
     offs.push(deps.context.on('agent/created', onCreated as never))
     offs.push(deps.context.on('agent/disposed', onDisposed as never))
+    // 工具表晚于 agent 就绪：tools/change 是补上掩码的唯一时机（见 onToolsChange）。
+    offs.push(deps.context.on('tools/change', onToolsChange as never))
   } catch (error) {
     deps.context.logger.warn(`dsh-mcp-pack: 订阅宿主事件失败：${String(error)}`)
   }
 
   return {
     dispose() {
+      if (toolsChangeTimer !== null) {
+        clearTimeout(toolsChangeTimer)
+        toolsChangeTimer = null
+      }
       for (const off of offs) {
         try {
           off()
@@ -332,6 +378,10 @@ export function installHooks(deps: HookDeps): Hooks {
         }
       }
       offs.length = 0
+      // 记账也要清：宿主卸载插件时 ctx 会兜底释放注册，但那不等于「本插件还记着谁」
+      // 该留到下次挂载。scopes 是 WeakMap，键随 agent 对象被回收，不用清。
+      for (const id of [...byId.keys()]) reconciler.release(id)
+      byId.clear()
     },
     async bootstrap() {
       const agents = deps.context.get('agents') as { list?: () => readonly unknown[] } | undefined
