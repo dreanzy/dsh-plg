@@ -1,0 +1,55 @@
+{
+  "name": "@dreanzy/dsh-tui-opencode-usage",
+  "version": "0.1.0",
+  "private": true,
+  "description": "在 dsh-tui 底栏常显 opencode-go 订阅用量：三个窗口的已用百分比与峰谷档。",
+  "keywords": [
+    "dsh",
+    "dsh-tui",
+    "dsh-plugin",
+    "opencode",
+    "usage"
+  ],
+  "license": "MIT",
+  "author": "dreanzy <dreanzy@outlook.com>",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/dreanzy/dsh-plg.git",
+    "directory": "packages/dsh-tui-opencode-usage"
+  },
+  "bugs": {
+    "url": "https://github.com/dreanzy/dsh-plg/issues"
+  },
+  "type": "module",
+  "main": "./lib/index.js",
+  "exports": {
+    ".": {
+      "types": "./lib/index.d.ts",
+      "import": "./lib/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib",
+    "cordis.patch.yml"
+  ],
+  "sideEffects": false,
+  "engines": {
+    "node": ">=22"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "tsc -p tsconfig.json && node --test --test-isolation=none test/",
+    "prepare": "tsc -p tsconfig.json"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.0.0"
+  }
+}

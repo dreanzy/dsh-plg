@@ -1,0 +1,6 @@
+# opencode-go 订阅用量：底栏两段（峰谷档 + 三个窗口的已用百分比）。
+- insert:
+    - id: opencode-usage
+      name: '@dreanzy/dsh-tui-opencode-usage'
+      inject: [tuiStatus, sessionProjections]
+      config: {}
