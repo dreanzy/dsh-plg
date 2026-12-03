@@ -24,6 +24,10 @@ _Avoid_: 配置、补丁文件、override
 一组 bundle 按序组成的运行配置，位于 `$DSH_HOME/profiles/<name>`。层序：`bundles` → profile 的 patch → `$DSH_HOME/cordis.patch.yml` → `--patch`。
 _Avoid_: 环境、实例、配置集
 
+**命令（Slash command）**:
+用户在交互界面上以 `/name [输入]` 直接驱动的操作，经 DSH 命令注册表分发，不产生模型消息。作用单位是接收它的 agent。
+_Avoid_: 指令、快捷指令、CLI 命令
+
 ## 仓库约定
 
 **工作区（Workspace）**:
@@ -35,8 +39,12 @@ _Avoid_: 项目、工程、仓库
 _Avoid_: 工作区列表、最近工作区、置顶目录
 
 **会话目录（Session cwd）**:
-会话**此刻**的工作目录。权威值在 `workingDirectory` 投影里，`header.cwd` 只是会话创建时的快照；`cd` 与切换工作区都只改投影。读快照会让清单、绑定与开关停在旧目录。
+会话**此刻**的工作目录，取值在 `workingDirectory` 投影里，`cd` 只改它。
 _Avoid_: 当前路径、工作目录（会与「工作区」混用）、投影值
+
+**工作区路径（Workspace path）**:
+会话所属工作区的那份路径，取 `header.cwd`，创建后不变。pack 绑定、能力项开关与工作区清单都按它求值，不随 `cd` 漂移。
+_Avoid_: 当前目录、cwd、工作目录
 
 **Pack（分包）**:
 一张具名的策略表，只含覆盖决定，不含成员清单。工作区只绑一个 pack，不再逐项开关 skill、插件或 MCP 行。四个领域各有一套 pack 名册，互不可见。
@@ -45,6 +53,14 @@ _Avoid_: 方案、scheme、配置集、预设
 **Default pack**:
 id 固定为 `default` 的 pack，不可删除、不可改名，但内容可编辑。工作区未绑定、或绑定的 pack 已不存在时用它，它承接了原来的全局层。
 _Avoid_: 全局层、默认配置、兜底方案
+
+**绑定命令（Bind command）**:
+把某个领域的工作区绑定改到指定 pack 的命令，四个领域各一条。它只改绑定，不改 pack 内容。
+_Avoid_: pack 命令、切换命令
+
+**选择面板（Question panel）**:
+命令向用户要一个结构化答案时弹出的那层，答案经 DSH 问答服务回传。取消即中止整条命令，且不落盘。
+_Avoid_: 弹窗、列表菜单、下拉框
 
 **层（Layer）**:
 决定取值的一级来源。本仓库只有两级：工作区绑定的 pack 与 default pack，后者在最底。
