@@ -46,6 +46,18 @@ _Avoid_: 当前路径、工作目录（会与「工作区」混用）、投影�
 会话所属工作区的那份路径，取 `header.cwd`，创建后不变。pack 绑定、能力项开关与工作区清单都按它求值，不随 `cd` 漂移。
 _Avoid_: 当前目录、cwd、工作目录
 
+**Space Pack**:
+合并后的单一插件包：四个域同住一条 entry、同一个版本、同装同卸（见 [ADR-0023](./docs/adr/0023-merge-four-packs-into-space-pack.md)）。它既是包名，也是用户可见的产品名。
+_Avoid_: 伞包、全家桶、四合一、四个 pack 的合集
+
+**域（Domain）**:
+Space Pack 内被管理对象各自的边界：模型、技能、MCP、插件。名册、求值链、配置与启停都以域为单位；域内那张具名策略表仍叫 pack，不叫域。
+_Avoid_: 模块、子系统、分区、pack（会把域与域内的表混成同一个东西）
+
+**域开关（Domain switch）**:
+按域关掉它对这个进程的**生效面**：命令、提示词段、工具与拦截。关闭不等于卸载——名册与配置留在原处，重开即恢复；HTTP 路由属于**配置面**，不随开关撤销，因此关闭的域仍在设置页可读可改，只是不生效。
+_Avoid_: 禁用插件、卸载、隐藏
+
 **Pack（分包）**:
 一张具名的策略表，只含覆盖决定，不含成员清单。工作区只绑一个 pack，不再逐项开关 skill、插件或 MCP 行。四个领域各有一套 pack 名册，互不可见。
 _Avoid_: 方案、scheme、配置集、预设
@@ -99,7 +111,7 @@ _Avoid_: 全量清单、可用项、已安装列表
 _Avoid_: 多入口包、伞包
 
 **共享核心（Shared core）**:
-插件包之间不互相依赖；共用的服务端骨架抽成 `@dreanzy/dsh-pack-core`，仍然各自发版。源码里的 `workspace:^` 只是 pnpm 的链接写法：`scripts/release.mjs` 在发布前把它换成真实 semver，发完换回——`workspace:` 协议本身不会被发布出去。边界见 [ADR-0007](./docs/adr/0007-shared-core-package.md)。
+`dsh-space-pack` 内的 `src/core/`：四域共用的服务端骨架（会话目录、装配记账、求值链、名册框架、草稿操作、落盘规则、路由注册骨架）。合并前它是一份独立发布的 `@dreanzy/dsh-pack-core`，现已内联（[ADR-0023](./docs/adr/0023-merge-four-packs-into-space-pack.md)）；收什么、不收什么的边界仍按 [ADR-0007](./docs/adr/0007-shared-core-package.md)。
 _Avoid_: 共享内核、公共库、工具包
 
 **名册框架（Roster framework）**:

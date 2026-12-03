@@ -2,6 +2,8 @@
 
 ## Contexts
 
+- [dsh-space-pack](./packages/dsh-space-pack): 合并后的单一插件包，四个域（模型、技能、MCP、插件）住在同一条 entry 里；域内术语沿用下面四份，正在随 B2 收口迁入本包目录
+
 - [仓库全局](./GLOSSARY.md): DSH 装配语义、三个 manager 共有的作用域词汇，以及仓库组织约定
 - [dsh-skill-pack](./packages/dsh-skill-pack/GLOSSARY.md): 按工作区绑定 pack 来控制 skill 可见性的领域词汇
 - [dsh-plugin-pack](./packages/dsh-plugin-pack/GLOSSARY.md): 按工作区停用插件（工具 + 提示词段）的领域词汇
