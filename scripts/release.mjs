@@ -58,7 +58,9 @@ const assumeYes = args.includes('--yes')
 const only = args.filter((a) => !a.startsWith('-'))
 
 /** 仓库里所有可发布的包，按目录名。 */
-const ALL = ['dsh-pack-core', 'dsh-plugin-pack', 'dsh-mcp-pack', 'dsh-skill-pack', 'dsh-model-pack']
+// 合并后的形态：Space Pack 是唯一要发的新包；四个旧包与 core 保留目录一个版本周期，
+// 只 deprecate、不再发新版本（见 ADR-0023）。
+const ALL = ['dsh-space-pack', 'dsh-pack-core', 'dsh-plugin-pack', 'dsh-mcp-pack', 'dsh-skill-pack', 'dsh-model-pack']
 
 /** 能否交互：非 TTY 或 --yes 时一律不询问。 */
 const interactive = process.stdin.isTTY === true && !assumeYes

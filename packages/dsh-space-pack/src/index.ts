@@ -1,0 +1,139 @@
+/**
+ * Space Pack：四个域的装配入口。
+ *
+ * 一条 entry 装四个域，整包同装同卸。域内部的装配逻辑留在各自目录；这里只做三件
+ * 事：读域开关、按开关把四个域装配起来、注册域开关自己的读写路由。
+ *
+ * 路由与开关的分工（见 ADR-0023）：
+ * - 四个域自己的 `/api/*-pack/*` 始终注册——它们是**配置面**，关掉的域仍要能配。
+ * - 域开关的读写住在 `/api/space-pack/{settings,apply}`，它必须在四域都关掉时仍可用，
+ *   否则关掉之后就再也打不开了。
+ */
+
+import { readFetchFace, registerRoutes, resolveSession, type Envelope } from './core/index.js'
+import type { DomainOptions } from './domain.js'
+import * as mcp from './domains/mcp/index.js'
+import * as model from './domains/model/index.js'
+import * as plugin from './domains/plugin/index.js'
+import * as skill from './domains/skill/index.js'
+import { createGate } from './gate.js'
+import { DOMAIN_IDS, type DomainId } from './settings.js'
+import { summarize } from './summary.js'
+
+/** 插件名，同时是 bundle patch 的 entry id。 */
+export const name = 'space-pack'
+
+/** 四个域硬依赖的并集：缺一个，对应的域自己降级，不拖垮整包装配。 */
+export const inject = ['skills', 'agents', 'tools', 'loader'] as const
+
+/** 只属于本包的入口：域开关。宿主按完整 pathname 匹配，`/api` 前缀不能省。 */
+const ROUTES = {
+  settings: '/api/space-pack/settings',
+  apply: '/api/space-pack/apply',
+  state: '/api/space-pack/state',
+} as const
+
+interface SpaceContext {
+  get(name: string): unknown
+  inject(names: readonly string[], callback: () => void): unknown
+  effect(callback: () => () => void): unknown
+  logger: { info(message: string): void; warn(message: string): void }
+}
+
+function badRequest(message: string): Envelope<unknown> {
+  return { ok: false, error: { code: 'bad-request', message } }
+}
+
+/** 域句柄的最小面：按当前开关重新落地。 */
+interface DomainHandle {
+  reapply(): Promise<void>
+}
+
+export function apply(ctx: unknown): void {
+  const context = ctx as SpaceContext
+  const gate = createGate()
+  for (const warning of gate.warnings()) context.logger.warn(`${name}: ${warning}`)
+
+  const enabled = (id: DomainId) => (): boolean => gate.enabled(id)
+  const options: Record<DomainId, DomainOptions> = {
+    model: { enabled: enabled('model') },
+    skill: { enabled: enabled('skill') },
+    mcp: { enabled: enabled('mcp') },
+    plugin: { enabled: enabled('plugin') },
+  }
+
+  const handles: DomainHandle[] = [
+    model.apply(context, options.model),
+    skill.apply(context, options.skill),
+    mcp.apply(context, options.mcp),
+    plugin.apply(context, options.plugin),
+  ]
+
+  /** 开关变了之后按同样的顺序重新落地。一个域失败不影响其余。 */
+  const reapplyAll = async (): Promise<void> => {
+    for (const handle of handles) {
+      try {
+        await handle.reapply()
+      } catch (error) {
+        context.logger.warn(`${name}: 重新落地失败：${String(error)}`)
+      }
+    }
+  }
+
+  context.inject(['connection'], () => {
+    const face = readFetchFace(context)
+    if (face === null) {
+      context.logger.warn(`${name}: connection 服务在册但没有 fetch.register，域开关路由未注册`)
+      return
+    }
+    const dispose = registerRoutes(
+      face,
+      ROUTES,
+      {
+        settings: async () => {
+          // 每次读都重读盘：设置文件可能被手工改过，缓存只服务装配那一刻。
+          gate.refresh()
+          return {
+            ok: true,
+            value: { settings: gate.settings(), warnings: [...gate.warnings()] },
+          } satisfies Envelope<unknown>
+        },
+        state: async (body) => {
+          const sessionId = body === null || typeof body['sessionId'] !== 'string' ? '' : body['sessionId']
+          if (sessionId === '') return badRequest('需要 sessionId')
+          const resolved = await resolveSession(
+            { get: (key) => context.get(key), logger: context.logger, label: name },
+            sessionId,
+          )
+          if (resolved === null) {
+            return { ok: false, error: { code: 'unknown-session', message: '未知会话：' + sessionId } } satisfies Envelope<unknown>
+          }
+          const domains = await summarize(resolved.cwd, (id) => gate.enabled(id))
+          return { ok: true, value: { domains, settings: gate.settings() } } satisfies Envelope<unknown>
+        },
+        apply: async (body) => {
+          const raw = body === null ? null : body['domains']
+          if (raw !== null && raw !== undefined && (typeof raw !== 'object' || Array.isArray(raw))) {
+            return badRequest('domains 必须是对象')
+          }
+          const patch: Partial<Record<DomainId, boolean>> = {}
+          for (const id of DOMAIN_IDS) {
+            if (raw === null || raw === undefined) continue
+            const value = (raw as Record<string, unknown>)[id]
+            if (value === undefined) continue
+            if (typeof value !== 'boolean') return badRequest(`domains.${id} 必须是布尔值`)
+            patch[id] = value
+          }
+          const result = await gate.set(patch)
+          if (result.warnings.length > 0) return badRequest(result.warnings.join('；'))
+          await reapplyAll()
+          return { ok: true, value: { settings: result.settings } } satisfies Envelope<unknown>
+        },
+      },
+      (path, error) => context.logger.warn(`${name}: 注册路由失败（${path}）：${String(error)}`),
+    )
+    context.effect(() => dispose)
+  })
+
+  context.logger.info(`${name}: applied（四域 + 域开关）`)
+}

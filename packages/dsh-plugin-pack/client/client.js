@@ -1,7 +1,7 @@
 /**
  * 由 scripts/build-client.mjs 生成，不要手改。
  * 源码：packages/dsh-plugin-pack/client/prelude.js + scripts/client-shared/panel-base.js
- *      + 协议层（包的 client/protocol.js 或共享的 panel-protocol.js）+ packages/dsh-plugin-pack/client/panel.js
+ *      + 协议层 + packages/dsh-plugin-pack/client/panel.js
  */
 window.__ModuleLoader__.load({
   id: '@dreanzy/dsh-plugin-pack',

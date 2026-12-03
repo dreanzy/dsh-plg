@@ -66,8 +66,38 @@ const CLIENT_LAYERS = [
   },
 ]
 
+/**
+ * Space Pack 的测试必须按域分段跑。
+ *
+ * 四个域合进一个包里之后，同一进程的 `DSH_HOME` 会被前一个域的用例改掉，
+ * 后一个域里「无参路径落在 DSH_HOME 下」的断言就会对着别人的临时目录判——单进程跑
+ * 整目录会得到假红或假绿（见 ADR-0023「后果」）。分段跑与包自己的 test 脚本一致。
+ */
+const SPACE_SEGMENTS = [
+  'test/settings.test.js',
+  'test/gate.test.js',
+  'test/summary.test.js',
+  'test/core/',
+  'test/domains/model/',
+  'test/domains/skill/',
+  'test/domains/mcp/',
+  'test/domains/plugin/',
+]
+
 const SERVER_LAYERS = [
-  { name: '单测', run: (pkg) => run('node', ['--test', '--test-isolation=none', 'test/'], join(ROOT, 'packages', pkg)) },
+  {
+    name: '单测',
+    run: async (pkg) => {
+      if (pkg !== 'dsh-space-pack') {
+        return run('node', ['--test', '--test-isolation=none', 'test/'], join(ROOT, 'packages', pkg))
+      }
+      for (const segment of SPACE_SEGMENTS) {
+        const code = await run('node', ['--test', '--test-isolation=none', segment], join(ROOT, 'packages', pkg))
+        if (code !== 0) return code
+      }
+      return 0
+    },
+  },
   { name: 'e2e', run: () => run('node', ['scripts/e2e.mjs'], ROOT) },
 ]
 
@@ -127,6 +157,20 @@ const CLIENT = [
 
 /** 服务端变异：求值链与显示态。 */
 const SERVER = [
+  {
+    // 域开关读了但没用：所有域永远"开着"。关闭域就成了纯装饰。
+    name: '域开关被忽略（gate 恒开）',
+    file: 'packages/dsh-space-pack/src/gate.ts',
+    from: '      return current.settings.domains[id]',
+    to: '      return true',
+  },
+  {
+    // 关闭的域仍注册名册段：模型继续看得到本不该出现的服务器。
+    name: '关闭的 MCP 域仍注册名册段',
+    file: 'packages/dsh-space-pack/src/domains/mcp/hooks.ts',
+    from: "      if (typeof section === 'function' && isEnabled()) {",
+    to: "      if (typeof section === 'function') {",
+  },
   {
     // 2026-11-17 实测故障：服务端 30 分钟空闲超时回收 session，此后每个请求都
     // 返回 404 `Session not found`。SDK 不清 `_sessionId`、不触发 `onclose`，

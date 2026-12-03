@@ -32,7 +32,8 @@ const PROFILE = 'e2e-verify'
  * stderr 里，表现是「进程起来了但端口不通」。3300 不在任何保留段内。
  */
 const PORT = 3300
-const PACKAGES = ['dsh-pack-core', 'dsh-skill-pack', 'dsh-plugin-pack', 'dsh-mcp-pack', 'dsh-model-pack', 'dsh-lsp-lens']
+// 合并后只装 Space Pack：四域的路由与命令都由它提供，旧四包不再进 profile。
+const PACKAGES = ['dsh-space-pack', 'dsh-lsp-lens']
 
 const log = []
 const check = (name, cond, detail) => log.push({ name, pass: !!cond, detail: cond ? undefined : detail })
@@ -261,6 +262,15 @@ async function main() {
 
     const authRes = await fetch(`http://127.0.0.1:${PORT}/?token=${token}`, { redirect: 'manual' })
     const cookie = (authRes.headers.getSetCookie?.() ?? []).map((c) => c.split(';')[0]).join('; ')
+
+    // 客户端入口：只有 manifest 里声明了 `dsh.client` 的包才会被编进 \`__DSH_BOOT__\`。
+    // 2026-12-03 漏过一次：产物、路由、命令全在，设置页与 chip 就是不出现，而没有任何
+    // 一层报错——单测、check-panels、e2e 全绿。这条断言盯的是「装上了但没被加载」。
+    {
+      const page = await fetch(`http://127.0.0.1:${PORT}/`, { headers: cookie === '' ? {} : { cookie } })
+      const html = await page.text()
+      check('space: 客户端入口进了 boot 图', html.includes('dsh-space-pack'), html.length)
+    }
 
     const post = async (path, body) => {
       const res = await fetch(`http://127.0.0.1:${PORT}${path}`, {
@@ -718,6 +728,31 @@ async function main() {
         check(pkg + ': 超长名字未落盘', !JSON.stringify(after.json).includes(longName))
       }
     }
+
+    // ---------- 域开关（ADR-0023） ----------
+    //
+    // 验两件事：开关能读写；关闭的是**生效面**而不是配置面——关掉技能域之后，
+    // 它自己的 /api/skill-pack/global 仍要读得出原策略，否则「关掉再改配置」这条路断了。
+    {
+      const before = await post('/api/space-pack/settings', {})
+      check('space: 域开关默认全开', before.json.value?.settings?.domains?.skill === true, before.json.value?.settings?.domains)
+
+      const off = await post('/api/space-pack/apply', { domains: { skill: false } })
+      check('space: 关掉技能域成功', off.json.ok === true, off.json)
+
+      const after = await post('/api/space-pack/settings', {})
+      check('space: 技能域已标记关闭', after.json.value?.settings?.domains?.skill === false, after.json.value?.settings?.domains)
+
+      const readable = await post('/api/skill-pack/global', {})
+      check('space: 关闭的域路由仍可读（配置面不随开关撤销）', readable.json.ok === true, readable.json.error)
+
+      const stateRes = await post('/api/space-pack/state', {})
+      check('space: 聚合读缺 sessionId 回 bad-request', stateRes.json.error?.code === 'bad-request', stateRes.json)
+
+      const back = await post('/api/space-pack/apply', { domains: { skill: true } })
+      check('space: 重新打开技能域成功', back.json.ok === true, back.json)
+    }
+
   } finally {
     // 服务进程的 cwd 就是 workspace：Windows 下 cwd 被占着时目录删不掉（EBUSY）。
     // 必须杀整棵树并等它真的退，见 `killTree`。

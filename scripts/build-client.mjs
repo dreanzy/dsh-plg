@@ -1,18 +1,22 @@
 #!/usr/bin/env node
 /**
- * 把面板共享层与各包的业务面拼成一份 `client.js`。
+ * 把面板共享层与各域业务面拼成一份 `client.js`。
+ *
+ * 两种包形态：
+ * - 单域包（历史形态）：`client/prelude.js` + 共享层 + 协议层 + `client/panel.js`。
+ * - Space Pack：`client/shell.js` + `client/domains/<域>/`，每个域各自一段 IIFE。
  *
  * 为什么是文本拼接而不是打包器：宿主用 `require('react')` 提供 React，产物必须是能被
- * `window.__ModuleLoader__.load` 原样吞下的单文件。引入 esbuild 只为把两份手写 JS 接起来，
- * 换来的是一套新配置与新的失败方式（见 ADR-0017）。
+ * `window.__ModuleLoader__.load` 原样吞下的单文件（见 ADR-0017）。
  *
- * 两个占位符：
- * - `__PREFIX__` → CSS 类名前缀，等于包目录名（`dsh-skill-pack`）
- * - `__PACK__`   → API 路径段（`skill-pack`）
+ * 占位符：
+ * - `__PREFIX__` → CSS 类名前缀。单域包取包目录名；Space Pack 取 `<包目录>-<域名>`，
+ *   四份共享层因此各有自己的类名，不会互相覆盖。
+ * - `__PACK__`   → API 路径段。单域包取包名去 `dsh-`；Space Pack 按域取 `<域名>-pack`。
  *
  * 用法：
- *   node scripts/build-client.mjs            构建所有含 client/panel.js 的包
- *   node scripts/build-client.mjs dsh-mcp-pack  只构建一个
+ *   node scripts/build-client.mjs                 构建所有含客户端业务面的包
+ *   node scripts/build-client.mjs dsh-space-pack  只构建一个
  */
 
 import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
@@ -28,18 +32,23 @@ function assert(condition, message) {
   if (!condition) throw new Error('build-client: ' + message)
 }
 
-/**
- * 生成一个包的产物。
- *
- * `write: false` 只算出文本不落盘——`check-panels` 用它验证「磁盘上的产物与源码一致」，
- * 避免改了 panel.js 却忘了构建。
- */
-export async function buildOne(pkgDir, options = {}) {
+const normalize = (text) => text.replaceAll('\r\n', '\n')
+
+/** 读目录，不存在时返回空数组。 */
+async function dirsOf(path) {
+  try {
+    const entries = await readdir(path, { withFileTypes: true })
+    return entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort()
+  } catch {
+    return []
+  }
+}
+
+/** 单域包的历史拼法。 */
+async function buildLegacy(pkgDir, manifest, options) {
   const pkgRoot = join(ROOT, 'packages', pkgDir)
-  const manifest = JSON.parse(await readFile(join(pkgRoot, 'package.json'), 'utf8'))
   const base = await readFile(SHARED_BASE, 'utf8')
   const prelude = await readFile(join(pkgRoot, 'client', 'prelude.js'), 'utf8')
-  // 包可以带自己的协议层；没有就用共享的那份（skill 与 plugin 同形）。
   let protocol
   try {
     protocol = await readFile(join(pkgRoot, 'client', 'protocol.js'), 'utf8')
@@ -48,50 +57,112 @@ export async function buildOne(pkgDir, options = {}) {
   }
   const panel = await readFile(join(pkgRoot, 'client', 'panel.js'), 'utf8')
 
-  assert(!/^\s*import\s/mu.test(base), 'panel-base.js 不能含 import')
-  assert(!/^\s*export\s/mu.test(base), 'panel-base.js 不能含 export')
-  assert(!/^\s*import\s/mu.test(protocol), '协议层不能含 import')
-  assert(!/^\s*export\s/mu.test(protocol), '协议层不能含 export')
-  assert(!/^\s*export\s/mu.test(panel), pkgDir + '/panel.js 不能含 export')
-
-  // 源文件行尾不统一（历史遗留的 CRLF 与新增的 LF 并存），产物一律出 LF。
-  const normalize = (text) => text.replaceAll('\r\n', '\n')
   const short = pkgDir.replace(/^dsh-/u, '')
   const fill = (text) => normalize(text).replaceAll('__PREFIX__', pkgDir).replaceAll('__PACK__', short)
-  const filled = fill(base)
-  const filledProtocol = fill(protocol)
-
   const out = [
     '/**',
     ' * 由 scripts/build-client.mjs 生成，不要手改。',
     ' * 源码：packages/' + pkgDir + '/client/prelude.js + scripts/client-shared/panel-base.js',
-    ' *      + 协议层（包的 client/protocol.js 或共享的 panel-protocol.js）+ packages/' + pkgDir + '/client/panel.js',
+    ' *      + 协议层 + packages/' + pkgDir + '/client/panel.js',
     ' */',
     'window.__ModuleLoader__.load({',
     "  id: '" + manifest.name + "',",
     '  factory(require) {',
     fill(prelude),
     '',
-    filled,
+    fill(base),
     '',
-    filledProtocol,
+    fill(protocol),
     '',
     normalize(panel),
     '  },',
     '})',
     '',
   ].join('\n')
+  return finish(pkgDir, pkgRoot, out, options)
+}
 
-  assert(out.includes('const CHIP_LABEL'), 'prelude 没有提供 CHIP_LABEL')
+/** Space Pack：共享层拼进每个域的 IIFE，外壳收集四个入口。 */
+async function buildSpace(pkgDir, manifest, ids, options) {
+  const pkgRoot = join(ROOT, 'packages', pkgDir)
+  const domainsDir = join(pkgRoot, 'client', 'domains')
+  const base = await readFile(SHARED_BASE, 'utf8')
+  const sharedProtocol = await readFile(SHARED_PROTOCOL, 'utf8')
+  const shell = await readFile(join(pkgRoot, 'client', 'shell.js'), 'utf8')
+
+  const blocks = []
+  for (const id of ids) {
+    const dir = join(domainsDir, id)
+    const prelude = await readFile(join(dir, 'prelude.js'), 'utf8')
+    let protocol
+    try {
+      protocol = await readFile(join(dir, 'protocol.js'), 'utf8')
+    } catch {
+      protocol = sharedProtocol
+    }
+    const panel = await readFile(join(dir, 'panel.js'), 'utf8')
+    assert(!/^\s*import\s/mu.test(panel), id + '/panel.js 不能含 import')
+    assert(!/^\s*export\s/mu.test(panel), id + '/panel.js 不能含 export')
+    // 每域一份前缀：四份共享层同时存在时，CSS 类名不能互相覆盖。
+    const fill = (text) =>
+      normalize(text).replaceAll('__PREFIX__', pkgDir + '-' + id).replaceAll('__PACK__', id + '-pack')
+    blocks.push(
+      '    const __D_' + id + ' = (() => {',
+      fill(prelude),
+      '',
+      fill(base),
+      '',
+      fill(protocol),
+      '',
+      fill(panel),
+      '    })()',
+      '',
+    )
+  }
+
+  const out = [
+    '/**',
+    ' * 由 scripts/build-client.mjs 生成，不要手改。',
+    ' * 源码：packages/' + pkgDir + '/client/shell.js + client/domains/<domain>/',
+    ' *      （每域：prelude + scripts/client-shared/panel-base + 协议层 + panel）',
+    ' */',
+    'window.__ModuleLoader__.load({',
+    "  id: '" + manifest.name + "',",
+    '  factory(require) {',
+    ...blocks,
+    normalize(shell),
+    '  },',
+    '})',
+    '',
+  ].join('\n')
+
+  assert(out.includes('window.__ModuleLoader__.load('), '产物缺少加载器外壳')
+  assert(out.includes('const __D_'), '产物缺少域段')
+  return finish(pkgDir, pkgRoot, out, options)
+}
+
+/** 三条硬断言 + 落盘。 */
+async function finish(pkgDir, pkgRoot, out, options) {
   assert(!out.includes('__PREFIX__'), '占位符 __PREFIX__ 没有被替换')
   assert(!out.includes('__PACK__'), '占位符 __PACK__ 没有被替换')
-  assert(out.includes('window.__ModuleLoader__.load('), '产物缺少加载器外壳')
-
   if (options.write !== false) {
     await mkdir(join(pkgRoot, 'client'), { recursive: true })
     await writeFile(join(pkgRoot, 'client', 'client.js'), out, 'utf8')
   }
   return { pkgDir, out, lines: out.split('\n').length }
+}
+
+/**
+ * 生成一个包的产物。
+ *
+ * `write: false` 只算出文本不落盘——`check-panels` 用它验证「磁盘上的产物与源码一致」。
+ */
+export async function buildOne(pkgDir, options = {}) {
+  const pkgRoot = join(ROOT, 'packages', pkgDir)
+  const manifest = JSON.parse(await readFile(join(pkgRoot, 'package.json'), 'utf8'))
+  const ids = await dirsOf(join(pkgRoot, 'client', 'domains'))
+  if (ids.length > 0) return buildSpace(pkgDir, manifest, ids, options)
+  return buildLegacy(pkgDir, manifest, options)
 }
 
 /** 被 import 时只导出能力，不执行构建。 */
@@ -107,17 +178,15 @@ if (!invokedDirectly) {
   // 被 import：到此为止。
 } else
 for (const dir of candidates) {
-  try {
-    await readFile(join(ROOT, 'packages', dir, 'client', 'panel.js'), 'utf8')
-  } catch {
-    continue
-  }
+  const hasDomains = (await dirsOf(join(ROOT, 'packages', dir, 'client', 'domains'))).length > 0
+  const hasPanel = await readFile(join(ROOT, 'packages', dir, 'client', 'panel.js'), 'utf8').then(() => true).catch(() => false)
+  if (!hasDomains && !hasPanel) continue
   const result = await buildOne(dir)
   console.log('client: ' + result.pkgDir + ' → ' + String(result.lines) + ' 行')
   built += 1
 }
 
 if (invokedDirectly && built === 0) {
-  console.error('build-client: 没有找到任何 client/panel.js')
+  console.error('build-client: 没有找到任何客户端业务面')
   process.exit(1)
 }

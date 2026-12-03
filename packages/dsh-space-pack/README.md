@@ -1,0 +1,78 @@
+# @dreanzy/dsh-space-pack
+
+把**模型、技能、MCP、插件**四个域的 pack 策略装进一个插件：一个设置页分区、一枚输入栏 chip、四条绑定命令。
+
+合并前它们是四个独立的包（`dsh-model-pack` / `dsh-skill-pack` / `dsh-mcp-pack` / `dsh-plugin-pack`）。四个包做的是同一件事的四个切面——按工作区把某个领域的可见性交给一张具名策略表。装齐之后设置页侧栏有四行、输入栏有四枚 chip，于是合成一个。决定与取舍见仓库的 [ADR-0023](../../docs/adr/0023-merge-four-packs-into-space-pack.md)。
+
+## 三个词
+
+- **Space Pack**：本包。一条 entry、一个版本、同装同卸。
+- **域（domain）**：模型、技能、MCP、插件四者之一。名册、求值链、配置与启停都以域为单位。
+- **pack**：域内那张具名策略表，按工作区绑定。四个域各有一套 pack 名册，互不可见。
+
+## 安装
+
+```
+dsh plugin add @dreanzy/dsh-space-pack
+```
+
+从源码安装：`dsh plugin add "github:dreanzy/dsh-plg#<sha>&path:/packages/dsh-space-pack"`（会触发 `prepare` 构建服务端；客户端产物已入库）。
+
+## 设置页
+
+设置 → **Space Pack**。顶部四个 tab，顺序是「启用的域优先，组内 模型 > 技能 > MCP > 插件」，默认选中第一个。每个 tab 里就是原来那个域的一整页（分包 / 开关 / 工作区）。
+
+**关闭的域仍然可以点开配置**，只是不生效：关掉的是生效面（命令、提示词段、工具与拦截），不是配置面。
+
+## chip
+
+输入栏右侧只有一枚 chip，文本按域拼：
+
+- 某个域的 pack 是 `default` → 那一段省略；
+- 某个域被关掉 → 那一段省略；
+- 全默认 → 显示 `Space Pack`。
+
+例：`🅼模型pack|🅢技能pack|🅲mcp pack|🅿插件pack`（字母是 emoji 负圈大写；字体不齐时按系统字形渲染）。点开是四域当前绑定的只读清单。
+
+## 域开关
+
+落在 `$DSH_HOME/packs/space/settings.json`：
+
+```json
+{ "version": 1, "domains": { "model": true, "skill": true, "mcp": true, "plugin": true } }
+```
+
+作用域是**整台机器**（不按 profile、不按工作区）：插件是否启用是机器级概念。文件缺席时四个域全开；坏 JSON 不会被覆盖写，只降级为全开。
+
+## 命令
+
+| 命令 | 作用 |
+| --- | --- |
+| `/pack-model` | 把当前工作区的模型绑定改到某张 pack |
+| `/pack-skill` | 同上，技能域 |
+| `/pack-mcp` | 同上，MCP 域 |
+| `/pack-plugin` | 同上，插件域 |
+
+## 落盘
+
+四域的配置**沿用合并前的路径，一个字都没改**：
+
+```
+$DSH_HOME/packs/model/     packs.json  prompts.json  workspaces.json
+$DSH_HOME/packs/skill/     packs.json  groups.json   workspaces.json
+$DSH_HOME/packs/mcp/       packs.json  groups.json   workspaces.json
+$DSH_HOME/packs/plugin/    packs.json  groups.json   workspaces.json
+```
+
+因此从旧四包升级不需要迁移配置。
+
+## 从旧四包迁移
+
+1. 卸载旧包：`dsh plugin remove dsh-model-pack dsh-skill-pack dsh-mcp-pack dsh-plugin-pack`；
+2. 安装本包。
+
+旧包与新包**不要同装**：会出现五个设置页分区与五枚 chip，命令名也会撞。旧包已 `npm deprecate`，目录保留一个版本周期后删除。
+
+## 状态
+
+**0.x**：合并后的接口尚未冻结，0.2 可能调整形态（域开关的字段、chip 的省略规则）。按稳定版接线的人请先钉版本。

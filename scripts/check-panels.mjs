@@ -41,6 +41,13 @@ const fakeReact = {
  * test/client.test.js，由 factory 的 __internals 出口断言——改名或删结构会让用例
  * 直接失败，而不是等这里数不到字符串。
  */
+const DOMAIN_RULES = {
+  model: 'dsh-model-pack',
+  skill: 'dsh-skill-pack',
+  mcp: 'dsh-mcp-pack',
+  plugin: 'dsh-plugin-pack',
+}
+
 const RULES = {
   'dsh-skill-pack': {
     must: { 'pack.id !== DEFAULT_PACK_ID': 1, 'dryRun': 1 },
@@ -278,6 +285,70 @@ for (const dir of dirs) {
   if (!files.includes('client.js')) continue
 
   const label = dir.name + '/client'
+  // 客户端产物存在 ≠ 会被加载：web boot 只认 manifest 里的 `dsh.client`。
+  // 少了它，插件装得好好的、服务端路由全通，设置页与 chip 却一个都不出现——
+  // 而且没有任何一层会报错。2026-12-03 就是这么漏的：合并包 B1 阶段刻意不写
+  // `dsh.client`（当时产物还不存在），B2 生成产物后忘了补回。
+  {
+    const manifest = JSON.parse(readFileSync(join(packagesDir, dir.name, 'package.json'), 'utf8'))
+    const client = manifest?.dsh?.client
+    const ok = client !== undefined && client.platform === 'web' && Array.isArray(client.inject) && client.inject.length > 0
+    if (!ok) {
+      failures += 1
+      console.error(label + ': manifest 缺 dsh.client（platform=web + inject）—— web boot 不会加载这个客户端，设置页与 chip 都不出现')
+    }
+  }
+  // Space Pack 形态：一个产物里四份业务面。纪律按域分别查——共享层会被每份各算一遍，
+  // 混在一起查则 S 键集合会取到第一个域的 S_EXTRA，另外三个域的键全被判成未定义。
+  const domainDirs = await readdir(join(clientDir, 'domains')).catch(() => null)
+  if (domainDirs !== null) {
+    checked += 1
+    try {
+      loadFactory(join(clientDir, 'client.js'))
+    } catch (error) {
+      failures += 1
+      console.error(label + '/client.js: 无法作为宿主模块加载 —— ' + String(error && error.message ? error.message : error))
+      continue
+    }
+    for (const domain of domainDirs.sort()) {
+      const domainDir = join(clientDir, 'domains', domain)
+      let protocolPath = join(domainDir, 'protocol.js')
+      try {
+        readFileSync(protocolPath, 'utf8')
+      } catch {
+        protocolPath = sharedProtocol
+      }
+      const source = [
+        readFileSync(join(domainDir, 'prelude.js'), 'utf8'),
+        readFileSync(sharedBase, 'utf8'),
+        readFileSync(protocolPath, 'utf8'),
+        readFileSync(join(domainDir, 'panel.js'), 'utf8'),
+      ].join('\n')
+      const domainLabel = label + '/' + domain
+      for (const rule of BASELINE) {
+        if (rule.check(source)) continue
+        failures += 1
+        console.error(domainLabel + ': ' + rule.name + ' —— ' + rule.detail)
+      }
+      const rules = RULES[DOMAIN_RULES[domain] ?? '']
+      if (rules === undefined) continue
+      const code = stripComments(source)
+      for (const [needle, count] of Object.entries(rules.must ?? {})) {
+        const actual = code.split(needle).length - 1
+        if (actual < count) {
+          failures += 1
+          console.error(domainLabel + ': 缺少 `' + needle + '`（期望至少 ' + count + ' 处，实际 ' + actual + '）')
+        }
+      }
+      for (const needle of rules.mustNot ?? []) {
+        if (source.includes(needle)) {
+          failures += 1
+          console.error(domainLabel + ': 不应再出现 `' + needle + '`（派生已被预计算取代）')
+        }
+      }
+    }
+    continue
+  }
   checked += 1
   try {
     loadFactory(join(clientDir, 'client.js'))
@@ -337,10 +408,13 @@ for (const dir of dirs) {
 for (const dir of dirs) {
   if (!dir.isDirectory()) continue
   const clientDir = join(packagesDir, dir.name, 'client')
-  try {
-    await readFile(join(clientDir, 'panel.js'), 'utf8')
-  } catch {
-    continue
+  const hasDomains = (await readdir(join(clientDir, 'domains')).catch(() => null)) !== null
+  if (!hasDomains) {
+    try {
+      await readFile(join(clientDir, 'panel.js'), 'utf8')
+    } catch {
+      continue
+    }
   }
   const expected = (await buildOne(dir.name, { write: false })).out
   const onDisk = await readFile(join(clientDir, 'client.js'), 'utf8')
