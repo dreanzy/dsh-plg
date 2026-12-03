@@ -2,6 +2,7 @@ import { loadAdapters, loadMcpClientModule, probeAdapters, type AdapterProbe } f
 import { createGate, suppressedServers } from './gate.js'
 import { mountMcpServer, type MountHandle } from './mount.js'
 import { readFetchFace, registerRoutes } from '@dreanzy/dsh-pack-core'
+import { installBindCommand } from './command.js'
 import { installHooks } from './hooks.js'
 import { scanRows } from './inventory.js'
 import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
@@ -276,6 +277,23 @@ export function apply(ctx: unknown): void {
     },
   })
   diag.hooksInstalled = true
+
+  /**
+   * 写后重算：策略重读 → per-agent 视图 → 闸门 → 挂载同步 → 自检快照。
+   *
+   * per-agent 视图不会自己更新：保存后必须重算，否则会话里还是旧名册。
+   * 面板保存与 `/pack-mcp` 共用这一条，两边的生效边界不会分叉。
+   */
+  const afterWrite = async (): Promise<void> => {
+    await state.refresh()
+    await hooks.reconcileAll()
+    await gate.reconcile()
+    await syncMounts()
+    noteRows()
+  }
+
+  // 斜杠命令：与面板保存共用同一条重算链，只是入口换到命令面。
+  installBindCommand(context, afterWrite)
   // 必须等 agents 就绪再补：恢复的会话不会再收到 agent/created，
   // 而 apply 那一刻 agents 常常还没注册，直接 get 会拿到 undefined 然后静默放弃。
   context.inject(['agents'], () => {
@@ -388,14 +406,7 @@ export function apply(ctx: unknown): void {
         apply: (body) =>
           handleApply(routeCtx, body, {
             snapshot,
-            afterWrite: async () => {
-              await state.refresh()
-              // per-agent 视图不会自己更新：保存后必须重算，否则会话里还是旧名册。
-              await hooks.reconcileAll()
-              await gate.reconcile()
-              await syncMounts()
-              noteRows()
-            },
+            afterWrite,
           }),
       },
       (path, error) => context.logger.warn(`${name}: 注册路由失败（${path}）：${String(error)}`),

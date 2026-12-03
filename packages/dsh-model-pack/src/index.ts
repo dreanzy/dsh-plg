@@ -7,6 +7,7 @@
  */
 
 import { applyCommands, loadState, previewCommands, resolve, type PackState } from './policy.js'
+import { installBindCommand } from './command.js'
 import { installHooks, type PluginContext } from './hooks.js'
 import { BUILTIN_PROMPT, resolvePrompt } from './prompt.js'
 import type { PromptOverrides, Route } from './pack.js'
@@ -90,6 +91,29 @@ export function apply(ctx: unknown): void {
   // 统一释放：退订两个事件，并把每个 agent 上的工具、限制、段全部注销。
   context.effect(() => hooks.stopAll)
 
+  /**
+   * 写后动作：把 default pack 的会话路由同步成进程级默认模型，并让空白会话的模型位
+   * 跟着新路由走。
+   *
+   * 与另外三个领域的关键差别：**已存在的会话不会被改**——路由在会话创建时写进会话日志。
+   * 所以命令的结果文本必须写明「新会话生效」，否则用户会以为改了没生效。
+   */
+  const afterWrite = async (): Promise<void> => {
+    try {
+      await syncDefaultModel(context)
+    } catch (error) {
+      context.logger.warn(name + ': 同步默认模型失败：' + String(error))
+    }
+    try {
+      await hooks.refreshBlankSessions()
+    } catch (error) {
+      context.logger.warn(name + ': 切 pack 后重施加失败：' + String(error))
+    }
+  }
+
+  // 斜杠命令：与面板保存共用同一条写后链，只是入口换到命令面。
+  installBindCommand(context, afterWrite)
+
   context.inject(['connection'], () => {
     const face = readFetchFace(context)
     if (face === null) {
@@ -105,10 +129,7 @@ export function apply(ctx: unknown): void {
       // 再让空白会话的模型位跟着新路由走：用户刚在面板上点了保存，界面必须立刻对得上。
       applyCommands: async (cwd, commands) => {
         const state = await applyCommands(cwd, commands)
-        void syncDefaultModel(context)
-        void hooks.refreshBlankSessions().catch((error: unknown) => {
-          context.logger.warn(name + ': 切 pack 后重施加失败：' + String(error))
-        })
+        void afterWrite()
         return state
       },
       // 试算不落盘，也不重新落地：面板每点一次控件都会调它，跟着同步默认模型与重施加

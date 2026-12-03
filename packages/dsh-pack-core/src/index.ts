@@ -26,6 +26,18 @@ export {
 } from './routes.js'
 
 export {
+  registerBindCommand,
+  summarizeNames,
+  activeAgentOf,
+  watchWorkspaceFile,
+  type BindChoice,
+  type BindCommandResult,
+  type BindCommandSpec,
+  type BindOutcome,
+  type BindView,
+} from './bindCommand.js'
+
+export {
   storePaths,
   readText,
   transact,

@@ -1,4 +1,5 @@
 import { readFetchFace, registerRoutes } from '@dreanzy/dsh-pack-core'
+import { installBindCommand } from './command.js'
 import { installHooks, type PluginContext } from './hooks.js'
 import {
   handleApply,
@@ -40,6 +41,9 @@ export function apply(ctx: unknown): void {
   void hooks.bootstrap().catch((error) => {
     context.logger.warn(`${name}: 重载后补落地失败：${String(error)}`)
   })
+
+  // 斜杠命令：与面板走同一套 applyCommands + reapply，只是入口换到命令面。
+  installBindCommand(context, hooks.reapply)
 
   context.inject(['connection'], () => {
     const face = readFetchFace(context)
