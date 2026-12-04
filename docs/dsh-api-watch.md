@@ -1,6 +1,8 @@
 # 上游 API 观察清单
 
-本项目对 `@deepseek-ai/*` 的脆弱依赖。检查 DSH 更新时先过这份清单，再做常规使用面比对。
+本项目对上游的脆弱依赖。检查 DSH 更新时先过这份清单，再做常规使用面比对。
+
+三个 scope：`@deepseek-ai/*`（插件契约主体）、`@deepseek-harness-tui/dsh-tui`（第三方 TUI 宿主，自己的版本线与仓库）、外部端点（无兼容承诺）。scope 决定去哪取新版，判据里必须写明。
 
 三类条目：
 
@@ -222,19 +224,23 @@
 ### tui-status-setfield-budget
 
 - 包：`@deepseek-harness-tui/dsh-tui`
-- 依赖面：`ctx.tuiStatus.setField` 的硬上限——全局 6 个字段、**每次激活 2 个**、`maxCells` 默认 16 上限 32、`detail` 160 cells；另外宿主在**相邻插件字段之间硬插 ` · `**（`FieldLine`，不可配置），所以本插件只用一个字段把整串拼好
-- 位置：`packages/dsh-tui-opencode-usage/src/index.ts:90`（写字段）、`:39`（8 / 32 cells）
+- 依赖面：三样东西。
+  1. **方法签名**（`status.d.ts:213`）：`setField(key: string, text: string | number | boolean | undefined, options?: TuiStatusFieldOptions, identity?: Context): () => void`。`text` 传 `undefined` 或空文本是清除，`identity` 省略记 `undeclared`，返回值是按 token 判定的 disposer（本插件不用它，清除走 effect 清理）。参数增删是 `TypeError`。
+  2. **`TuiStatusFieldOptions` 的字段名**：本插件传 `slot` / `tone` / `maxCells` / `detail`；宿主另有 `minColumns` / `onClick`。这个对象是可选参数，**字段改名或写错不会报错**，宿主按默认值渲染——静默失准。
+  3. **六个上限常量**（`status.js:25-35`）：`TEXT_CELLS 200` / `MAX_FIELDS 6` / `MAX_FIELDS_PER_OWNER 2` / `FIELD_CELLS_DEFAULT 16` / `FIELD_CELLS_MAX 32` / `FIELD_DETAIL_CELLS 160`。超字段数（6 或每插件 2）是**整次调用被拒**，只留一行 warn；`maxCells` 超 32 被 `Math.min` 夹到 32；文本与 `detail` 超限被截断。另外宿主在**相邻插件字段之间硬插 ` · `**（`FieldLine`，不可配置），所以本插件只用一个字段把整串拼好。
+- 位置：`packages/dsh-tui-opencode-usage/src/index.ts:98`（写字段）、`:313`（释放时清除）、`:36`（`FIELD_CELLS = 32`）、`:12`（`inject`）
 - 起始版本：0.20.2
-- 为什么：上限调小会让字段被静默拒绝；若哪天允许自定义字段间分隔符，`off|0%|13%|13%` 才能拆回两段分别染色
-- 判据：在装机 `dsh-tui` 上确认 `lib/types/dsh-adapter/status.js` 里 `MAX_FIELDS === 6`、`MAX_FIELDS_PER_OWNER === 2`、`FIELD_MAX_CELLS === 32`、`FIELD_DETAIL_CELLS === 160`，并复跑 `DSH_TUI_HOME=<dsh-tui> node --test test/admission.test.js`
+- 为什么：整个底栏只有这一个外部依赖，而它是最安静的一类——上限被拒只留一行 warn，签名一变整个 TUI 起不来
+- 判据：从装机 `dsh-tui` 读 `lib/types/dsh-adapter/status.d.ts` 的 `TuiStatusRuntime.setField` 签名与 `TuiStatusFieldOptions` 字段集；从 `lib/types/dsh-adapter/status.js:25-35` 确认 `TEXT_CELLS === 200`、`MAX_FIELDS === 6`、`MAX_FIELDS_PER_OWNER === 2`、`FIELD_CELLS_DEFAULT === 16`、`FIELD_CELLS_MAX === 32`、`FIELD_DETAIL_CELLS === 160`；复跑 `DSH_TUI_HOME=<dsh-tui> node --test test/admission.test.js`（未设 `DSH_TUI_HOME` 时整条 skip，看到 skip 不等于通过）
+- 上游在哪查：npm `@deepseek-harness-tui/dsh-tui` 的 dist-tag，与 `api.github.com/repos/ccch1mneyyy/dsh-TUI/releases`；两者都只作「有新版本」的信号，形状仍以装机文件为准
 - 退役：宿主提供"同一激活多段字段"或段内着色的公开面，本插件不再需要拆两段时删除
 
 ### tui-session-projection-model-selection
 
-- 包：`@deepseek-harness-tui/dsh-tui` / `@deepseek-ai/dsh-session-projection`
+- 包：`@deepseek-ai/dsh-session-projection` / `@deepseek-ai/dsh-agent` / `@deepseek-ai/dsh-agent-default-model` / `@deepseek-ai/dsh-session`（**不含 dsh-tui**：`sessionProjections` 是官方服务，在 `dsh-session-projection/src/index.ts:32` 声明）
 - 依赖面：用 `ctx.sessionProjections.snapshot(session, ['modelSelection'])` 与 `onChanged` 读 `{ provider, model }`；没有会话记录时退回 `ctx.agentDefaultModel.currentSelection()`；当前会话靠 `ctx.sessions.list()` 的进入顺序认定；子代理用 `session.header.parentSession` 区分
 - 位置：`packages/dsh-tui-opencode-usage/src/index.ts`（`fromProjection` / `fromAgents` / `fromDefaultModel` / `syncSession`）
-- 起始版本：0.20.2 / 0.2.2-rc.5
+- 起始版本：0.2.2-rc.5
 - 为什么：`dsh-tui` 的 16 个 `ctx.tui*` 里没有模型服务，插件只能借 DSH 核心的投影、Agent 路由与默认模型三处兜底。任何一处改名或改形状都只表现为"底栏不出现"，不报错；`OPENCODE_USAGE_DEBUG=<文件>` 是唯一探针
 - 判据：确认 `dsh-agent` 仍把 `modelSelection: { lastUsed, next }` 注册进 `SessionProjectionMap`；`dsh-agent-default-model` 的服务名仍是 `agentDefaultModel` 且暴露 `currentSelection()`；`dsh-session` 仍以 `sessions` 注册且 `list()` 返回进入顺序
 - 退役：`dsh-tui` 公开"当前会话的模型"读取面后，改用它并删除本条
@@ -258,6 +264,16 @@
 - 为什么：`/open-web` 的整个价值就是「现取端口 + 现拼 token」。插件用 `ctx.get()` 结构式取服务、没有 import 宿主类型，所以任一方法改名或改签名都不会编译报错，只会让命令返回「拼登录 URL 失败」或「没启用 web 服务」——一句看不出根因的中文。
 - 判据：`packages/dsh-tui-web-gate/test/open-web.test.js` 断言有 `getOrigin`/`authenticatedUrl` 时返回带 `?token=` 的 URL；同时 grep 宿主 `dsh-host-webserver/src/index.ts` 的 `getOrigin` 与 `dsh-client-connection/src/rpc-host.ts` 的 `authenticatedUrl` 仍在
 - 退役：上游提供「打开本进程 Web GUI」的公开命令或服务端点后，改为调用它并删除本条
+
+### dsh-tui-peer-freeze
+
+- 包：`@deepseek-harness-tui/dsh-tui` → `@deepseek-ai/dsh-agent` 等 40+ 个
+- 依赖面：`peerDependencies` 把每个 `@deepseek-ai/*` **逐个列举成精确版本**（形如 `^0.1.0-rc.6 || … || 0.2.2-rc.5`），不是 semver 区间
+- 位置：`packages/dsh-tui-opencode-usage/package.json`、`packages/dsh-tui-web-gate/package.json`（两者都**没有**声明 `dsh-tui` 的 peer，`engines` 只有 node）
+- 起始版本：0.20.2（dsh-tui）/ 0.2.2-rc.5（dsh）
+- 为什么：这条决定「dsh 能不能升」。dsh 一升到 0.2.3，dsh-tui 0.20.2 的 peer 全断，而本仓库两个插件包没写这条约束——装机不报警，升级后才发现 TUI 起不来。它是升级可行性判据，比「dsh-tui 改了什么」更早
+- 判据：读装机 `dsh-tui/package.json` 的 `peerDependencies`，对当前 dsh 版本的每个 `@deepseek-ai/dsh-*` 判是否落在 `||` 列举里；不在就是升级会断
+- 退役：上游把 `peerDependencies` 改成 semver 区间（如 `^0.2.2`），不再逐版本列举
 
 
 ## blocked
