@@ -3,7 +3,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { findCredential, type UsageCredential } from './credentials.js'
 import { parsePeakCatalog, type PeakMultiplier } from './peak.js'
-import { parseMountedSession } from './mounts.js'
+import { parseMountedSessions } from './mounts.js'
 import { planFields } from './plan.js'
 import { parseUsage, type UsageSnapshot } from './usage.js'
 
@@ -66,7 +66,8 @@ export function apply(ctx: any): void {
   }
 
   const credentialsPath = join(process.env.DSH_HOME ?? join(homedir(), '.dsh'), '.credentials.yaml')
-  const mountsPath = join(process.env.DSH_TUI_HOME ?? join(homedir(), '.dsh-tui'), 'session-mounts.json')
+  const tuiHome = process.env.DSH_TUI_HOME ?? join(homedir(), '.dsh-tui')
+  const mountsPath = join(tuiHome, 'session-mounts.json')
   const readText = (path: string): string | undefined => {
     try { return readFileSync(path, 'utf8') } catch { return undefined }
   }
@@ -81,7 +82,7 @@ export function apply(ctx: any): void {
     let found: UsageCredential | undefined
     try { found = findCredential(process.env, readText, credentialsPath) } catch { found = undefined }
     if (!credentialLogged || (found === undefined) !== (credential === undefined)) {
-      warn(found === undefined ? '未找到 opencode-go key，底栏不显示用量' : 'opencode-go key 来自 ' + found.source)
+      debug(found === undefined ? 'no key：底栏不显示用量' : 'key 来自 ' + found.source)
       credentialLogged = true
     }
     credential = found
@@ -127,57 +128,44 @@ export function apply(ctx: any): void {
   }
 
   /**
-   * 退回 Agent 自己记的路由。`model.current()` 在没有记录时会回落到 Agent 的 live options，
-   * 所以刚启动、还没发过请求时也能读到模型——投影此时两个字段都是 null。
+   * 取会话对应的 Agent。`AgentRegistry.get` 的键就是 SessionId，比遍历
+   * `agent.session.id` 稳（公开的 Agent 接口只声明了 `id`，`session` 是运行时属性）。
    */
-  const fromAgents = (session: SessionLike | undefined): Selection | undefined => {
+  const agentOf = (session: SessionLike | undefined): { model?: { current?: () => unknown } } | undefined => {
     const id = idOf(session)
     if (id === undefined) return undefined
     try {
-      const agents = ctx.get('agents')?.list?.()
+      const registry = ctx.get('agents')
+      if (registry === undefined) return undefined
+      const direct = registry.get?.(id)
+      if (direct !== undefined) return direct
+      const agents = registry.list?.()
       if (!Array.isArray(agents)) return undefined
-      for (const agent of agents as { session?: SessionLike; model?: { current?: () => unknown } }[]) {
-        if (idOf(agent?.session) !== id) continue
-        const selection = toSelection(agent?.model?.current?.())
-        if (selection !== undefined) return selection
-      }
+      return (agents as { id?: unknown; session?: SessionLike; model?: { current?: () => unknown } }[]).find(
+        (agent) => String(agent?.id ?? '') === id || idOf(agent?.session) === id,
+      )
     } catch (error) {
-      warn('读 agent 路由失败：' + String(error))
-    }
-    return undefined
-  }
-
-  /**
-   * 还没有任何会话记录时的答案：新建 Agent 会用的默认模型。启动后停在空白会话、
-   * 屏幕上显示的就是它，所以底栏可以先按它显示。
-   */
-  const fromDefaultModel = (): Selection | undefined => {
-    try {
-      return toSelection(ctx.get('agentDefaultModel')?.currentSelection?.())
-    } catch (error) {
-      warn('读默认模型失败：' + String(error))
+      debug('agent lookup failed: ' + String(error))
       return undefined
     }
   }
 
-  const agentOf = (session: SessionLike | undefined): { session?: SessionLike; model?: { current?: () => unknown } } | undefined => {
-    const id = idOf(session)
-    if (id === undefined) return undefined
-    try {
-      const agents = ctx.get('agents')?.list?.()
-      if (!Array.isArray(agents)) return undefined
-      return (agents as { session?: SessionLike; model?: { current?: () => unknown } }[]).find((agent) => idOf(agent?.session) === id)
-    } catch {
-      return undefined
-    }
-  }
+  /** Agent 自己记的模型：没有记录时回落到它的 live options，切模型后立刻反映。 */
+  const fromAgents = (session: SessionLike | undefined): Selection | undefined =>
+    toSelection(agentOf(session)?.model?.current?.())
 
   /**
-   * 会话自己的模型。**不含**默认模型兜底：默认模型只在"还没有会话、或会话还没建 Agent"
-   * 时代表屏幕上的模型；一旦会话有 Agent，读不到模型就是"不知道"，不能拿默认值冒充。
+   * 会话自己的模型，**Agent 的 live 路由优先于投影**。
+   *
+   * TUI 里切模型改的是 Agent 的 options，`model.current()` 立刻反映；而
+   * `modelSelection` 投影只在记录过选择/请求后才变，于是投影会拿旧值压住新值——
+   * 表现就是"切到别的 provider 后底栏还显示用量，退出重进才对"。
+   *
+   * **不含**默认模型兜底：默认模型只在"还没有会话、或会话还没建 Agent"时代表屏幕上的
+   * 模型；一旦会话有 Agent，读不到模型就是"不知道"，不能拿默认值冒充。
    */
   const caret = (session: SessionLike | undefined): Selection | undefined =>
-    fromProjection(session) ?? fromAgents(session)
+    fromAgents(session) ?? fromProjection(session)
 
   const render = (): void => {
     const plan = planFields({
@@ -187,7 +175,6 @@ export function apply(ctx: any): void {
       now: new Date(),
       failed,
     })
-    debug('render visible=' + String(plan.visible) + ' text=' + plan.text + ' selection=' + (selection === undefined ? 'none' : selection.provider + '/' + selection.model) + ' snapshot=' + (snapshot === undefined ? 'none' : 'ok'))
     if (!plan.visible) {
       if (rendered !== undefined) {
         write(undefined, 'dim', undefined)
@@ -205,9 +192,8 @@ export function apply(ctx: any): void {
   const adoptFrom = (session: SessionLike | undefined): void => {
     const id = idOf(session)
     if (id === undefined || isSubagent(session)) return
-    const found = caret(session)
-    // 有 Agent 却读不到模型 = 不知道；空白会话（还没有 Agent）才允许用默认模型。
-    const next = found ?? (agentOf(session) === undefined ? fromDefaultModel() : undefined)
+    // 读不到模型就是"不知道"——不拿默认模型冒充，直接当作不可见。
+    const next = caret(session)
     debug('adopt id=' + id + ' next=' + (next === undefined ? 'none' : next.provider + '/' + next.model) + ' agent=' + String(agentOf(session) !== undefined))
     if (id === sessionId) {
       if (next === undefined) {
@@ -232,77 +218,59 @@ export function apply(ctx: any): void {
    * 兜底对账：启动与 `/resume` 都不一定留下事件，所以按 `sessions.list()` 的进入顺序
    * 取最后一个根会话。没有会话时退回默认模型。
    */
-  /** 本进程挂着的会话：`/resume` 会改写它，比"进入顺序"准。 */
-  const mountedSession = (): string | undefined => parseMountedSession(readText(mountsPath), process.pid)
+  /** 本进程挂着的全部会话（attached + parked），见 mounts.ts 的说明。 */
+  const mountedSessions = (): readonly string[] => parseMountedSessions(readText(mountsPath), process.pid)
 
-  /** 当前认定的会话是否还在 store 里（被关掉才需要重认）。 */
-  const sessionsAlive = (): boolean => {
-    if (sessionId === undefined) return false
+
+  const listSessions = (): SessionLike[] | undefined => {
     try {
       const sessions = ctx.get('sessions')?.list?.()
-      if (!Array.isArray(sessions)) return true
-      return (sessions as SessionLike[]).some((session) => idOf(session) === sessionId)
-    } catch {
-      return true
+      return Array.isArray(sessions) ? (sessions as SessionLike[]) : undefined
+    } catch (error) {
+      warn('列会话失败：' + String(error))
+      return undefined
     }
   }
 
+  /**
+   * 对账**只做初始化**，不覆盖已经认准的会话。挂载账本记的是本进程挂着的全部会话
+   * （含 parked 的后台会话），没有顺序语义——每 3 秒拿它改写一次，后台会话就会把
+   * 底栏抢走（实测：切到 local-gpt-2 的会话后仍显示 opencode-go 的用量）。
+   *
+   * 之后一律交给事件：`session/created`（含 /resume 进入 store）、`session/event`、
+   * `modelSelection` 变化。
+   */
   const syncSession = (): void => {
-    let picked: SessionLike | undefined
-    let listed: SessionLike[] | undefined
-    try {
-      const sessions = ctx.get('sessions')?.list?.()
-      if (Array.isArray(sessions)) {
-        listed = sessions as SessionLike[]
-        debug('sync sessions=' + String(sessions.length))
-        for (let index = sessions.length - 1; index >= 0; index -= 1) {
-          const candidate = sessions[index] as SessionLike | undefined
-          if (candidate === undefined || isSubagent(candidate)) continue
-          picked = candidate
-          break
-        }
-      } else {
-        debug('sync sessions=unavailable')
-      }
-    } catch (error) {
-      warn('列会话失败：' + String(error))
-    }
+    const mounted = mountedSessions()
+    const listed = listSessions()
+    debug('sync mounted=' + mounted.join(',') + ' sessions=' + String(listed?.length ?? -1) + ' current=' + (sessionId ?? 'none'))
 
-    // 挂载账本优先：它说的就是屏幕上的会话。
-    const mounted = mountedSession()
-    if (mounted !== undefined) {
-      debug('sync mounted=' + mounted)
-      const target = listed?.find((session) => idOf(session) === mounted)
-      if (target !== undefined) {
-        adoptFrom(target)
+    if (sessionId !== undefined) {
+      // 账本读不到时保持现状；读得到且本进程已不再挂它，才清掉等重新初始化。
+      if (mounted.length === 0 || mounted.includes(sessionId)) {
+        // 同一会话也重读一次模型：切模型不一定留下投影事件，靠这一遍兜住。
+        const current = listed?.find((session) => idOf(session) === sessionId)
+        if (current !== undefined) adoptFrom(current)
         return
       }
-      // 账本说屏幕上是它，但它还没进 store：先清掉旧结论，别继续显示上一个会话。
-      if (sessionId !== undefined) {
-        sessionId = undefined
-        selection = undefined
-        render()
-      }
+      sessionId = undefined
+      selection = undefined
+      render()
+    }
+
+    if (mounted.length === 1) {
+      const target = listed?.find((session) => idOf(session) === mounted[0])
+      // 屏幕上的会话还没进 store：先不显示，等它进来。
+      if (target !== undefined) adoptFrom(target)
       return
     }
 
-    if (picked !== undefined) {
-      // 已经认过、而且那个会话还在册：不动。否则后台/定时会话会把底栏抢走。
-      if (sessionId !== undefined && picked !== undefined && idOf(picked) === sessionId) {
-        adoptFrom(picked)
-        return
-      }
-      if (sessionId !== undefined && sessionsAlive()) return
-      adoptFrom(picked)
-      return
+    // 没有会话也没有挂载：屏幕上还没有会话，模型无从判断——不猜，清掉。
+    if (selection !== undefined) {
+      sessionId = undefined
+      selection = undefined
+      render()
     }
-
-    if (sessionId !== undefined) return
-    const next = fromDefaultModel()
-    debug('sync fallback default=' + (next === undefined ? 'none' : next.provider + '/' + next.model))
-    if (next === undefined) return
-    selection = next
-    render()
   }
 
   let stopped = false
@@ -352,9 +320,49 @@ export function apply(ctx: any): void {
   }
 
   try {
+    const onSwitch = (payload: { readonly sessionId?: unknown } | undefined): void => {
+      const id = typeof payload?.sessionId === 'string' ? payload.sessionId : undefined
+      debug('session-switched ' + (id ?? 'none'))
+      if (id === undefined) return
+      const target = listSessions()?.find((session) => idOf(session) === id)
+      // 目标可能还没进入 store（enter 稍后）；那一侧由 session/created 与对账兜住。
+      if (target !== undefined) adoptFrom(target)
+    }
+    // `tui/session-switched` 在决策事件名单里，默认 deny：授权后走受控通道才收得到。
+    let host: any
+    try { host = ctx.tuiPluginHost } catch { host = undefined }
+    if (host === undefined) {
+      try { host = ctx.get('tuiPluginHost', false) } catch { host = undefined }
+    }
+    try {
+      const accepted = typeof host?.subscribeDecision === 'function'
+        ? host.subscribeDecision(ctx, 'tui/session-switched', onSwitch)
+        : undefined
+      debug('switch subscription via host: ' + String(accepted) + ' host=' + String(host !== undefined))
+    } catch (error) {
+      warn('受控订阅切换失败：' + String(error))
+    }
+    // `ctx.get` 在当前组合里取不到该服务（实测 host=false）；inject 会等服务就绪再回调。
+    try {
+      ctx.inject?.(['tuiPluginHost'], (hostCtx: any) => {
+        try {
+          const accepted = hostCtx.tuiPluginHost?.subscribeDecision?.(hostCtx, 'tui/session-switched', onSwitch)
+          debug('switch subscription via inject: ' + String(accepted))
+        } catch (error) {
+          warn('inject 订阅切换失败：' + String(error))
+        }
+      })
+    } catch (error) {
+      debug('inject unavailable: ' + String(error))
+    }
+    // 未授权时的兜底：直连 cordis；被守卫拦掉就只是收不到。
+    try {
+      ctx.on('tui/session-switched', onSwitch)
+    } catch { /* 拦截时静默：上面的 debug 会记 accepted */ }
     ctx.on('session/created', (session: SessionLike) => adoptFrom(session))
     ctx.on('session/event', (session: SessionLike) => {
-      if (idOf(session) !== sessionId) adoptFrom(session)
+      // 同一会话也要 re-adopt：切模型不一定留下 `modelSelection` 投影事件。
+      adoptFrom(session)
     })
     ctx.sessionProjections.onChanged((session: SessionLike, key: string) => {
       if (key !== 'modelSelection') return

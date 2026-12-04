@@ -275,6 +275,26 @@
 - 判据：读装机 `dsh-tui/package.json` 的 `peerDependencies`，对当前 dsh 版本的每个 `@deepseek-ai/dsh-*` 判是否落在 `||` 列举里；不在就是升级会断
 - 退役：上游把 `peerDependencies` 改成 semver 区间（如 `^0.2.2`），不再逐版本列举
 
+### tui-session-mounts-and-last-used
+
+- 包：`@deepseek-harness-tui/dsh-tui`（私有文件 `~/.dsh-tui/session-mounts.json` 与 `~/.dsh-tui/last-used.json`）
+- 依赖面：`{ version, owners: [{ pid, startedAt, sessionIds }] }`；插件按 `process.pid` 取本进程挂着的**会话集合**——它是 attached + parked 后台会话的并集，**没有顺序语义**，所以只用于「本进程是否还挂着它」与「只有一个挂载会话时的初值」，不能当成"屏幕上的那个会话"
+- 位置：`packages/dsh-tui-opencode-usage/src/mounts.ts`、`src/recent.ts`
+- 起始版本：0.20.2
+- 为什么：TUI 没向插件公开"屏幕上那个会话"。`last-used.json` 是 MRU（每次 `/resume` touch），取时间戳最大者即刚切到的会话；`session-mounts.json` 只是本进程挂着的集合，没有顺序语义，只能回答"还挂着吗"与单会话时的初值。两者都是私有文件，变了只表现为"退回启发式"，不报错
+- 判据：`/resume` 切一个会话后，`last-used.json` 里该会话的时间戳变成最大；`session-mounts.json` 里本进程 pid 的 `sessionIds` 包含它
+- 退役：`dsh-tui` 公开"当前会话"的读取面后，改用它并删除本条
+
+### tui-session-switched-notification
+
+- 包：`@deepseek-harness-tui/dsh-tui`
+- 依赖面：`tui/session-switched` 是 **fire-and-forget 通知**（`ctx.dispatchNotification`），载荷 `{ kind, sessionId, previousSessionId, cwd }`；它不在 `TUI_DECISION_EVENT_NAMES` 里，所以不需要 `session.switch.intercept` 授权就能 `ctx.on`
+- 位置：`packages/dsh-tui-opencode-usage/src/index.ts`（订阅）
+- 起始版本：0.20.2
+- 为什么：这是唯一能直接说"屏幕会话变了"的信号。名字与 `tui/session-switch`（决策事件，veto-only、需授权）只差时态，容易被混为一谈——把通知当成决策来订阅会永久 pending
+- 判据：`OPENCODE_USAGE_DEBUG=<文件>` 启动后看 `switch subscription via host:` 一行。实测 0.20.2：`ctx.get('tuiPluginHost', false)` 与 `ctx.tuiPluginHost` 都是 `undefined`（`host=false`），补的 `ctx.inject(['tuiPluginHost'])` 回调也从未触发，`session-switched` 日志 0 条。结论：该服务在第三方插件上下文里不可见，`/resume` 只能靠 `session/created` 与 `session/event`
+- 退役：存在更正式的"当前会话"读取面后，本条与 MRU、挂载账本两条一起删
+
 
 ## blocked
 
