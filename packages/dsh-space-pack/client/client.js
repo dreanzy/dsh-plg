@@ -2163,11 +2163,11 @@ const RANK_ORDER = {
           props.header === undefined ? null : props.header,
           // 插件名常驻在标题上方：这一排 chip 只靠图标区分，弹层里不写明是哪个插件，
           // 从图标点进来的人会先愣一下。
-          h('div', { style: { ...S.hint, fontSize: '11px' } }, TITLE),
+          props.header === undefined ? h('div', { style: { ...S.hint, fontSize: '11px' } }, TITLE) : null,
           h(
             'div',
             { style: { display: 'flex', alignItems: 'baseline', gap: '10px', marginTop: '2px' } },
-            h('div', { style: S.title }, data === null ? '读取中' : usingDefault ? '默认' : data.packName),
+            props.header === undefined ? h('div', { style: S.title }, data === null ? '读取中' : usingDefault ? '默认' : data.packName) : null,
             h('span', { style: { ...S.hint, marginLeft: 'auto' } }, '当前工作区'),
           ),
           state.error ? h('div', { style: { ...S.error, marginTop: '8px' } }, state.error) : null,
@@ -8139,7 +8139,7 @@ const RANK_ORDER = {
           h(
             'div',
             { style: { display: 'flex', alignItems: 'baseline', gap: '10px', marginTop: '2px' } },
-            h('div', { style: S.title }, data === null ? '读取中' : usingDefault ? '默认' : packNameOf(data, boundId)),
+            props.header === undefined ? h('div', { style: S.title }, data === null ? '读取中' : usingDefault ? '默认' : packNameOf(data, boundId)) : null,
             h('span', { style: { ...S.hint, marginLeft: 'auto' } }, '当前工作区'),
           ),
           state.error ? h('div', { style: { ...S.error, marginTop: '8px' } }, state.error) : null,
@@ -10450,11 +10450,11 @@ const RANK_ORDER = {
           props.header === undefined ? null : props.header,
           // 插件名常驻在标题上方：这一排 chip 只靠图标区分，弹层里不写明是哪个插件，
           // 从图标点进来的人会先愣一下。
-          h('div', { style: { ...S.hint, fontSize: '11px' } }, TITLE),
+          props.header === undefined ? h('div', { style: { ...S.hint, fontSize: '11px' } }, TITLE) : null,
           h(
             'div',
             { style: { display: 'flex', alignItems: 'baseline', gap: '10px', marginTop: '2px' } },
-            h('div', { style: S.title }, data === null ? '读取中' : usingDefault ? '默认' : data.packName),
+            props.header === undefined ? h('div', { style: S.title }, data === null ? '读取中' : usingDefault ? '默认' : data.packName) : null,
             h('span', { style: { ...S.hint, marginLeft: 'auto' } }, '当前工作区'),
           ),
           state.error ? h('div', { style: { ...S.error, marginTop: '8px' } }, state.error) : null,
@@ -13749,11 +13749,11 @@ const RANK_ORDER = {
           props.header === undefined ? null : props.header,
           // 插件名常驻在标题上方：这一排 chip 只靠图标区分，弹层里不写明是哪个插件，
           // 从图标点进来的人会先愣一下。
-          h('div', { style: { ...S.hint, fontSize: '11px' } }, TITLE),
+          props.header === undefined ? h('div', { style: { ...S.hint, fontSize: '11px' } }, TITLE) : null,
           h(
             'div',
             { style: { display: 'flex', alignItems: 'baseline', gap: '10px', marginTop: '2px' } },
-            h('div', { style: S.title }, data === null ? '读取中' : usingDefault ? '默认' : data.packName),
+            props.header === undefined ? h('div', { style: S.title }, data === null ? '读取中' : usingDefault ? '默认' : data.packName) : null,
             h('span', { style: { ...S.hint, marginLeft: 'auto' } }, '当前工作区'),
           ),
           state.error ? h('div', { style: { ...S.error, marginTop: '8px' } }, state.error) : null,
