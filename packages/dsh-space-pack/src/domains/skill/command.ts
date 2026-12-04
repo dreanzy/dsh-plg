@@ -1,5 +1,5 @@
 /**
- * `/pack-skill`：把当前工作区的 skill 绑定改到某张 pack。
+ * `/sp-skill`：把当前工作区的 skill 绑定改到某张 pack。
  *
  * 骨架在 `src/core` 的 `registerBindCommand`（解析、选择面板、`default`
  * 解绑、写后复核、结果文本）。这里只提供本包的读写入口与「覆盖了几项」这一行说明。
@@ -90,7 +90,7 @@ export function installBindCommand(context: CommandContext, reapply: () => Promi
     const dispose = registerBindCommand({
       ctx: context,
       domain: 'skill',
-      command: 'pack-skill',
+      command: 'sp-skill',
       title: 'skill',
       description: 'Bind this workspace to a skill pack',
       // 命令描述里带「当前：X」：换会话时由 core 重注册一次。
@@ -114,7 +114,7 @@ export function installBindCommand(context: CommandContext, reapply: () => Promi
       },
     })
     if (dispose === null) {
-      context.logger.warn('dsh-skill-pack: commands 服务在册但没有 register，/pack-skill 未注册')
+      context.logger.warn('dsh-skill-pack: commands 服务在册但没有 register，/sp-skill 未注册')
       return
     }
     context.effect(() => dispose)

@@ -48,10 +48,10 @@ dsh plugin add @dreanzy/dsh-space-pack
 
 | 命令 | 作用 |
 | --- | --- |
-| `/pack-model` | 把当前工作区的模型绑定改到某张 pack |
-| `/pack-skill` | 同上，技能域 |
-| `/pack-mcp` | 同上，MCP 域 |
-| `/pack-plugin` | 同上，插件域 |
+| `/sp-model` | 把当前工作区的模型绑定改到某张 pack |
+| `/sp-skill` | 同上，技能域 |
+| `/sp-mcp` | 同上，MCP 域 |
+| `/sp-plugin` | 同上，插件域 |
 
 ## 落盘
 

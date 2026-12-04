@@ -1,10 +1,12 @@
 # 工作区绑定用斜杠命令改，一个领域一条
 
+命令名后简写为 `/sp-skill`、`/sp-plugin`、`/sp-mcp`、`/sp-model`（2026-12-04）。
+
 ## 背景与决定
 
 四个 pack 插件的策略面板是 Web 客户端面板；TUI 那一侧的面板接口是另一套（`tuiPanels.register`），所以在终端里看不到这些面板，换工作区的 pack 只能手改 `workspaces.json`。
 
-决定：在 DSH 命令注册表（`ctx.commands`）上注册四条命令——`/pack-skill`、`/pack-plugin`、`/pack-mcp`、`/pack-model`——**每个包注册自己那条**，共用 `@dreanzy/dsh-pack-core` 里的一份骨架。不带参数弹选择面板列出本工作区可见的 pack，带参数直接绑定，`default` 解绑。写入复用各包既有的 `applyCommands` 事务，写完立刻跑该包自己的生效动作。
+决定：在 DSH 命令注册表（`ctx.commands`）上注册四条命令——`/sp-skill`、`/sp-plugin`、`/sp-mcp`、`/sp-model`——**每个包注册自己那条**，共用 `@dreanzy/dsh-pack-core` 里的一份骨架。不带参数弹选择面板列出本工作区可见的 pack，带参数直接绑定，`default` 解绑。写入复用各包既有的 `applyCommands` 事务，写完立刻跑该包自己的生效动作。
 
 命令用官方接口，因此 Web 与 TUI 同时获得这套入口；选择面板走 `ctx.userQuestions`，两端都有回答者。
 
@@ -28,7 +30,7 @@
 
 ## 后果
 
-- **四条命令占据 `pack-*` 命名空间。** TUI 的内置命令（`/mcp`、`/skills`、`/plugin`、`/model`）会盖掉同名插件命令，所以名字必须避开它们；`pack-*` 目前空闲，将来再加一条得先查这里。
+- **四条命令占据 `sp-*` 命名空间。** TUI 的内置命令（`/mcp`、`/skills`、`/plugin`、`/model`）会盖掉同名插件命令，所以名字必须避开它们；`sp-*` 目前空闲，将来再加一条得先查这里。
 - **命令是可选注入。** `commands` 与 `userQuestions` 都走 `ctx.inject` 嵌套，不写进 `export const inject`：headless 与测试 profile 没有这些服务，声明成硬依赖会让插件起不来。
 - **生效边界四个领域不同。** skill / plugin / mcp 绑定后当前会话立即生效；model 只影响新会话与之后派发的子智能体。命令文本必须如实说明，否则用户会以为「改了没生效」。
 - **没有回答方时退化成文本列表。** 无 `userQuestions` 或 `ask()` 报 `NO_PROVIDER` 时打印编号列表，不报错、不写盘。

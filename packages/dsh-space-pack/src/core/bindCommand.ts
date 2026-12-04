@@ -1,7 +1,7 @@
 /**
  * 工作区绑定命令的骨架。
  *
- * 四个 pack 插件各注册一条斜杠命令（\`/pack-skill\` 等），行为只差领域名与读写入口：
+ * 四个 pack 插件各注册一条斜杠命令（\`/sp-skill\` 等），行为只差领域名与读写入口：
  * 解析输入、没有输入时弹选择面板、\`default\` 解绑、写完后复核是否真的落盘、拼结果文本。
  * 这些是同一个问题的四份副本，所以住在这里（见 ADR-0022）。
  *
@@ -68,7 +68,7 @@ export interface BindCommandSpec {
   readonly ctx: unknown
   /** 领域短名，只用于文本：`skill` / `plugin` / `mcp` / `model`。 */
   readonly domain: string
-  /** 命令名，小写、不含斜杠：`pack-skill`。 */
+  /** 命令名，小写、不含斜杠：`sp-skill`。 */
   readonly command: string
   /** 面板块与文本里用的领域名。 */
   readonly title: string

@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { applyCommands, loadState } from '../../../lib/domains/mcp/store.js'
 import { installBindCommand } from '../../../lib/domains/mcp/command.js'
 
-/** `/pack-mcp` 的接线面：本包的 pack 是逐行字段 + 组级布尔，副标题按行/组计数。 */
+/** `/sp-mcp` 的接线面：本包的 pack 是逐行字段 + 组级布尔，副标题按行/组计数。 */
 
 async function freshHome() {
   const home = await mkdtemp(join(tmpdir(), 'dsh-mcp-cmd-'))
@@ -48,7 +48,7 @@ function fakeContext({ ask } = {}) {
 }
 
 
-test('注册 pack-mcp，带参绑定并触发写后重算', async () => {
+test('注册 sp-mcp，带参绑定并触发写后重算', async () => {
   await freshHome()
   await applyCommands(null, [{ op: 'createPack', name: '浏览器' }])
   const { context, definitions } = fakeContext()
@@ -57,7 +57,7 @@ test('注册 pack-mcp，带参绑定并触发写后重算', async () => {
     afterWrites += 1
   })
   assert.equal(definitions.length, 1)
-  assert.equal(definitions[0].name, 'pack-mcp')
+  assert.equal(definitions[0].name, 'sp-mcp')
 
   const result = await definitions[0].handler({ agent: { session: { header: { cwd: 'C:/work' } } }, rawInput: '浏览器' })
   assert.equal(result.kind, 'success')

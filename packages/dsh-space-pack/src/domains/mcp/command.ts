@@ -1,5 +1,5 @@
 /**
- * `/pack-mcp`：把当前工作区的 MCP 绑定改到某张 pack。
+ * `/sp-mcp`：把当前工作区的 MCP 绑定改到某张 pack。
  *
  * 骨架在 `src/core` 的 `registerBindCommand`。本包的 pack 是「组级布尔 +
  * 逐行字段」，不是逐项布尔，所以副标题只说覆盖了几行、几个组。
@@ -85,7 +85,7 @@ export function installBindCommand(context: CommandContext, reapply: () => Promi
     const dispose = registerBindCommand({
       ctx: context,
       domain: 'mcp',
-      command: 'pack-mcp',
+      command: 'sp-mcp',
       title: 'mcp',
       description: 'Bind this workspace to an MCP pack',
       // 命令描述里带「当前：X」：换会话时由 core 重注册一次。
@@ -109,7 +109,7 @@ export function installBindCommand(context: CommandContext, reapply: () => Promi
       },
     })
     if (dispose === null) {
-      context.logger.warn('dsh-mcp-pack: commands 服务在册但没有 register，/pack-mcp 未注册')
+      context.logger.warn('dsh-mcp-pack: commands 服务在册但没有 register，/sp-mcp 未注册')
       return
     }
     context.effect(() => dispose)

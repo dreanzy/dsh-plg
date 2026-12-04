@@ -7,7 +7,7 @@ import { applyCommands, loadState, workspacesPath } from '../../../lib/domains/s
 import { installBindCommand } from '../../../lib/domains/skill/command.js'
 
 /**
- * `/pack-skill` 的接线面。
+ * `/sp-skill` 的接线面。
  *
  * 骨架在 core（那边有自己的用例），这里只测本包提供的两件事：`view` 给出的候选
  * 是不是本工作区的真实名册，以及 `apply` 是否真的落盘并重新落地。
@@ -71,7 +71,7 @@ test('无参：候选来自本工作区名册，default 固定第二', async () 
     reapplied += 1
   })
   assert.equal(definitions.length, 1)
-  assert.equal(definitions[0].name, 'pack-skill')
+  assert.equal(definitions[0].name, 'sp-skill')
 
   const result = await definitions[0].handler({ agent: { session: { header: { cwd: 'C:/work' } } }, rawInput: '' })
   assert.equal(asks.length, 1)

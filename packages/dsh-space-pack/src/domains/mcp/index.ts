@@ -297,7 +297,7 @@ export function apply(ctx: unknown, options: DomainOptions = {}): { reapply: () 
    * 写后重算：策略重读 → per-agent 视图 → 闸门 → 挂载同步 → 自检快照。
    *
    * per-agent 视图不会自己更新：保存后必须重算，否则会话里还是旧名册。
-   * 面板保存与 `/pack-mcp` 共用这一条，两边的生效边界不会分叉。
+   * 面板保存与 `/sp-mcp` 共用这一条，两边的生效边界不会分叉。
    */
   const afterWrite = async (): Promise<void> => {
     await state.refresh()

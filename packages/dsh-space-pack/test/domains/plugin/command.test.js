@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { applyCommands, loadState } from '../../../lib/domains/plugin/store.js'
 import { installBindCommand } from '../../../lib/domains/plugin/command.js'
 
-/** `/pack-plugin` 的接线面：骨架在 core，这里只测本包的 view / apply。 */
+/** `/sp-plugin` 的接线面：骨架在 core，这里只测本包的 view / apply。 */
 
 async function freshHome() {
   const home = await mkdtemp(join(tmpdir(), 'dsh-plugin-cmd-'))
@@ -48,7 +48,7 @@ function fakeContext({ ask } = {}) {
 }
 
 
-test('注册 pack-plugin，带参绑定并重新落地', async () => {
+test('注册 sp-plugin，带参绑定并重新落地', async () => {
   await freshHome()
   await applyCommands(null, [{ op: 'createPack', name: '开发' }])
   const { context, definitions, asks } = fakeContext()
@@ -57,7 +57,7 @@ test('注册 pack-plugin，带参绑定并重新落地', async () => {
     reapplied += 1
   })
   assert.equal(definitions.length, 1)
-  assert.equal(definitions[0].name, 'pack-plugin')
+  assert.equal(definitions[0].name, 'sp-plugin')
 
   const result = await definitions[0].handler({ agent: { session: { header: { cwd: 'C:/work' } } }, rawInput: '开发' })
   assert.equal(asks.length, 0)
@@ -78,5 +78,5 @@ test('没有回答方时退回文本列表，含覆盖条数', async () => {
   const result = await definitions[0].handler({ agent: { session: { header: { cwd: 'C:/work' } } }, rawInput: '' })
   assert.equal(result.kind, 'success')
   assert.match(result.text, /2\. 开发（关闭 plug-a）/)
-  assert.match(result.text, /\/pack-plugin <名字>/)
+  assert.match(result.text, /\/sp-plugin <名字>/)
 })

@@ -1,5 +1,5 @@
 /**
- * `/pack-model`：把当前工作区的模型绑定改到某张 pack。
+ * `/sp-model`：把当前工作区的模型绑定改到某张 pack。
  *
  * 骨架在 `src/core` 的 `registerBindCommand`。本包的 pack 只有会话路由与
  * 至多四档，副标题按「会话路由 / 档位数」说。
@@ -95,7 +95,7 @@ export function installBindCommand(
     const dispose = registerBindCommand({
       ctx: context,
       domain: 'model',
-      command: 'pack-model',
+      command: 'sp-model',
       title: 'model',
       description: 'Bind this workspace to a model pack',
       note: '当前会话的模型不变，新会话生效。',
@@ -120,7 +120,7 @@ export function installBindCommand(
       },
     })
     if (dispose === null) {
-      context.logger.warn('model-pack: commands 服务在册但没有 register，/pack-model 未注册')
+      context.logger.warn('model-pack: commands 服务在册但没有 register，/sp-model 未注册')
       return
     }
     context.effect(() => dispose)

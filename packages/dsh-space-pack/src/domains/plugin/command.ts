@@ -1,5 +1,5 @@
 /**
- * `/pack-plugin`：把当前工作区的插件绑定改到某张 pack。
+ * `/sp-plugin`：把当前工作区的插件绑定改到某张 pack。
  *
  * 骨架在 `src/core` 的 `registerBindCommand`。这里只提供本包的读写入口
  * 与「覆盖了几项」这一行说明。
@@ -80,7 +80,7 @@ export function installBindCommand(context: CommandContext, reapply: () => Promi
     const dispose = registerBindCommand({
       ctx: context,
       domain: 'plugin',
-      command: 'pack-plugin',
+      command: 'sp-plugin',
       title: 'plugin',
       description: 'Bind this workspace to a plugin pack',
       // 命令描述里带「当前：X」：换会话时由 core 重注册一次。
@@ -104,7 +104,7 @@ export function installBindCommand(context: CommandContext, reapply: () => Promi
       },
     })
     if (dispose === null) {
-      context.logger.warn('dsh-plugin-pack: commands 服务在册但没有 register，/pack-plugin 未注册')
+      context.logger.warn('dsh-plugin-pack: commands 服务在册但没有 register，/sp-plugin 未注册')
       return
     }
     context.effect(() => dispose)

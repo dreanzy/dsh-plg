@@ -15,7 +15,7 @@
 7. **tab 首次激活时挂载，之后常驻隐藏**（`display: none`）。待保存改动与滚动位置因此跨 tab 保留；代价是四个域的数据订阅同时活着，非激活域要暂停定时探测。
 8. **chip 合并为一枚**。文本按域拼接，格式 `[字母]名称pack`，字母用 emoji（`U+1F17C` 等负圈大写）；**域是 default pack 时整段省略**，**域被关闭时整段省略**；分隔符 `|` 只连接实际显示的项；全部省略时显示 `Space Pack`。
 9. **新增一条聚合读**：`POST /api/space-pack/state` 返回四域摘要（启用状态、当前 pack 名、路由可用性），页头与 chip 读它。四域内部的整页仍读各自的 `/api/*-pack/{global,workspace,apply}`；**写不合并**，apply 仍按域分工。
-10. **四条 `/pack-model`、`/pack-skill`、`/pack-mcp`、`/pack-plugin` 保留**，不提供 `/pack <域>` 聚合入口。
+10. **四条 `/sp-model`、`/sp-skill`、`/sp-mcp`、`/sp-plugin` 保留**，不提供 `/pack <域>` 聚合入口。
 11. **`@dreanzy/dsh-pack-core` 内联进新包的 `src/core/`，core 包删除**。合并后它不再有跨包消费者。客户端共享层（`scripts/client-shared/`）继续存在，仍按 [ADR-0017](./0017-client-panel-shared-layer.md) 的构建期拼接工作，只是拼接输入从「一个包的四份文件」变成「一个共享层 + 四组域业务面」。
 12. **旧四包 `npm deprecate`，目录保留一个版本周期**，下一个版本再删目录、删 `scripts/release.mjs` 的条目、删 e2e 里的旧包断言。新包**攒到 0.1.0 一次发**，不先发服务端半成品。
 

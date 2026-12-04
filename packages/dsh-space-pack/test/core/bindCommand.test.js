@@ -76,7 +76,7 @@ function specOf(ctx, fake, applied, overrides = {}) {
   return {
     ctx,
     domain: 'skill',
-    command: 'pack-skill',
+    command: 'sp-skill',
     title: 'skill',
     description: 'Bind this workspace to a skill pack',
     hint: '[pack 名]',
@@ -104,7 +104,7 @@ test('注册只带命令名与描述：菜单里不提示参数', () => {
   const { ctx, definitions } = fakeContext()
   registerBindCommand(specOf(ctx, fakeView(), []))
   assert.equal(definitions.length, 1)
-  assert.equal(definitions[0].name, 'pack-skill')
+  assert.equal(definitions[0].name, 'sp-skill')
   assert.equal(definitions[0].input, undefined)
 })
 
@@ -191,7 +191,7 @@ test('没有回答方：退回文本列表，不写盘', async () => {
   assert.equal(applied.length, 0)
   assert.equal(result.kind, 'success')
   assert.match(result.text, /1\. default/)
-  assert.match(result.text, /\/pack-skill <名字>/)
+  assert.match(result.text, /\/sp-skill <名字>/)
 })
 
 test('跳过（selected 为空、无 custom）按取消处理，不写盘', async () => {

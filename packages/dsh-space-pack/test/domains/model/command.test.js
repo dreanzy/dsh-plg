@@ -7,7 +7,7 @@ import { applyCommands, loadState } from '../../../lib/domains/model/policy.js'
 import { installBindCommand } from '../../../lib/domains/model/command.js'
 
 /**
- * `/pack-model` 的接线面。
+ * `/sp-model` 的接线面。
  *
  * 与前三个领域的差别：绑定不改变当前会话的模型，结果文本必须写明「新会话生效」。
  *
@@ -58,7 +58,7 @@ const STANDARD = {
   tiers: { tier1: { name: '侦察', primary: { provider: 'deepseek', model: 'deepseek-chat' }, fallbacks: [] } },
 }
 
-test('注册 pack-model，带参绑定并说明新会话生效', async () => {
+test('注册 sp-model，带参绑定并说明新会话生效', async () => {
   const home = await freshHome()
   await applyCommands(null, [{ op: 'putPack', packId: 'standard', pack: STANDARD }], { home })
   const { context, definitions } = fakeContext()
@@ -71,7 +71,7 @@ test('注册 pack-model，带参绑定并说明新会话生效', async () => {
     { home },
   )
   assert.equal(definitions.length, 1)
-  assert.equal(definitions[0].name, 'pack-model')
+  assert.equal(definitions[0].name, 'sp-model')
 
   const result = await definitions[0].handler({
     agent: { session: { header: { cwd: 'C:/work' } } },
