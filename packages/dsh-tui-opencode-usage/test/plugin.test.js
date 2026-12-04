@@ -1,5 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { apply } from '../lib/index.js'
 
 const usageBody = {
@@ -36,6 +39,17 @@ function setup(options = {}) {
   let dispose = () => {}
   const previousFetch = globalThis.fetch
   const previousKey = process.env.OPENCODE_API_KEY
+  const previousTuiHome = process.env.DSH_TUI_HOME
+  let homeDir
+  const setMounted = (id) => {
+    if (homeDir === undefined) return
+    writeFileSync(join(homeDir, 'session-mounts.json'), JSON.stringify({ version: 1, owners: [{ pid: process.pid, startedAt: 0, sessionIds: [id] }] }))
+  }
+  if (options.mounted !== undefined) {
+    homeDir = mkdtempSync(join(tmpdir(), 'opencode-usage-'))
+    process.env.DSH_TUI_HOME = homeDir
+    setMounted(options.mounted)
+  }
   globalThis.fetch = async (url) => ({
     ok: true,
     status: 200,
@@ -97,10 +111,14 @@ function setup(options = {}) {
     release: () => {
       try { dispose() } catch {}
       globalThis.fetch = previousFetch
+      if (previousTuiHome === undefined) delete process.env.DSH_TUI_HOME
+      else process.env.DSH_TUI_HOME = previousTuiHome
+      if (homeDir !== undefined) { try { rmSync(homeDir, { recursive: true, force: true }) } catch {} }
       if (previousKey === undefined) delete process.env.OPENCODE_API_KEY
       else process.env.OPENCODE_API_KEY = previousKey
     },
     reset: () => { writes.length = 0 },
+    setMounted,
     live: () => writes.filter((write) => write.text !== undefined),
   }
 }
@@ -140,16 +158,53 @@ test('切到非 opencode-go 的模型时字段消失', async (t) => {
   harness.release()
 })
 
-test('resume 到另一个会话时跟着换', async (t) => {
+test('resume 到另一个会话时跟着挂载账本换', async (t) => {
   t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: new Date('2026-12-07T02:00:00Z') })
   const other = { id: 'root-2', header: {} }
-  const harness = setup({ sessions: [{ id: 'root-1', header: {} }] })
+  const harness = setup({ mounted: 'root-1', sessions: [{ id: 'root-1', header: {} }] })
   await flush()
   harness.reset()
   harness.state.sessions = [harness.state.session, other]
+  harness.setMounted('root-2')
   t.mock.timers.tick(3000)
   await flush()
   assert.deepEqual(harness.live().map((write) => write.text).slice(-1), ['on|42%|13%|3%'])
+  harness.release()
+})
+
+test('会话有 Agent 却读不到模型时隐藏，不拿默认模型冒充', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: new Date('2026-12-07T02:00:00Z') })
+  const harness = setup()
+  await flush()
+  harness.reset()
+  harness.change(undefined)
+  await flush()
+  assert.deepEqual(harness.writes.map((write) => [write.key, write.text]), [['opencode-usage', undefined]])
+  harness.release()
+})
+
+test('后台会话出现在名单里也不抢底栏', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: new Date('2026-12-07T02:00:00Z') })
+  const harness = setup({ mounted: 'root-1', selection: { provider: 'deepseek', model: 'deepseek-v4.1-flash' } })
+  await flush()
+  harness.reset()
+  harness.state.sessions = [harness.state.session, { id: 'root-2', header: {} }]
+  t.mock.timers.tick(3000)
+  t.mock.timers.tick(3000)
+  await flush()
+  assert.equal(harness.writes.length, 0)
+  harness.release()
+})
+
+test('挂载切换到不在册的会话时先清空，不继续显示上一个', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: new Date('2026-12-07T02:00:00Z') })
+  const harness = setup({ mounted: 'root-1' })
+  await flush()
+  harness.reset()
+  harness.setMounted('root-9')
+  t.mock.timers.tick(3000)
+  await flush()
+  assert.deepEqual(harness.writes.map((write) => [write.key, write.text]), [['opencode-usage', undefined]])
   harness.release()
 })
 

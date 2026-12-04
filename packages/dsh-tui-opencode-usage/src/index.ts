@@ -3,6 +3,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { findCredential, type UsageCredential } from './credentials.js'
 import { parsePeakCatalog, type PeakMultiplier } from './peak.js'
+import { parseMountedSession } from './mounts.js'
 import { planFields } from './plan.js'
 import { parseUsage, type UsageSnapshot } from './usage.js'
 
@@ -65,6 +66,7 @@ export function apply(ctx: any): void {
   }
 
   const credentialsPath = join(process.env.DSH_HOME ?? join(homedir(), '.dsh'), '.credentials.yaml')
+  const mountsPath = join(process.env.DSH_TUI_HOME ?? join(homedir(), '.dsh-tui'), 'session-mounts.json')
   const readText = (path: string): string | undefined => {
     try { return readFileSync(path, 'utf8') } catch { return undefined }
   }
@@ -158,8 +160,24 @@ export function apply(ctx: any): void {
     }
   }
 
+  const agentOf = (session: SessionLike | undefined): { session?: SessionLike; model?: { current?: () => unknown } } | undefined => {
+    const id = idOf(session)
+    if (id === undefined) return undefined
+    try {
+      const agents = ctx.get('agents')?.list?.()
+      if (!Array.isArray(agents)) return undefined
+      return (agents as { session?: SessionLike; model?: { current?: () => unknown } }[]).find((agent) => idOf(agent?.session) === id)
+    } catch {
+      return undefined
+    }
+  }
+
+  /**
+   * 会话自己的模型。**不含**默认模型兜底：默认模型只在"还没有会话、或会话还没建 Agent"
+   * 时代表屏幕上的模型；一旦会话有 Agent，读不到模型就是"不知道"，不能拿默认值冒充。
+   */
   const caret = (session: SessionLike | undefined): Selection | undefined =>
-    fromProjection(session) ?? fromAgents(session) ?? fromDefaultModel()
+    fromProjection(session) ?? fromAgents(session)
 
   const render = (): void => {
     const plan = planFields({
@@ -187,16 +205,24 @@ export function apply(ctx: any): void {
   const adoptFrom = (session: SessionLike | undefined): void => {
     const id = idOf(session)
     if (id === undefined || isSubagent(session)) return
-    const next = caret(session)
-    debug('adopt id=' + id + ' next=' + (next === undefined ? 'none' : next.provider + '/' + next.model))
+    const found = caret(session)
+    // 有 Agent 却读不到模型 = 不知道；空白会话（还没有 Agent）才允许用默认模型。
+    const next = found ?? (agentOf(session) === undefined ? fromDefaultModel() : undefined)
+    debug('adopt id=' + id + ' next=' + (next === undefined ? 'none' : next.provider + '/' + next.model) + ' agent=' + String(agentOf(session) !== undefined))
     if (id === sessionId) {
-      if (next !== undefined && (selection === undefined || next.provider !== selection.provider || next.model !== selection.model)) {
+      if (next === undefined) {
+        if (selection !== undefined) {
+          selection = undefined
+          render()
+        }
+        return
+      }
+      if (selection === undefined || next.provider !== selection.provider || next.model !== selection.model) {
         selection = next
         render()
       }
       return
     }
-    if (next === undefined) return
     sessionId = id
     selection = next
     render()
@@ -206,11 +232,28 @@ export function apply(ctx: any): void {
    * 兜底对账：启动与 `/resume` 都不一定留下事件，所以按 `sessions.list()` 的进入顺序
    * 取最后一个根会话。没有会话时退回默认模型。
    */
+  /** 本进程挂着的会话：`/resume` 会改写它，比"进入顺序"准。 */
+  const mountedSession = (): string | undefined => parseMountedSession(readText(mountsPath), process.pid)
+
+  /** 当前认定的会话是否还在 store 里（被关掉才需要重认）。 */
+  const sessionsAlive = (): boolean => {
+    if (sessionId === undefined) return false
+    try {
+      const sessions = ctx.get('sessions')?.list?.()
+      if (!Array.isArray(sessions)) return true
+      return (sessions as SessionLike[]).some((session) => idOf(session) === sessionId)
+    } catch {
+      return true
+    }
+  }
+
   const syncSession = (): void => {
     let picked: SessionLike | undefined
+    let listed: SessionLike[] | undefined
     try {
       const sessions = ctx.get('sessions')?.list?.()
       if (Array.isArray(sessions)) {
+        listed = sessions as SessionLike[]
         debug('sync sessions=' + String(sessions.length))
         for (let index = sessions.length - 1; index >= 0; index -= 1) {
           const candidate = sessions[index] as SessionLike | undefined
@@ -225,7 +268,31 @@ export function apply(ctx: any): void {
       warn('列会话失败：' + String(error))
     }
 
+    // 挂载账本优先：它说的就是屏幕上的会话。
+    const mounted = mountedSession()
+    if (mounted !== undefined) {
+      debug('sync mounted=' + mounted)
+      const target = listed?.find((session) => idOf(session) === mounted)
+      if (target !== undefined) {
+        adoptFrom(target)
+        return
+      }
+      // 账本说屏幕上是它，但它还没进 store：先清掉旧结论，别继续显示上一个会话。
+      if (sessionId !== undefined) {
+        sessionId = undefined
+        selection = undefined
+        render()
+      }
+      return
+    }
+
     if (picked !== undefined) {
+      // 已经认过、而且那个会话还在册：不动。否则后台/定时会话会把底栏抢走。
+      if (sessionId !== undefined && picked !== undefined && idOf(picked) === sessionId) {
+        adoptFrom(picked)
+        return
+      }
+      if (sessionId !== undefined && sessionsAlive()) return
       adoptFrom(picked)
       return
     }
