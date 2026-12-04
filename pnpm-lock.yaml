@@ -289,6 +289,24 @@ importers:
         specifier: ^5.0.0
         version: 5.9.3
 
+  packages/dsh-tui-opencode-usage:
+    devDependencies:
+      '@types/node':
+        specifier: ^22.0.0
+        version: 22.20.5
+      typescript:
+        specifier: ^5.0.0
+        version: 5.9.3
+
+  packages/dsh-tui-web-gate:
+    devDependencies:
+      '@types/node':
+        specifier: ^22.0.0
+        version: 22.20.5
+      typescript:
+        specifier: ^5.0.0
+        version: 5.9.3
+
 packages:
 
   '@deepseek-ai/cordis@4.1.0':

@@ -1,0 +1,6 @@
+# 按需打开 Web GUI：/open-web 现取本进程 webServer 的端口，拼 launch token 后交给默认浏览器。
+- insert:
+    - id: web-gate
+      name: '@dreanzy/dsh-tui-web-gate'
+      inject: [commands]
+      config: {}
