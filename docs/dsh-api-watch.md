@@ -249,6 +249,16 @@
 - 判据：`node .tmp/opencode-usage/probe-usage.mjs` 看三个窗口仍带 `percent/status/resetsAt`；`curl https://opencode.ai/inference/go/v1/models` 看 `cost.multipliers` 仍在
 - 退役：opencode 发布带版本的公开用量 API 后，改为按该 API 实现并删除本条
 
+### web-gui-open-services
+
+- 包：`@deepseek-ai/dsh-host-webserver` + `@deepseek-ai/dsh-client-connection`
+- 依赖面：`ctx.webServer.getOrigin()` 与 `ctx.connection.authenticatedUrl(base)`
+- 位置：`packages/dsh-tui-web-gate/src/index.ts`（`resolveTarget`）
+- 起始版本：0.2.2-rc.5
+- 为什么：`/open-web` 的整个价值就是「现取端口 + 现拼 token」。插件用 `ctx.get()` 结构式取服务、没有 import 宿主类型，所以任一方法改名或改签名都不会编译报错，只会让命令返回「拼登录 URL 失败」或「没启用 web 服务」——一句看不出根因的中文。
+- 判据：`packages/dsh-tui-web-gate/test/open-web.test.js` 断言有 `getOrigin`/`authenticatedUrl` 时返回带 `?token=` 的 URL；同时 grep 宿主 `dsh-host-webserver/src/index.ts` 的 `getOrigin` 与 `dsh-client-connection/src/rpc-host.ts` 的 `authenticatedUrl` 仍在
+- 退役：上游提供「打开本进程 Web GUI」的公开命令或服务端点后，改为调用它并删除本条
+
 
 ## blocked
 

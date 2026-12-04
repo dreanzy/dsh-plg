@@ -11,6 +11,7 @@
 - [dsh-model-pack](./packages/dsh-model-pack/GLOSSARY.md): 按工作区决定新建会话模型路由的领域词汇；与三个 manager 同属「按工作区求值」家族，被管理对象从可见性换成了模型路由
 - [dsh-lsp-lens](./packages/dsh-lsp-lens/GLOSSARY.md): 把语言服务器诊断在改完代码后回灌给模型的领域词汇（回灌、脏文件、发现来源、待处理）
 - [dsh-tui-opencode-usage](./packages/dsh-tui-opencode-usage/GLOSSARY.md): 在 dsh-tui 底栏常显 opencode-go 订阅用量的终端插件领域词汇（底栏字段、字段槽、用量窗口、峰谷档）
+- [dsh-tui-web-gate](./packages/dsh-tui-web-gate/GLOSSARY.md): 在 dsh-tui 里按需打开本进程 Web GUI 的领域词汇（Web GUI 门、本进程 Web GUI、登录 URL、按需打开、失败退化）
 
 ## Relationships
 
