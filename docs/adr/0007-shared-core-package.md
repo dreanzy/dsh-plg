@@ -38,6 +38,16 @@ ADR-0002 记的是"重复的基础设施约 150 行，对三包 13672 行约 1%"
 
 2026-11-26 追加（见 [ADR-0016](./0016-roster-and-draft-into-core.md)）：名册读侧框架（`parseRoster` / `packViews` / `readJson`）与写侧草稿辅助（`setKey` / `findPack` / `assertNameFree` / `nextPackId` / `copyName` / `assertPackRoom` / `nextGroupId` / `requireName`）也进了 core。上表「条目 schema 留在各包」的判定仍成立——进 core 的是条目**之外**的框架。
 
+2026-12-05 追加：上表里的 `effective` 骨架至此仍未落地（`src/core/` 没有这个文件，三域各写一份且已按 `hidden` 与 diff 供给分叉），本次评审把它定为下一步。落地形状与表中原判定有三处明确化：
+
+- **一个构造函数，不导出规则层。** core 接受 `{ keys, default, groups, chain, bound, complete }`，一次产出 `{ complete, rows, diff, groupRanks, isOpen }`；`rows` 就是技能与插件共用的那 12 个字段。项值、组值、落点、档位留在模块内，不公开第二个入口——目前两个调用点都只消费完整装配。
+- **链起点与覆盖列分开入参。** `chain` 决定项开不开，`bound` 决定行上的原始记录、落点与档位；全局面板是 `chain: null` 而 `bound` 仍指向工作区绑定的 pack。折成一个 `scope` 枚举会让「全局面板显示哪一层」变成不可表达的隐式约定，而现状确实是分裂的：开关值按 default 回答，档位按绑定 pack 回答。
+- **MCP 只复用 `rankOf` 与求值器，不接整链。** 它的链终点是 `!declaredDisabled` 而不是常量 `true`，行标识是行键加 server 名两个，`open` 也不随 `complete` 降级。为合流给它加开关参数，正是「重新审视的条件」那条警告的走样。
+
+模型域排除：被管理对象是路由而不是能力项（[ADR-0003](./0003-model-scheme-over-agent-preset.md)）。可执行判据：`EffectiveInput` 除 `chain.id` 外不许出现可选属性，出现第一个即视为边界切错，退回收窄。
+
+本表第 35 行的快照缓存骨架同样仍未收，本次评审单独列为候选，不与 `effective` 合并处理。
+
 不抽：
 
 - **`hooks`**：四份 Jaccard 0.04–0.10，是四套宿主接线，不是同一段代码。合并只会把四个适配器缝进一个文件。
