@@ -1,6 +1,6 @@
 {
   "name": "@dreanzy/dsh-space-pack",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "把模型、技能、MCP、插件四个域的 pack 策略装进一个插件：一个设置页、一枚 chip、四条绑定命令。",
   "keywords": [
     "dsh",
@@ -34,14 +34,12 @@
       "import": "./lib/index.js"
     },
     "./client": "./client/client.js",
-    "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg",
     "./package.json": "./package.json"
   },
   "files": [
     "lib",
     "client/client.js",
-    "locale/*.json",
     "icon.svg",
     "cordis.patch.yml"
   ],
