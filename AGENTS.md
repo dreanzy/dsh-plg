@@ -12,7 +12,7 @@ The five canonical triage roles use their default label strings unchanged: `need
 
 ### Domain docs
 
-Single-context layout: one `GLOSSARY.md` at the repo root plus `docs/adr/`. See `docs/agents/domain.md`.
+多 context 布局：根 `GLOSSARY-MAP.md` 指向各 context 的术语表，系统级决策在 `docs/adr/`。本仓库的 context 单位是包——根 `GLOSSARY.md` 管装配语义与四域共有的作用域词汇，域级术语在 `packages/dsh-space-pack/docs/<域>/GLOSSARY.md`。见 `docs/agents/domain.md`。
 
 ## 上游 API 观察清单
 

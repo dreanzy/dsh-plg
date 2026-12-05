@@ -38,6 +38,25 @@ Multi-context repo (presence of `GLOSSARY-MAP.md` at the root):
         └── docs/adr/
 ```
 
+## This repo
+
+本仓库的 context 单位是**包**，不是上面示例里的 `src/<context>/`：
+
+```
+/
+├── GLOSSARY-MAP.md                  ← 指向每个 context 的术语表
+├── GLOSSARY.md                      ← 装配语义、四个域共有的作用域词汇
+├── docs/adr/                        ← 系统级决策
+└── packages/
+    ├── dsh-space-pack/
+    │   ├── docs/model/GLOSSARY.md   ← 域级术语（模型、技能、MCP、插件四个域）
+    │   ├── docs/skill/GLOSSARY.md
+    │   └── docs/<域>/adr/           ← 域级决策
+    ├── dsh-lsp-lens/GLOSSARY.md
+    └── dsh-tui-*/GLOSSARY.md
+```
+
+域级术语从「包级」变成「域级」是 [ADR-0024](../adr/0024-remove-legacy-pack-directories.md) 的结果：旧四包目录删除，文档整体迁入 Space Pack。改术语时先看 `GLOSSARY-MAP.md` 里它在哪个 context，别在根术语表里重复定义域内词。
 ## Use the glossary's vocabulary
 
 When your output names a domain concept (in an issue title, a refactor proposal, a hypothesis, a test name), use the term as defined in `GLOSSARY.md`. Don't drift to synonyms the glossary explicitly avoids.
