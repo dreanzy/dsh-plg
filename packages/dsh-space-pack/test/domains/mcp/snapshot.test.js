@@ -239,3 +239,41 @@ test('按目录失效不带 scope 时清掉该目录全部格子', async () => {
   assert.equal(f.snapshot.read('D:/proj', scopeA), null)
   assert.equal(f.snapshot.read('D:/proj', scopeB), null)
 })
+
+// 技能域有一份对应的用例；这一份当时没跟过来，而 MCP 的 compute 在写完只有
+// `entries.set` 一行（no epoch guard），失效与在飞刷新重叠时旧值会复活。
+test('在飞的 refresh 被 invalidate 后不把旧值写回缓存', async () => {
+  // 让 load 卡住，制造「refresh 在飞时被失效」的窗口。
+  let release
+  const gate = new Promise((resolve) => {
+    release = resolve
+  })
+  let calls = 0
+  let policy = policyOf({ pack: packOf({ 'global:a': { enabled: false } }), packId: 'p1' })
+  const snapshot = createScopeSnapshot({
+    scan: () => ({ rows: [row('global:a', 'a')], complete: true, warnings: [] }),
+    load: async () => {
+      calls += 1
+      // 在挂起前捕获：否则「第一次读到的是旧策略」这件事测不出来，两条断言都会
+      // 因为同一个新值而失真。
+      const read = policy
+      if (calls === 1) await gate
+      return { policy: read, owned: { version: 1, servers: {} }, warnings: [] }
+    },
+    fingerprint: async () => '0',
+  })
+
+  const pending = snapshot.refresh('D:/proj')
+  // 先让 compute 走进 load 并卡在门后：此刻它读到的才是旧策略。
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  // 失效发生在计算中途：指纹不变，只有世代号能区分。
+  snapshot.invalidate('D:/proj')
+  policy = policyOf({ pack: null, packId: 'default' })
+  release()
+  await pending
+
+  // 旧值不得留在缓存里：下一次 refresh 必须重算并看到新策略。
+  const after = await snapshot.refresh('D:/proj')
+  assert.equal(after.policy.packId, 'default', '失效后必须读到新策略，而不是被写回的旧值')
+  assert.equal(calls, 2, '旧值写回会让第二次刷新命中缓存，不再读盘')
+})

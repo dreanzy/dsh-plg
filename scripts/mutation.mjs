@@ -202,6 +202,19 @@ const SERVER = [
     to: 'packs.packs[binding] === undefined',
   },
   {
+    // 失效后在飞的刷新把旧值写回：保存策略后永久不生效，直到文件字节数或 mtime 变化。
+    name: 'MCP 快照失效后仍回填旧值',
+    file: 'packages/dsh-space-pack/src/domains/mcp/snapshot.ts',
+    from: '    if ((epochs.get(key) ?? 0) === epoch) entries.set(key, { value, fingerprint: stamp })',
+    to: '    entries.set(key, { value, fingerprint: stamp })',
+  },
+  {
+    name: '技能快照失效后仍回填旧值',
+    file: 'packages/dsh-space-pack/src/domains/skill/snapshot.ts',
+    from: '    if ((epochs.get(key) ?? 0) === epoch) entries.set(key, { value, fingerprint: stamp })',
+    to: '    entries.set(key, { value, fingerprint: stamp })',
+  },
+  {
     name: 'landing 恒为 true',
     file: 'packages/dsh-space-pack/src/core/effective.ts',
     from: '    const landing = groupWorkspace ?? globalDecision.value',

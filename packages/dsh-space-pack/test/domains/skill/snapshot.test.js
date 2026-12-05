@@ -165,14 +165,18 @@ test('在飞的 refresh 被 invalidate 后不把旧值写回缓存', async () =>
   const snapshot = createScopeSnapshot({
     loadPolicy: async () => {
       calls += 1
+      // 在挂起前捕获：否则「第一次读到的是旧策略」这件事测不出来，第一个断言恒真。
+      const read = items
       if (calls === 1) await gate
-      return policyOf(items)
+      return policyOf(read)
     },
     readInventory: async () => ({ rows: [row('off-a')], complete: true }),
     fingerprint: async () => '0',
   })
 
   const pending = snapshot.refresh('/proj')
+  // 先让 compute 走进 loadPolicy 并卡在门后：此刻它读到的才是旧策略。
+  await new Promise((resolve) => setTimeout(resolve, 0))
   // 失效发生在计算中途：指纹不变，只有世代号能区分。
   snapshot.invalidate('/proj')
   items = {}
