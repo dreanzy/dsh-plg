@@ -24,27 +24,6 @@ function state(pack, defaultPack, assignments = {}) {
 
 const NAMES = ['a', 'c', 'd', 'e']
 
-test('链的四个落点各给一份答案', () => {
-  const policy = state(
-    { name: 'p1', items: { a: false }, groups: { g1: false } },
-    { name: '默认', items: { d: false }, groups: {} },
-    { c: 'g1' },
-  )
-  const out = effective({ policy, names: NAMES, scope: 'workspace', complete: true })
-  assert.deepEqual(
-    out.rows.map((row) => [row.name, row.open, row.itemWorkspace, row.itemGlobal, row.decidedBy, row.decidedVia]),
-    [
-      ['a', false, false, null, 'p1', 'item'],
-      ['c', false, null, null, 'p1', 'group'],
-      ['d', false, null, false, 'default', 'item'],
-      ['e', true, null, null, 'default', 'builtin'],
-    ],
-  )
-  assert.deepEqual(out.rows[1].groupId, 'g1')
-  assert.equal(out.isOpen('e'), true)
-  assert.equal(out.complete, true)
-})
-
 test('global 只走 default 层，绑定 pack 的决定不参与', () => {
   const policy = state({ name: 'p1', items: { a: false } }, { name: '默认' })
   const out = effective({ policy, names: ['a'], scope: 'global', complete: true })

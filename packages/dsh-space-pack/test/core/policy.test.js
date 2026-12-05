@@ -49,6 +49,18 @@ test('指向已删分组的残留归属不参与求值', () => {
   assert.equal(resolver.decide('a').via, 'builtin')
   assert.equal(resolver.groupOf('a'), undefined)
 })
+test('原型链上的同名键不算用户的记录', () => {
+  const resolver = createResolver({
+    pack: { items: {}, groups: {} },
+    packId: 'p1',
+    defaultPack: { items: {}, groups: {} },
+    groups: { groups: [], assignments: {} },
+  })
+  // 直接索引会拿到 Object.prototype.toString，把它当成「用户设过这一项」。
+  assert.deepEqual(resolver.decide('toString'), { value: true, packId: 'default', via: 'builtin' })
+  assert.equal(resolver.isOpen('constructor'), true)
+})
+
 test('rankOf：四档与落点未知', () => {
   // 显式记录优先，与落点无关。
   assert.equal(rankOf(true, false, false), 'explicit-on')

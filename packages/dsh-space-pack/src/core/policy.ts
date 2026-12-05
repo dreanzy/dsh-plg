@@ -82,6 +82,21 @@ export interface GroupRegistryLike {
   readonly assignments: Readonly<Record<string, string>>
 }
 
+/**
+ * 某一项所属的分组 id；未分组、或指向已删除的分组时返回 \`undefined\`。
+ *
+ * 归属表里的值可能指向一个已经删掉的分组。那时它不能被当成「还归这个组」——否则
+ * 一个早已不存在的组还能决定项可不可见。求值、差异比较与显示态都走这一份判定。
+ */
+export function groupIdOf(groups: GroupRegistryLike, name: string): string | undefined {
+  const groupId = groups.assignments[name]
+  if (groupId === undefined || groupId === '') return undefined
+  for (const group of groups.groups) {
+    if (group.id === groupId) return groupId
+  }
+  return undefined
+}
+
 /** 求值上下文：工作区绑定的 pack、default pack 与组归属。 */
 export interface ResolverInput {
   /** 工作区绑定的 pack；未绑定、绑定悬空或绑定到 `default` 时为 `null`。 */
@@ -119,28 +134,30 @@ export interface Resolver {
 export function createResolver(input: ResolverInput): Resolver {
   const { pack, defaultPack, groups } = input
   const packId = pack === null ? DEFAULT_PACK_ID : (input.packId ?? DEFAULT_PACK_ID)
-  const groupOf = (name: string): string | undefined => {
-    const groupId = groups.assignments[name]
-    if (groupId === undefined || groupId === '') return undefined
-    for (const group of groups.groups) {
-      if (group.id === groupId) return groupId
-    }
-    return undefined
-  }
+  const groupOf = (name: string): string | undefined => groupIdOf(groups, name)
+  /**
+   * 取 pack 上的一项记录：先判自有键，再取值。
+   *
+   * 直接索引会把原型链上的同名键当成用户的记录——`items['toString']` 拿到的是函数，
+   * 于是「用户设过这一项」成立，值却不是一个布尔。
+   */
+  const ownOf = (table: Readonly<Record<string, boolean>>, key: string): boolean | undefined =>
+    Object.hasOwn(table, key) ? table[key] : undefined
+
   const decide = (name: string): Decision => {
     const groupId = groupOf(name)
     if (pack !== null) {
-      const own = pack.items[name]
+      const own = ownOf(pack.items, name)
       if (own !== undefined) return { value: own, packId, via: 'item' }
       if (groupId !== undefined) {
-        const byGroup = pack.groups[groupId]
+        const byGroup = ownOf(pack.groups, groupId)
         if (byGroup !== undefined) return { value: byGroup, packId, via: 'group' }
       }
     }
-    const top = defaultPack.items[name]
+    const top = ownOf(defaultPack.items, name)
     if (top !== undefined) return { value: top, packId: DEFAULT_PACK_ID, via: 'item' }
     if (groupId !== undefined) {
-      const byGroup = defaultPack.groups[groupId]
+      const byGroup = ownOf(defaultPack.groups, groupId)
       if (byGroup !== undefined) return { value: byGroup, packId: DEFAULT_PACK_ID, via: 'group' }
     }
     return { value: true, packId: DEFAULT_PACK_ID, via: 'builtin' }

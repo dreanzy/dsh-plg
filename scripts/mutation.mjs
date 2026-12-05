@@ -181,21 +181,50 @@ const SERVER = [
     to: '      throw error',
   },
   {
+    // 全局面板也走工作区链：开关值变成「被这个工作区覆盖成什么」，
+    // 而全局面板的开关列本该显示默认值。
+    name: 'global 视图也从工作区链起跳',
+    file: 'packages/dsh-space-pack/src/domains/plugin/effective.ts',
+    from: "      scope === 'workspace' && policy.pack !== null",
+    to: '      policy.pack !== null',
+  },
+  {
     name: 'landing 恒为 true',
-    file: 'packages/dsh-space-pack/src/domains/skill/effective.ts',
-    from: '      landing: groupValueOf(policy.pack, resolver.groupOf(name)) ?? globalResolver.decide(name).value,',
-    to: '      landing: true,',
+    file: 'packages/dsh-space-pack/src/core/effective.ts',
+    from: '    const landing = groupWorkspace ?? globalDecision.value',
+    to: '    const landing = true',
   },
   {
     name: 'open 恒为 true',
-    file: 'packages/dsh-space-pack/src/domains/skill/effective.ts',
+    file: 'packages/dsh-space-pack/src/core/effective.ts',
     from: '      open: complete ? decision.value : null,',
     to: '      open: complete ? true : null,',
   },
   {
+    // 直接索引退回原型链：items['toString'] 被当成用户的记录，值却不是布尔。
+    name: '求值链退回原型链索引',
+    file: 'packages/dsh-space-pack/src/core/policy.ts',
+    from: '    Object.hasOwn(table, key) ? table[key] : undefined',
+    to: '    table[key]',
+  },
+  {
+    // 落点只看 default 层：组级开关不再影响「跟随时会落到哪」，档位随之错。
+    name: '落点丢掉覆盖列的组级记录',
+    file: 'packages/dsh-space-pack/src/core/effective.ts',
+    from: '    const landing = groupWorkspace ?? globalDecision.value',
+    to: '    const landing = globalDecision.value',
+  },
+  {
+    // 名册残缺时行仍下发「开/关」：面板显示可用，装配却拿不到可信度。
+    name: '名册残缺时行仍带生效值',
+    file: 'packages/dsh-space-pack/src/core/effective.ts',
+    from: '      open: complete ? decision.value : null,',
+    to: '      open: decision.value,',
+  },
+  {
     name: '求值链丢掉 default 层',
     file: 'packages/dsh-space-pack/src/core/policy.ts',
-    from: '    const top = defaultPack.items[name]',
+    from: '    const top = ownOf(defaultPack.items, name)',
     to: '    const top = undefined',
   },
   {

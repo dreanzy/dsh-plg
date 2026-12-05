@@ -49,6 +49,7 @@ export {
 
 export {
   createResolver,
+  groupIdOf,
   normalizeCwd,
   rankOf,
   RANK_ORDER,
@@ -94,3 +95,12 @@ export {
   type RosterDeps,
   type RosterResult,
 } from './roster.js'
+
+export {
+  effective,
+  type ChainLayer,
+  type Effective,
+  type EffectiveDiff,
+  type EffectiveInput,
+  type EffectiveRow,
+} from './effective.js'
