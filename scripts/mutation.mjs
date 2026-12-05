@@ -62,7 +62,7 @@ const CLIENT_LAYERS = [
   { name: 'check-panels', run: () => run('node', ['scripts/check-panels.mjs'], ROOT) },
   {
     name: '渲染测试',
-    run: () => run('node', ['--test', '--test-isolation=none', 'test/pack-page.test.js'], join(ROOT, 'packages/dsh-skill-pack')),
+    run: () => run('node', ['--test', '--test-isolation=none', 'test/domains/skill/pack-page.test.js'], join(ROOT, 'packages/dsh-space-pack')),
   },
 ]
 
@@ -109,19 +109,19 @@ const SERVER_LAYERS = [
 const CLIENT = [
   {
     name: '分包页读工作区字段（row.itemWorkspace）',
-    file: 'packages/dsh-skill-pack/client/panel.js',
+    file: 'packages/dsh-space-pack/client/domains/skill/panel.js',
     from: '                const value = packItemOf(pack, row.name)',
     to: '                const value = row.itemWorkspace',
   },
   {
     name: '分包页 isDefault 判 sortPack === null',
-    file: 'packages/dsh-skill-pack/client/panel.js',
+    file: 'packages/dsh-space-pack/client/domains/skill/panel.js',
     from: 'packRankOf(packItemOf(sortPack, row.name), isDefault, landingOf(sortPack, sortDefault, row.name, gid))',
     to: 'packRankOf(packItemOf(sortPack, row.name), sortPack === null, landingOf(sortPack, sortDefault, row.name, gid))',
   },
   {
     name: '新建 pack 后不自动选中',
-    file: 'packages/dsh-skill-pack/client/panel.js',
+    file: 'packages/dsh-space-pack/client/domains/skill/panel.js',
     from: 'wanted.current = new Set(packs.map((entry) => entry.id))',
     to: 'wanted.current = new Set()',
   },
@@ -149,7 +149,7 @@ const CLIENT = [
     name: '对照：只改注释里的一个词',
     expect: 'missed',
     only: ['渲染测试'],
-    file: 'packages/dsh-skill-pack/client/panel.js',
+    file: 'packages/dsh-space-pack/client/domains/skill/panel.js',
     from: '本包的面板业务面',
     to: '本包的面板业务面（对照）',
   },
@@ -176,25 +176,25 @@ const SERVER = [
     // 返回 404 `Session not found`。SDK 不清 `_sessionId`、不触发 `onclose`，
     // 连接看起来一直活着——一次超时就让这台 server 永久废掉。
     name: '连接失效后不自愈',
-    file: 'packages/dsh-mcp-pack/src/mcp-connection.ts',
+    file: 'packages/dsh-space-pack/src/domains/mcp/mcp-connection.ts',
     from: '      if (!isConnectionLost(error)) throw error',
     to: '      throw error',
   },
   {
     name: 'landing 恒为 true',
-    file: 'packages/dsh-skill-pack/src/effective.ts',
+    file: 'packages/dsh-space-pack/src/domains/skill/effective.ts',
     from: '      landing: groupValueOf(policy.pack, resolver.groupOf(name)) ?? globalResolver.decide(name).value,',
     to: '      landing: true,',
   },
   {
     name: 'open 恒为 true',
-    file: 'packages/dsh-skill-pack/src/effective.ts',
+    file: 'packages/dsh-space-pack/src/domains/skill/effective.ts',
     from: '      open: complete ? decision.value : null,',
     to: '      open: complete ? true : null,',
   },
   {
     name: '求值链丢掉 default 层',
-    file: 'packages/dsh-pack-core/src/policy.ts',
+    file: 'packages/dsh-space-pack/src/core/policy.ts',
     from: '    const top = defaultPack.items[name]',
     to: '    const top = undefined',
   },
@@ -202,7 +202,7 @@ const SERVER = [
     // pack 名册退回按 id 排：id 与名字脱钩，用户看到的顺序就成了「创建顺序」。
     // 排序收进 core 后（ADR-0016），变异目标跟着搬到 roster.ts。
     name: 'pack 名册退回按 id 排',
-    file: 'packages/dsh-pack-core/src/roster.ts',
+    file: 'packages/dsh-space-pack/src/core/roster.ts',
     lines: [154, 157],
     repl: ['    const byName = a.localeCompare(b)'],
   },
@@ -215,7 +215,7 @@ const SERVER = [
     // 单测里 `profileDirs()` 读的是假目录，验不到 profileContext 是否真的注入到了插件
     // 进程；能抓住它的只有 e2e。`--no-e2e` 时跳过这一条，不当作「漏网」。
     requiresE2e: true,
-    file: 'packages/dsh-plugin-pack/src/catalog.ts',
+    file: 'packages/dsh-space-pack/src/domains/plugin/catalog.ts',
     from: '  if (profileDirHint !== null && (await isProfileDir(profileDirHint))) {\n    return { dirs: [profileDirHint], certain: true }\n  }',
     to: '  // 变异：忽略 profileContext，退回全扫',
   },
@@ -224,7 +224,7 @@ const SERVER = [
     // 症状不是报错，而是名册段被反复重装、tools/change 自我驱动成重算风暴——
     // 「删掉不红」正是这条必须进变异表的原因。
     name: "mcp 落地丢掉安装指纹（每轮重装）",
-    file: "packages/dsh-mcp-pack/src/hooks.ts",
+    file: "packages/dsh-space-pack/src/domains/mcp/hooks.ts",
     from: "    if (previous !== undefined && previous.key === key) return previous",
     to: "    void previous",
   },
@@ -233,14 +233,14 @@ const SERVER = [
     // 的 ctx.effect 自带 epoch 守卫所以看不出来，但 dsh-system-prompt 的段落 undo 是
     // splice(indexOf(reg), 1)——去掉守卫后第二次会删掉同层最后一项。
     name: "释放器丢掉一次性记账",
-    file: "packages/dsh-pack-core/src/dispose.ts",
+    file: "packages/dsh-space-pack/src/core/dispose.ts",
     from: "  if (released.has(dispose)) return undefined",
     to: "  if (false && released.has(dispose)) return undefined",
   },
   {
     // 读目录失败当成「确定没有」：面板会显示「什么都没装」，真相是读不出来。
     name: "读目录失败当成「确定没有 profile」",
-    file: "packages/dsh-plugin-pack/src/catalog.ts",
+    file: "packages/dsh-space-pack/src/domains/plugin/catalog.ts",
     from: "  return (error as { code?: string }).code === 'ENOENT'",
     to: "  return typeof error === 'object'",
   },
@@ -248,18 +248,22 @@ const SERVER = [
     // 2026-12-01 修 mount 的 bind 时引入：把绑定挪回 dispose() 里，每次都是新函数，
     // `disposeQuietly` 的幂等键失效，宿主撤销函数被调两次。
     name: "mount 每次 dispose 都重新绑定（去重失效）",
-    file: "packages/dsh-mcp-pack/src/mount.ts",
+    file: "packages/dsh-space-pack/src/domains/mcp/mount.ts",
     from: "      if (hostDispose !== null) disposeQuietly(hostDispose)",
     to: "      if (hostDispose !== null) disposeQuietly(hostDispose.bind(null))",
   },
   {
-    // 对照：改一行不可达的防御分支。不该被任何一层抓住——被抓住说明这条分支
-    // 其实可达（认知错了），或者有测试在断言一件没人能触发的事。
-    name: '对照：改不可达的防御分支',
+    // 对照：任何一层都不该抓住。被抓住说明变异其实改变了可观察行为，或者测试在
+    // 断言一件没人能触发的事。
+    //
+    // 原先用「把 `row === undefined` 的 `continue` 改成 `break`」：那个分支在旧 core
+    // 里不可达。合并后 core 的测试覆盖了它，变异真的被抓（2026-12-05 实测报「本该不被
+    // 抓住，却被单测抓住」）。改成只动注释：注释不参与编译，也不进任何断言。
+    name: '对照：只改一条注释的措辞',
     expect: 'missed',
-    file: 'packages/dsh-pack-core/src/roster.ts',
-    from: '    if (row === undefined) continue',
-    to: '    if (row === undefined) break',
+    file: 'packages/dsh-space-pack/src/core/roster.ts',
+    from: ' * `default` 不参与名字序：它是求值链终点，不是一张普通 pack，混进名字序里用户找',
+    to: ' * `default` 不参与名字序：它是求值链终点，不是一张普通 pack，混进名字序里用户得',
   },
 ]
 

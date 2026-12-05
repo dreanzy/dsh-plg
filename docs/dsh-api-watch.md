@@ -2,6 +2,8 @@
 
 本项目对上游的脆弱依赖。检查 DSH 更新时先过这份清单，再做常规使用面比对。
 
+合并（[ADR-0023](./adr/0023-merge-four-packs-into-space-pack.md)）后，下面 `位置` / `判据` 里的路径已改指 `packages/dsh-space-pack/` 下的域目录；行号是合并前的，搬移后可能偏移。
+
 三个 scope：`@deepseek-ai/*`（插件契约主体）、`@deepseek-harness-tui/dsh-tui`（第三方 TUI 宿主，自己的版本线与仓库）、外部端点（无兼容承诺）。scope 决定去哪取新版，判据里必须写明。
 
 三类条目：
@@ -20,7 +22,7 @@
 
 - 包：`@deepseek-ai/dsh-mcp-client`
 - 复刻对象：`publicToolName` —— `mcp__<server>__<raw>`，非法字符换 `_`，超 64 位截断并追加 12 位 SHA-256
-- 位置：`packages/dsh-mcp-pack/src/public-name.ts:18`
+- 位置：`packages/dsh-space-pack/src/domains/mcp/public-name.ts:18`
 - 起始版本：0.2.2-rc.1
 - 为什么：宿主没导出公开名生成规则，本地按源码逐字复刻；规则一变，toolview 与命名空间会静默失准
 - 判据：比对 dsh-mcp-client 公开名生成函数的前缀、字符集、长度上限与哈希长度
@@ -30,7 +32,7 @@
 
 - 包：`@deepseek-ai/dsh-mcp-client`
 - 复刻对象：`SERVER_NAME_PATTERN = /^[A-Za-z0-9_-]{1,32}$/`
-- 位置：`packages/dsh-mcp-pack/src/servers.ts:7`
+- 位置：`packages/dsh-space-pack/src/domains/mcp/servers.ts:7`
 - 起始版本：0.2.2-rc.1
 - 为什么：宿主对 `serverName` 的约束，超出即无法挂载；本地逐字复刻
 - 判据：比对 dsh-mcp-client 的 `SERVER_NAME_PATTERN` 字符集与长度，并确认入口仍导出该常量
@@ -41,7 +43,7 @@
 
 - 包：`@deepseek-ai/dsh-mcp-client`
 - 复刻对象：`ServerDef` 形状对齐宿主 `Config` —— stdio 的 `command`/`args`/`env`/`cwd`，streamable-http 的 `url`/`headers`；0.2.2-rc.3 起宿主另有 `startupTimeoutMs`/`closeTimeoutMs`/`expandTemplates`，0.2.2-rc.5 起另有 `failOnStartupError`/`maxInstructionBytes`/`reconnect`，本地均未复刻
-- 位置：`packages/dsh-mcp-pack/src/servers.ts:10`
+- 位置：`packages/dsh-space-pack/src/domains/mcp/servers.ts:10`
 - 起始版本：0.2.2-rc.1
 - 为什么：托管定义直接写进宿主的配置结构，字段增减不会编译报错，只会在运行时被忽略或拒绝
 - 判据：比对 dsh-mcp-client 的 `StdioConfig` 与 `StreamableHttpConfig` 字段
@@ -51,9 +53,9 @@
 
 - 包：`@deepseek-ai/dsh-tools`
 - 复刻对象：`defineTool` 产出的对象形状 —— `name` / `output` / `parameters`（原始 JSON Schema）
-- 位置：`packages/dsh-model-pack/src/tools.ts:12`
+- 位置：`packages/dsh-space-pack/src/domains/model/tools.ts:12`
 - 起始版本：0.2.2-rc.1
-- 为什么：`@deepseek-ai/dsh-tools` 不在 dsh-model-pack 的依赖里，只能手工构造同形状对象
+- 为什么：`@deepseek-ai/dsh-tools` 不在 `@dreanzy/dsh-space-pack` 的依赖里，只能手工构造同形状对象
 - 判据：比对 `packages/core/tools/src/schema.ts` 中 `defineTool` 返回对象的字段与 JSON Schema 形态
 - 退役：把 dsh-tools 加进依赖并改用 `defineTool`，或宿主导出构造器
 
@@ -61,9 +63,9 @@
 
 - 包：`@deepseek-ai/dsh-subagent`
 - 复刻对象：`SubagentActivationSpec` 的形状 —— `provider` / `delivery` / `prompt` / `parent` / `agentOptions` / `cwd` / `maxDepth` / `signal` 全部在 **spec 顶层**，没有 `request` 这一层；`signal` 必填
-- 位置：`packages/dsh-model-pack/src/tools.ts:306`
+- 位置：`packages/dsh-space-pack/src/domains/model/tools.ts:306`
 - 起始版本：0.2.2-rc.1
-- 为什么：`@deepseek-ai/dsh-subagent` 不在 dsh-model-pack 的依赖里，spec 只能以 `Record<string, unknown>` 手工构造，没有 import 宿主类型，签名比对抓不到。形状写错时 `startActivation` 在 `spec.parent.id` 处抛 `TypeError`，探测通过、启动失败，只在真正调用工具时暴露
+- 为什么：`@deepseek-ai/dsh-subagent` 不在 `@dreanzy/dsh-space-pack` 的依赖里，spec 只能以 `Record<string, unknown>` 手工构造，没有 import 宿主类型，签名比对抓不到。形状写错时 `startActivation` 在 `spec.parent.id` 处抛 `TypeError`，探测通过、启动失败，只在真正调用工具时暴露
 - 判据：比对 `dsh-subagent/src/types.ts` 的 `SubagentActivationSpec` 字段集与嵌套层级，并确认 `signal` 是否仍必填
 - 退役：把 `@deepseek-ai/dsh-subagent` 加进依赖并直接 import `SubagentActivationSpec` 类型，让编译器而不是测试来守这个形状
 
@@ -71,37 +73,37 @@
 
 - 包：`@deepseek-ai/dsh-agent-team`
 - 复刻对象：团队开关的读取方式 —— `agentTeams.isEnabled(agent)` 读根会话投影里的 `team/mode` 事件；开关是**会话级**，不是工作区级
-- 位置：`packages/dsh-model-pack/src/hooks.ts:218`
+- 位置：`packages/dsh-space-pack/src/domains/model/hooks.ts:218`
 - 起始版本：0.2.2-rc.3
-- 为什么：`@deepseek-ai/dsh-agent-team` 不在 dsh-model-pack 的依赖里，只能按服务名现取、按方法名现调。官方 `team:policy` 段（order 600）在团队开启时让模型用裸名 `subagent` 派成员，而本插件注册 `subagent_tier` 后会 deny 它——不读这个开关就无法只在团队开启时纠偏
-- 判据：`packages/dsh-model-pack/test/hooks.test.js` 断言 `agentTeams.isEnabled` 返回 true 时 `model-pack.team` 段文本非空、返回 false 或抛错时为空串
+- 为什么：`@deepseek-ai/dsh-agent-team` 不在 `@dreanzy/dsh-space-pack` 的依赖里，只能按服务名现取、按方法名现调。官方 `team:policy` 段（order 600）在团队开启时让模型用裸名 `subagent` 派成员，而本插件注册 `subagent_tier` 后会 deny 它——不读这个开关就无法只在团队开启时纠偏
+- 判据：`packages/dsh-space-pack/test/domains/model/hooks.test.js` 断言 `agentTeams.isEnabled` 返回 true 时 `model-pack.team` 段文本非空、返回 false 或抛错时为空串
 - 退役：官方给 `systemPrompt` 段提供「按团队模式条件注入」的声明式入口，或 `team:policy` 段本身改为引用实际可用的委派工具
 
 ### team-policy-carries-claim-flow
 
 - 包：`@deepseek-ai/dsh-tool-agent-team`
 - 复刻对象：官方 `TEAM_POLICY` 文本承担任务板的**流程**（`list → get → claim with the current revision → complete`），本插件 `model-pack.team` 只补**判据**（何时建板、`write_scopes`），不重复流程
-- 位置：`packages/dsh-model-pack/src/prompt.ts`（`TEAM_SECTION_TEXT`）
+- 位置：`packages/dsh-space-pack/src/domains/model/prompt.ts`（`TEAM_SECTION_TEXT`）
 - 起始版本：0.2.2-rc.5
 - 为什么：两段同题、进同一份 system prompt，靠「官方讲流程、本地讲判据」的分工避免第二个事实源。官方若删掉 claim/revision 流程（或把它挪进工具描述），本地判据就缺了执行步骤——模型会建板却不会推进
-- 判据：`dsh-tool-agent-team/src/index.ts` 的 `TEAM_POLICY` 仍含 `claim with the current revision` 与 `complete`；`packages/dsh-model-pack/test/prompt.test.js` 断言团队段不含 `claim`
+- 判据：`dsh-tool-agent-team/src/index.ts` 的 `TEAM_POLICY` 仍含 `claim with the current revision` 与 `complete`；`packages/dsh-space-pack/test/domains/model/prompt.test.js` 断言团队段不含 `claim`
 - 退役：官方把流程改由工具描述或输出 schema 承载（不再依赖段文本），或官方提供可组合的团队段扩展点
 
 ### session-resolve-services
 
 - 包：`@deepseek-ai/dsh-agents` / `@deepseek-ai/dsh-session`（服务名 `agents` 与 `sessionQuery`）
 - 复刻对象：把 `sessionId` 解析成工作目录的两条通道 —— `agents.get(id)` 返回的 Agent 本体（`session.projections.faceOf('workingDirectory')`），以及 `sessionQuery.observeSession(id)` 返回的观察体（`projections.values.workingDirectory`）。观察体只暴露 `Symbol.dispose`，没有 `.dispose()`，且必须在 `finally` 里释放
-- 位置：`packages/dsh-pack-core/src/session.ts:32`
+- 位置：`packages/dsh-space-pack/src/core/session.ts:32`
 - 起始版本：0.2.2-rc.3
 - 为什么：core 里第一个**主动探测宿主服务**的模块。`cwd.ts` 只吃已经拿到的对象，不探测；`session.ts` 按服务名现取、按方法名现调，形状写错时降级路径会静默失效（面板显示「未生效」而不是报错），而漏释放观察体是一条不可见的长期泄漏
-- 判据：`packages/dsh-pack-core/test/session.test.js` 断言两条通道的降级顺序、`Symbol.dispose` 被调用一次、释放失败只记一条带包名的 warn
+- 判据：`packages/dsh-space-pack/test/core/session.test.js` 断言两条通道的降级顺序、`Symbol.dispose` 被调用一次、释放失败只记一条带包名的 warn
 - 退役：宿主提供官方的「sessionId → 当前工作目录」解析接口，或把 `observeSession` 的释放改成显式 `dispose()` 方法
 
 ### atomic-write-lock-order
 
 - 包：`@deepseek-ai/dsh-atomic-write`
 - 复刻对象：`withFileLock` 用 `wx` 直接建 `<file>.lock`，**不建父目录**；`writeFileAtomic` 自己会 mkdir，但那是拿锁之后的事。因此父目录必须在拿锁之前建好
-- 位置：`packages/dsh-pack-core/src/store.ts:93`
+- 位置：`packages/dsh-space-pack/src/core/store.ts:93`
 - 起始版本：0.2.2-rc.3
 - 为什么：这是本地代码依赖上游的**未文档化行为**。上游哪天改成「父目录不存在就抛」，本地「先 mkdir 再拿锁」的顺序假设就从冗余变成必需；反过来若上游改成自己建父目录，本地那一步也不会坏——但没人会知道可以删
 - 判据：比对 `dsh-atomic-write` 的 `withFileLock` 实现，确认它仍用 `wx` 建锁文件且不 mkdir 父目录
@@ -111,7 +113,7 @@
 
 - 包：`@deepseek-ai/dsh-session` / `@deepseek-ai/dsh-workspace`
 - 复刻对象：会话所属工作区取 `SessionHeader.cwd`，并假设它**创建后不可变**。宿主把它声明为 `readonly`，`workspace.attachSession` 按它校验归属，注释原文：both inputs (stored header cwd, workspace path) are immutable
-- 位置：`packages/dsh-pack-core/src/cwd.ts:22`
+- 位置：`packages/dsh-space-pack/src/core/cwd.ts:22`
 - 起始版本：0.2.2-rc.5
 - 为什么：本项目的设计是「工作区由用户决定，模型无权变更」。UI 切换工作区是换到该工作区的 blank 会话或新建一个（`sessions.create({ workspaceId })` → `cwd = workspace.path`），不是改现有会话的 cwd。若上游哪天允许改 `header.cwd`，或把 UI 切换改成改现有会话，这条假设就破了——四个包的清单、绑定与开关会跟着模型的一次 `cd` 换目录
 - 判据：确认 `dsh-session/src/types.ts` 的 `SessionHeader.cwd` 仍是 `readonly`，且 `dsh-workspace/src/entity.ts` 的 `attachSession` 仍按 `header.cwd === workspace.path` 校验
@@ -153,7 +155,7 @@
 
 - 包：`@deepseek-ai/dsh-tools`
 - 依赖面：`tools.view(scope)` 的返回值里的 `restrictableNames`（TS 声明为 private，实现挂在 prototype 上）
-- 位置：`packages/dsh-mcp-pack/src/hooks.ts:64`（`denyFor`）
+- 位置：`packages/dsh-space-pack/src/domains/mcp/hooks.ts:64`（`denyFor`）
 - 起始版本：0.2.2-rc.1
 - 为什么：`restrict({ deny })` 只能写「可收窄集」里的名字，而可收窄集只能从 `view` 读。`view` 是 TS private、宿主随时可以像 `schemas()` 一样删掉——`0.2.3-alpha.3` 就已经删了。删后 `denyFor` 静默返回空数组：被遮蔽的 server 其工具重新对模型可见，日志一行没有。防它的是 `engines.dsh` 上界（ADR-0019），不是探测。
 - 判据：在装机宿主上确认 `dsh-tools/lib/types/index.d.ts` 仍导出 `view`，或 `lib/index.js` 的 prototype 上仍有 `view(scope)`，且其返回值仍含 `restrictableNames`；同时确认 `package.json` 的 dsh 版本仍落在 `>=0.2.2-rc.1 <0.2.3-0` 内。
@@ -164,9 +166,9 @@
 
 - 包：`@deepseek-ai/dsh-agent`（派发）/ `@deepseek-ai/dsh-agent-loop`（发布时机）
 - 依赖面：`agent/created` 是 **serial** 派发，监听器被逐个 `await`；任一监听器抛错会让**会话创建失败**
-- 位置：`packages/dsh-mcp-pack/src/hooks.ts`（`onCreated`）、`packages/dsh-skill-pack/src/hooks.ts:414`、`packages/dsh-plugin-pack/src/hooks.ts:19`
+- 位置：`packages/dsh-space-pack/src/domains/mcp/hooks.ts`（`onCreated`）、`packages/dsh-space-pack/src/domains/skill/hooks.ts:414`、`packages/dsh-space-pack/src/domains/plugin/hooks.ts:19`
 - 起始版本：0.2.2-rc.5（本机实测）
-- 为什么：三个包的 `onCreated` 都挂在会话创建路径上。派发语义从 serial 改成 parallel 不会让任何测试变红，只会让「降级」变成「偶发创建失败」。详见 `packages/dsh-mcp-pack/docs/host-pitfalls.md` 与 `packages/dsh-skill-pack/docs/host-pitfalls.md` 的对应节。
+- 为什么：三个包的 `onCreated` 都挂在会话创建路径上。派发语义从 serial 改成 parallel 不会让任何测试变红，只会让「降级」变成「偶发创建失败」。详见 `packages/dsh-space-pack/docs/mcp/host-pitfalls.md` 与 `packages/dsh-space-pack/docs/skill/host-pitfalls.md` 的对应节。
 - 判据：确认 `dsh-agent` 的派发实现仍逐个 `await` 监听器，且失败会冒泡到 `agents.create`；grep 宿主的 `serial(` 与 `"agent/created"` 调用点。
 - 退役：宿主公开「创建期监听器失败只记录、不影响创建」的契约后，本条删除。
 
@@ -174,9 +176,9 @@
 
 - 包：`@deepseek-ai/dsh-loader`
 - 依赖面：`loader.internal.import(name, baseUrl)` 是 private API，且**必须保住接收者**（`call(internal, …)`）
-- 位置：`packages/dsh-mcp-pack/src/adapter.ts:30-31`
+- 位置：`packages/dsh-space-pack/src/domains/mcp/adapter.ts:30-31`
 - 起始版本：0.2.2-rc.5（本机实测）
-- 为什么：`internal` 是宿主内部对象，不在任何公开类型里。它改名或被删时 `probeAdapters` 会报错降级（有 warning，不静默），但按档位指定模型的委派能力会整体消失。详见 `packages/dsh-mcp-pack/docs/host-pitfalls.md` 的「`loader.internal.import` 必须保住接收者」。
+- 为什么：`internal` 是宿主内部对象，不在任何公开类型里。它改名或被删时 `probeAdapters` 会报错降级（有 warning，不静默），但按档位指定模型的委派能力会整体消失。详见 `packages/dsh-space-pack/docs/mcp/host-pitfalls.md` 的「`loader.internal.import` 必须保住接收者」。
 - 判据：在装机宿主上确认 `loader.internal.import` 仍是函数，且脱离接收者调用会抛错（说明依赖 `this`）。
 - 退役：上游导出公开的模块解析入口后，本条删除。
 
@@ -184,9 +186,9 @@
 
 - 包：`@deepseek-ai/dsh-system-prompt`
 - 依赖面：`systemPrompt.section(spec)` 在**同一层内禁止同名重复注册**；空文本的段在渲染阶段被丢弃；`replacement` 省略时宿主自动生成「上一版不再适用」的通知
-- 位置：`packages/dsh-mcp-pack/src/hooks.ts`（名册段）、`packages/dsh-model-pack/src/hooks.ts`（委派段与团队段）
+- 位置：`packages/dsh-space-pack/src/domains/mcp/hooks.ts`（名册段）、`packages/dsh-space-pack/src/domains/model/hooks.ts`（委派段与团队段）
 - 起始版本：0.2.2-rc.5（本机实测）
-- 为什么：mcp 用「作用域层同名段」顶掉上游那一份，整个机制成立的前提就是同层唯一 + 空文本被丢。宿主若改成「同层允许重复、后注册胜出」或「空文本也渲染」，遮蔽就失效或留下空段。详见 `packages/dsh-mcp-pack/docs/host-pitfalls.md` 的「`systemPrompt.section()` 在同一层内禁止同名重复注册」。
+- 为什么：mcp 用「作用域层同名段」顶掉上游那一份，整个机制成立的前提就是同层唯一 + 空文本被丢。宿主若改成「同层允许重复、后注册胜出」或「空文本也渲染」，遮蔽就失效或留下空段。详见 `packages/dsh-space-pack/docs/mcp/host-pitfalls.md` 的「`systemPrompt.section()` 在同一层内禁止同名重复注册」。
 - 判据：确认宿主注册时对同层同名仍抛错（而非静默覆盖）；确认 `renderPrompt` 仍跳过 `text.length === 0` 的段。
 - 退役：宿主提供「按 agent 过滤段」的公开能力后，本条与遮蔽段机制一并删除。
 
@@ -194,9 +196,9 @@
 
 - 包：`@deepseek-ai/dsh-skill`
 - 依赖面：`skills.register()` 会让 `skills.get()` 的缓存失效；同层同名 **first-wins**，后来者只告警并得到 no-op disposer
-- 位置：`packages/dsh-skill-pack/src/hooks.ts`（`registerShadows` 与 `verifyShadows`）
+- 位置：`packages/dsh-space-pack/src/domains/skill/hooks.ts`（`registerShadows` 与 `verifyShadows`）
 - 起始版本：0.2.2-rc.5（本机实测）
-- 为什么：遮蔽副本的每条路径都建立在「注册即生效、读回要重查」上；若宿主改成缓存不失效，`verifyShadows` 的复验会读到旧值，「关不掉」变成静默失败。first-wins 决定「必须先释放旧副本再注册新的」这一顺序。详见 `packages/dsh-skill-pack/docs/host-pitfalls.md`。
+- 为什么：遮蔽副本的每条路径都建立在「注册即生效、读回要重查」上；若宿主改成缓存不失效，`verifyShadows` 的复验会读到旧值，「关不掉」变成静默失败。first-wins 决定「必须先释放旧副本再注册新的」这一顺序。详见 `packages/dsh-space-pack/docs/skill/host-pitfalls.md`。
 - 判据：确认 `register` 之后 `get`/`snapshot` 能读到新注册的那一份；确认同层重名返回的 disposer 是 no-op 且有 warning。
 - 退役：宿主提供带版本号的注册/读取契约后，本条删除。
 
@@ -204,7 +206,7 @@
 
 - 包：`@deepseek-ai/dsh-tools`
 - 依赖面：`tools.definitions(scope)` 与 `tools.schemas(scope)` 是两档**不同**的读取面，本仓库按前者的 `name`、后者的 `name` 分别取可限制名单
-- 位置：`packages/dsh-plugin-pack/src/routes.ts:285`、`:298`；`packages/dsh-plugin-pack/src/hooks.ts:424`、`:509`
+- 位置：`packages/dsh-space-pack/src/domains/plugin/routes.ts:285`、`:298`；`packages/dsh-space-pack/src/domains/plugin/hooks.ts:424`、`:509`
 - 起始版本：0.2.2-rc.5（本机实测）
 - 为什么：两档各自可能抛错或缺失，本仓库对它们分别兜底。上游在 `0.2.3-alpha.3` 已删除 `schemas()`，届时后者恒抛、探测退化为单档——有 warning，不静默，但「可限制名单」会变短。与 `tools-view-restrictable` 是同一类问题的两个面。
 - 判据：确认两个方法仍在 `dsh-tools` 的公开类型或 prototype 上，且返回项仍含 `name`。
@@ -214,9 +216,9 @@
 
 - 包：`@deepseek-ai/dsh-agent`
 - 依赖面：`ctx.get('agents')` 在插件 `apply` 阶段常常返回 `undefined`，必须用 `ctx.inject(['agents'], …)` 等就绪
-- 位置：`packages/dsh-mcp-pack/src/index.ts`（`context.inject(['agents'], …)`）、`packages/dsh-mcp-pack/src/hooks.ts`（`bootstrap`）
+- 位置：`packages/dsh-space-pack/src/domains/mcp/index.ts`（`context.inject(['agents'], …)`）、`packages/dsh-space-pack/src/domains/mcp/hooks.ts`（`bootstrap`）
 - 起始版本：0.2.2-rc.5（本机实测）
-- 为什么：恢复的会话不会再收到 `agent/created`，补施加只能靠 `agents.list()`。同步 `get` 拿到 `undefined` 时若直接 `return`，补施加整段静默跳过——插件装上了但老会话没有工具。详见 `packages/dsh-mcp-pack/docs/host-pitfalls.md` 的「`ctx.get('agents')` 在 apply 时可能未就绪」。
+- 为什么：恢复的会话不会再收到 `agent/created`，补施加只能靠 `agents.list()`。同步 `get` 拿到 `undefined` 时若直接 `return`，补施加整段静默跳过——插件装上了但老会话没有工具。详见 `packages/dsh-space-pack/docs/mcp/host-pitfalls.md` 的「`ctx.get('agents')` 在 apply 时可能未就绪」。
 - 判据：确认 `ctx.inject` 的回调在服务就绪后才跑；确认 `agents.list()` 能枚举当前全部活跃 agent。
 - 退役：宿主保证 `apply` 阶段所有声明依赖的服务已就绪后，本条删除。
 

@@ -11,6 +11,13 @@ import { loadPanel, orderOfRows, pressedLabelOfRow, walk } from '../../../../../
  * 拿它渲染会让每一行都显示成「开」，且排序退化成按名字。
  */
 const CLIENT = new URL('../../../client/client.js', import.meta.url)
+/**
+ * 本域的源码。
+ *
+ * 文本断言不能查产物：产物里四个域各有一份同名函数，`indexOf` 取到的是字母序靠前的
+ * 那个域，本域的写法被改掉也照样通过——2026-12-05 的变异测试就是这么漏的。
+ */
+const PANEL = new URL('../../../client/domains/skill/panel.js', import.meta.url)
 
 function rowOf(name, extra) {
   return {
@@ -168,7 +175,7 @@ test('新建 pack 后自动选中它，接着改开关改的是新包', () => {
 test('新建 pack 会记下改动前的 id 集合，供 effect 选中新出现的那张', () => {
   // 这条守的是 createPack 里那行 `wanted.current = new Set(...)`：删掉它，
   // 新建后 selected 停在上一张 pack，用户接着改的开关全落在旧包上。
-  const source = readFileSync(CLIENT, 'utf8')
+  const source = readFileSync(PANEL, 'utf8')
   const body = source.slice(source.indexOf('const createPack = () =>'), source.indexOf('const duplicatePack'))
   // 判据必须带上「用 packs 的 id 填进去」：只查 `new Set(` 的话，写成 `new Set()`
   // 也照样通过——集合恒空，试算视图里永远认不出新包，而测试全绿。

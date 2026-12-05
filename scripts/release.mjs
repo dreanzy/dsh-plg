@@ -11,14 +11,14 @@
  *
  * 用法：
  *   node scripts/release.mjs                 发布全部公开包
- *   node scripts/release.mjs dsh-plugin-pack 只发一个
+ *   node scripts/release.mjs dsh-space-pack 只发一个
  *   node scripts/release.mjs --dry-run       只打印将要做什么
  *   node scripts/release.mjs --yes           失败时不询问，直接退出
  *
  * 发布前会先用 whoami 确认登录：没登录就把 `npm login` 拉起来，登录不成功一个包都不发。
  */
 import { spawnSync } from 'node:child_process'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { createInterface } from 'node:readline/promises'
 import { fileURLToPath } from 'node:url'
@@ -58,9 +58,9 @@ const assumeYes = args.includes('--yes')
 const only = args.filter((a) => !a.startsWith('-'))
 
 /** 仓库里所有可发布的包，按目录名。 */
-// 合并后的形态：Space Pack 是唯一要发的新包；四个旧包与 core 保留目录一个版本周期，
-// 只 deprecate、不再发新版本（见 ADR-0023）。
-const ALL = ['dsh-space-pack', 'dsh-lsp-lens', 'dsh-pack-core', 'dsh-plugin-pack', 'dsh-mcp-pack', 'dsh-skill-pack', 'dsh-model-pack']
+// 合并后的形态：只有 Space Pack 与新加的 lsp-lens 还在发。四个旧包与 core 已 deprecate、
+// 目录在本轮删除（见 ADR-0023、ADR-0024）。
+const ALL = ['dsh-space-pack', 'dsh-lsp-lens']
 
 /** 能否交互：非 TTY 或 --yes 时一律不询问。 */
 const interactive = process.stdin.isTTY === true && !assumeYes
@@ -196,60 +196,6 @@ async function ensureLogin() {
   return true
 }
 
-/** 发布一个包，失败或超时时询问是否重试。 */
-/**
- * 发布前把 `workspace:^` 换成真实版本，发完换回来。
- *
- * npm 不认 pnpm 的 workspace 协议，留着它 `npm publish` 直接报 EUNSUPPORTEDPROTOCOL。
- * 只有发布这一小段窗口里改清单：工作区里的源码始终是 workspace:^，这样 pnpm 才会把
- * core link 成目录，而不是从 registry 装一份——后者会让改源码不再生效，且不报错。
- */
-/** 正在被临时改写的清单：中断时用它恢复。 */
-const pendingRestores = new Map()
-
-/**
- * 中断时把清单恢复原样。
- *
- * `finally` 不覆盖 SIGINT/SIGTERM：发布中途 Ctrl+C 会把 `workspace:^` 永久改成
- * `^0.1.0`，下次 `pnpm install` 从 registry 装 core 而不是 link 源码——改源码
- * 不再生效，且不报错。
- */
-function restoreAll() {
-  for (const [path, original] of pendingRestores) {
-    try {
-      writeFileSync(path, original, 'utf8')
-    } catch {
-      // 恢复失败只能靠 git checkout 兜底，这里不再抛。
-    }
-  }
-  pendingRestores.clear()
-}
-
-for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
-  process.on(signal, () => {
-    restoreAll()
-    process.exit(130)
-  })
-}
-process.on('exit', restoreAll)
-
-async function withRealCoreVersion(dir, run) {
-  const path = join(root, 'packages', dir, 'package.json')
-  const original = readFileSync(path, 'utf8')
-  const marker = '"@dreanzy/dsh-pack-core": "workspace:^"'
-  if (!original.includes(marker)) return run()
-  const core = JSON.parse(readFileSync(join(root, 'packages', 'dsh-pack-core', 'package.json'), 'utf8'))
-  const patched = original.replace(marker, '"@dreanzy/dsh-pack-core": "^' + core.version + '"')
-  writeFileSync(path, patched, 'utf8')
-  pendingRestores.set(path, original)
-  try {
-    return await run()
-  } finally {
-    writeFileSync(path, original, 'utf8')
-    pendingRestores.delete(path)
-  }
-}
-
 async function publishOne(dir) {
   const manifest = readManifest(dir)
   const { name, version } = manifest
@@ -365,7 +311,7 @@ if (dryRun) {
 } else if (!(await ensureLogin())) {
   process.exit(1)
 }
-for (const dir of targets) results.push(await withRealCoreVersion(dir, () => publishOne(dir)))
+for (const dir of targets) results.push(await publishOne(dir))
 
 const failed = results.filter((result) => !result.ok)
 console.log('\n=== 汇总 ===')

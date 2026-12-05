@@ -7,7 +7,7 @@
  *
  * 能符号化的结构断言与行为用例已搬到各包的 test/client.test.js：它们通过 factory 的
  * `__internals` 出口断言，改名或删结构会让用例直接失败，不必等这里数不到字符串。
- * `apply` 抛错的红线冒烟也在那里——四包各跑一次，而不是只跑一个。
+ * `apply` 抛错的红线冒烟也在那里——四域各跑一次，而不是只跑一个。
  */
 import { readFileSync } from 'node:fs'
 import { readFile, readdir } from 'node:fs/promises'
@@ -32,24 +32,16 @@ const fakeReact = {
   useSyncExternalStore: (_subscribe, read) => read(),
 }
 
-/** 每个面板的断言。count 表示出现次数，未写表示「至少一次」。 */
 /**
- * 每个面板的结构断言。
+ * 每个面板的结构断言，按域索引。count 表示出现次数，未写表示「至少一次」。
  *
  * 只留无法用符号表达的那几条：它们是渲染表达式里的判据，字符串计数是验证它们仍在的
  * 最低成本方式。可符号化的结构（TABS、各页面组件、待保存队列）已搬进各包的
  * test/client.test.js，由 factory 的 __internals 出口断言——改名或删结构会让用例
  * 直接失败，而不是等这里数不到字符串。
  */
-const DOMAIN_RULES = {
-  model: 'dsh-model-pack',
-  skill: 'dsh-skill-pack',
-  mcp: 'dsh-mcp-pack',
-  plugin: 'dsh-plugin-pack',
-}
-
 const RULES = {
-  'dsh-skill-pack': {
+  skill: {
     must: { 'pack.id !== DEFAULT_PACK_ID': 1, 'dryRun': 1 },
     // 侧栏入口与单机开关已废弃：一旦回潮，就是又有人把面板挂回侧栏。
     // 求值链已收进服务端：客户端再写一遍 rankOf / diffOf / itemValue / groupValue
@@ -63,7 +55,7 @@ const RULES = {
       'function groupValue(',
     ],
   },
-  'dsh-plugin-pack': {
+  plugin: {
     must: { 'pack.id !== DEFAULT_PACK_ID': 1, 'dryRun': 1 },
     mustNot: [
       'sidebar.panellist',
@@ -75,7 +67,7 @@ const RULES = {
       'function rowOpen(',
     ],
   },
-  'dsh-mcp-pack': {
+  mcp: {
     must: { 'diagText': 2, 'pack.id !== DEFAULT_PACK_ID': 1, 'dryRun': 1 },
     // diag 的渲染表达式不再就地序列化：回潮就是把预计算改回每次渲染重做。
     // 求值链已收进服务端，理由同 skill。
@@ -88,7 +80,7 @@ const RULES = {
       'function groupValueOf(',
     ],
   },
-  'dsh-model-pack': {
+  model: {
     must: { '!pack.isDefault': 1, 'labelView': 2, 'dryRun': 1 },
     // 后三条是旧命令契约；localStorage 同理——配置已经搬到服务端。
     mustNot: ['sidebar.panellist', 'showSidebarEntry', 'putScheme', 'deleteScheme', 'bindWorkspace', 'localStorage'],
@@ -101,6 +93,19 @@ const RULES = {
  * 计数与判据都只该看代码：`dryRun` 这类词在注释里出现 3-6 次，把代码里的用法删掉
  * 计数仍然达标；反过来，注释里解释「为什么不用 X」也会让禁用判据误报。
  */
+/**
+ * 目录名 → 域名。
+ *
+ * Space Pack 的产物按 `client/domains/<域>/` 分目录，走的一直是域名；单域包
+ * （合并前的形态，或将来某个独立的单域插件）走 `dsh-<域>-pack`。两种都认，
+ * 认不出时返回 null，调用方按「没有规则」处理。
+ */
+function domainOf(dirName) {
+  if (RULES[dirName] !== undefined) return dirName
+  const match = /^dsh-(model|skill|mcp|plugin)-pack$/u.exec(dirName)
+  return match?.[1] ?? null
+}
+
 function stripComments(source) {
   return source.replace(/\/\*[\s\S]*?\*\//gu, '').replace(/^\s*\/\/.*$/gmu, '')
 }
@@ -330,7 +335,7 @@ for (const dir of dirs) {
         failures += 1
         console.error(domainLabel + ': ' + rule.name + ' —— ' + rule.detail)
       }
-      const rules = RULES[DOMAIN_RULES[domain] ?? '']
+      const rules = RULES[domain]
       if (rules === undefined) continue
       const code = stripComments(source)
       for (const [needle, count] of Object.entries(rules.must ?? {})) {
@@ -386,7 +391,7 @@ for (const dir of dirs) {
     failures += 1
     console.error(label + ': ' + rule.name + ' —— ' + rule.detail)
   }
-  const rules = RULES[dir.name]
+  const rules = RULES[domainOf(dir.name)]
   if (rules === undefined) continue
   for (const [needle, count] of Object.entries(rules.must ?? {})) {
     const actual = code.split(needle).length - 1

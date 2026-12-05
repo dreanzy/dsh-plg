@@ -11,6 +11,13 @@ import { loadPanel, orderOfRows, pressedLabelOfRow, walk } from '../../../../../
  * 拿它渲染会让每一行都显示成「开」，且排序退化成按名字。
  */
 const CLIENT = new URL('../../../client/client.js', import.meta.url)
+/**
+ * 本域的源码。
+ *
+ * 文本断言不能查产物：产物里四个域各有一份同名函数，`indexOf` 取到的是字母序靠前的
+ * 那个域，本域的写法被改掉也照样通过——2026-12-05 的变异测试就是这么漏的。
+ */
+const PANEL = new URL('../../../client/domains/plugin/panel.js', import.meta.url)
 
 function rowOf(name, extra) {
   return {
@@ -158,11 +165,12 @@ test('新建 pack 后自动选中它，接着改开关改的是新包', () => {
 test('新建 pack 会记下改动前的 id 集合，供 effect 选中新出现的那张', () => {
   // 这条守的是 createPack 里那行 `wanted.current = new Set(...)`：删掉它，
   // 新建后 selected 停在上一张 pack，用户接着改的开关全落在旧包上。
-  const source = readFileSync(CLIENT, 'utf8')
+  const source = readFileSync(PANEL, 'utf8')
   const body = source.slice(source.indexOf('const createPack = () =>'), source.indexOf('const duplicatePack'))
-  assert.ok(
-    body.includes('wanted.current = new Set('),
-    'createPack 没有记下改动前的 id 集合：新建后不会自动选中新包，改动会落在上一张 pack 上',
+  assert.match(
+    body,
+    /wanted\.current = new Set\(\s*packs\.map\(/u,
+    'createPack 没有用改动前的 id 集合填 wanted：新建后不会自动选中新包，改动会落在上一张 pack 上',
   )
 })
 

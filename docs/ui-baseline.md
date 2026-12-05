@@ -97,8 +97,8 @@ border-radius: var(--dsw-radius-sm)`。裸文字按钮（`padding: 2px 4px`、�
 比被抱怨"太小"的删除按钮还小——小控件要整类地查，不要只改被指出来的那一个。
 
 **15. 跨包复制组件时，先确认目标包有没有那个样式键。**
-四个面板各有一份 `T` / `S`，键集合并不相同：`dsh-plugin-pack` 有 `S.action`（内联样式的行内按钮），
-`dsh-skill-pack` 与 `dsh-mcp-pack` 没有——它们用 `Button` 组件（`variant: secondary|quiet|danger`），
+四个面板各有一份 `T` / `S`，键集合并不相同：插件域有 `S.action`（内联样式的行内按钮），
+技能域与 MCP 域没有——它们用 `Button` 组件（`variant: secondary|quiet|danger`），
 颜色全在 `PANEL_CSS` 里。把一段用 `S.action` 的 JSX 复制过去，`style` 拿到 `undefined`，
 按钮落回浏览器默认样式，表现是"一条黑框"。
 
@@ -124,5 +124,5 @@ border-radius: var(--dsw-radius-sm)`。裸文字按钮（`padding: 2px 4px`、�
 等它连续两次改动不再变动，再抽 `dsh-ui-kit`——届时抽的是稳定形状，不是猜测。
 
 「待保存改动」这一轮（ADR 0006）又加了按钮、确认条、行标记三种形状。做法仍是先在
-`dsh-skill-pack` 打样：观感在这种改动里第一次必然不准，早抽包会把错误接口固化。
+技能域打样：观感在这种改动里第一次必然不准，早抽包会把错误接口固化。
 等四个包都跟上、形状不再变，再考虑抽。

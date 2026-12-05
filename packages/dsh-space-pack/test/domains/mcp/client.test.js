@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { pendingKeyOf } from '@dreanzy/dsh-pack-core'
+import { pendingKeyOf } from '../../../lib/core/pendingKeys.js'
 import { loadClient } from '../../../../../scripts/test-helpers/panel.mjs'
 
 /**
