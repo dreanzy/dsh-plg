@@ -91,4 +91,17 @@ ADR-0007:47 已明确：三份写循环的「继续 / 停批 / 抛出」是各�
 
 ### 仍然待办
 
-MCP 的差异基线不含组级（`mcp/effective.ts:` 的 `itemGlobal ?? true`，另两域是 `?? groupGlobal ?? true`），见 `.scratch/effective-into-core/issues/04-mcp-diff-baseline.md`。
+MCP 的差异基线不含组级（`mcp/effective.ts:86` 的 `itemGlobal ?? true`，另两域是 `?? groupGlobal ?? true`），见 `.scratch/effective-into-core/issues/04-mcp-diff-baseline.md`。
+
+### 生效视图的客户端半边：未做，且原方案有一处站不住
+
+评审候选 01 的方案写「客户端删掉 `landingOf` / `packRankOf` / `diffOf` 三处求值」。服务端半边已落地，客户端没动。复查后两件事要说清：
+
+- **分包页的档位删不掉。** 分包页编辑的是任意一张 pack，而服务端只算「工作区绑定的那张」的生效视图。要删 `packRankOf` / `landingOf`，得先有一条「给定 packId 求档位」的预览路由——那是新接口，不是删代码。
+- **模型域的 diff 仍在浏览器里算**（`model/panel.js` 约 60 行 `diffOf`）。模型域不在这条链上（ADR-0003），它属于模型域自己的显示态，不该被这次重构顺带改掉。
+
+### 三份 defaultPackOf：同一行写了三遍
+
+`skill/policy.ts:293`、`plugin/policy.ts:277`、`mcp/policy.ts:355` 的函数体逐字相同，只差返回类型。抽 `groupIdOf` 时没顺手带上：它依赖各域的 `EMPTY_PACK` 常量，收进 core 需要一个 fallback 入参，改动面比 `groupIdOf` 大。
+
+触发条件：下次动这三个文件时一起收，或出现第五个域。

@@ -3,7 +3,7 @@
  * （见 ADR-0007 与 ADR-0016）。
  */
 export { createResolver, normalizeCwd, type Decision, type Resolver, type ResolverInput } from '../../core/index.js'
-import { createResolver, normalizeCwd, parseRoster, readJson, type RosterConfig } from '../../core/index.js'
+import { normalizeCwd, parseRoster, readJson, type RosterConfig } from '../../core/index.js'
 import {
   DEFAULT_PACK_ID,
   DEFAULT_PACK_NAME,
