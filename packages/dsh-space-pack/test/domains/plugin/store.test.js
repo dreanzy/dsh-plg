@@ -434,6 +434,22 @@ test('previewCommands 混入一次真写后视图不变：试算不碰盘', asyn
 })
 
 /**
+ * 绑定值可以是用户写的任意字符串。
+ *
+ * `packs['toString']` 拿到的是 Object.prototype.toString，不是 undefined；不用 hasOwn
+ * 判定，悬空绑定会被当成有效 pack，结果是该工作区所有被停用的插件重新生效。
+ */
+test('绑定值落在原型链上时回落 default', async () => {
+  await freshHome()
+  const cwd = 'D:/work/proto'
+  await writeJson(workspacesPath(), { bindings: { [normalizeCwd(cwd)]: 'toString' } })
+  const state = await loadState(cwd)
+  assert.equal(state.binding, 'toString')
+  assert.equal(state.packId, 'default')
+  assert.equal(state.pack, null)
+})
+
+/**
  * 分组重名守卫：两张同名分组在名册里区分不开，写入前拦住比重名落盘后再找便宜。
  * 整份文件本次不应用，与其它非法命令同一口径。
  */

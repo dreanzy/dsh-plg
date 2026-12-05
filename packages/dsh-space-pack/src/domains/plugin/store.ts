@@ -177,8 +177,13 @@ function buildState(
   const bindings: Bindings = parsedBindings.value
 
   const binding = cwdKey === null ? null : (bindings.bindings[cwdKey] ?? null)
+  // 必须用 hasOwn：`packs['toString']` 拿到的是 Object.prototype.toString，
+  // 不是 undefined，会让 pack 变成一个函数，求值时抛 TypeError 并被吞成一条 warn，
+  // 结果是该工作区所有被停用的插件全部重新生效（fail-open）。
   const resolvedId =
-    binding === null || binding === DEFAULT_PACK_ID || packs.packs[binding] === undefined ? DEFAULT_PACK_ID : binding
+    binding === null || binding === DEFAULT_PACK_ID || !Object.hasOwn(packs.packs, binding)
+      ? DEFAULT_PACK_ID
+      : binding
   return {
     packs,
     ui: parsedPacks.value.ui,

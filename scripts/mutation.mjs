@@ -189,6 +189,19 @@ const SERVER = [
     to: '      policy.pack !== null',
   },
   {
+    // 悬空绑定被当成有效 pack：packs['toString'] 拿到原型链上的函数。
+    name: 'MCP 绑定解析退回下标取值',
+    file: 'packages/dsh-space-pack/src/domains/mcp/store.ts',
+    from: '!Object.hasOwn(packs, binding)',
+    to: 'packs[binding] === undefined',
+  },
+  {
+    name: '插件绑定解析退回下标取值',
+    file: 'packages/dsh-space-pack/src/domains/plugin/store.ts',
+    from: '!Object.hasOwn(packs.packs, binding)',
+    to: 'packs.packs[binding] === undefined',
+  },
+  {
     name: 'landing 恒为 true',
     file: 'packages/dsh-space-pack/src/core/effective.ts',
     from: '    const landing = groupWorkspace ?? globalDecision.value',

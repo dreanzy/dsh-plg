@@ -135,8 +135,10 @@ function buildState(
   const bindings: Bindings = parsedBindings.value
 
   const binding = cwdKey === null ? null : (bindings.bindings[cwdKey] ?? null)
+  // 必须用 hasOwn：绑定值可以是用户写的任意字符串，`packs['toString']` 拿到的是
+  // Object.prototype.toString 而不是 undefined，悬空绑定会被当成有效 pack。
   const resolvedId =
-    binding === null || binding === DEFAULT_PACK_ID || packs[binding] === undefined ? DEFAULT_PACK_ID : binding
+    binding === null || binding === DEFAULT_PACK_ID || !Object.hasOwn(packs, binding) ? DEFAULT_PACK_ID : binding
   return {
     packs: { packs },
     ui: parsedPacks.value.ui,
@@ -149,33 +151,6 @@ function buildState(
   }
 }
 
-function requireName(raw: string): string {
-  const name = raw.trim()
-  if (name === '') throw new Error('pack 名不能为空')
-  return name
-}
-
-function findPack(packs: Readonly<Record<string, McpPack>>, packId: string): McpPack {
-  const pack = packs[packId]
-  if (pack === undefined) throw new Error(`未知 pack：${packId}`)
-  return pack
-}
-
-function assertNameFree(packs: Readonly<Record<string, McpPack>>, name: string, exceptId?: string): void {
-  for (const [id, pack] of Object.entries(packs)) {
-    if (id !== exceptId && pack.name === name) throw new Error(`pack 名已存在：${name}`)
-  }
-}
-
-/** 造一个短且稳定的 pack id，与分组 id 一样与名字脱钩。 */
-function nextPackId(packs: Readonly<Record<string, McpPack>>): string {
-  for (let index = 1; ; index += 1) {
-    const candidate = `p${String(index)}`
-    if (packs[candidate] === undefined) return candidate
-  }
-}
-
-/** 写 packs.json。文件缺席时从缺省名册起步。 */
 /** 写 `packs.json`。文件缺席时从空策略起写，`default` 由 `parsePacks` 补齐。 */
 function applyToPacks(current: string | undefined, commands: readonly Command[]): string {
   const parsed = parsePacks(current).value
@@ -269,11 +244,15 @@ async function writeCommands(commands: readonly Command[]): Promise<void> {
   // 写任何文件之前先把跨文件的前置条件验一遍：packs 写成功、bindings 抛错会留下半提交。
   assertCrossFile(commands, known)
 
-  if (files.has('packs')) {
-    await writeFileSafely(packsPath(), 'packs.json', (current) => applyToPacks(current, commands))
-  }
+  // 顺序是硬要求：`deleteGroup` 同时命中两个文件，先写 groups 再写 packs。
+  // 反过来的话，groups.json 写失败时 packs.json 里该组的开关已被清空，组却还在——
+  // 组内成员从「关」变成「跟随 → 默认开」，是 fail-open 方向。
+  // 先删组定义则安全：残留的组开关不影响求值（`groupOf` 只认仍存在的组）。
   if (files.has('groups')) {
     await writeFileSafely(groupsPath(), 'groups.json', (current) => applyToGroups(current, commands))
+  }
+  if (files.has('packs')) {
+    await writeFileSafely(packsPath(), 'packs.json', (current) => applyToPacks(current, commands))
   }
   if (files.has('bindings')) {
     // bind 的合法目标要在 pack 写完之后再读：同一批命令里可能有 createPack / deletePack。

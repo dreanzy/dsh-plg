@@ -445,6 +445,22 @@ test('同名分组不会被重复创建：整份 groups.json 这次不应用', a
   assert.equal(await readFile(groupsPath(), 'utf8'), before)
 })
 
+/**
+ * 绑定值可以是用户写的任意字符串。
+ *
+ * `packs['toString']` 拿到的是 Object.prototype.toString，不是 undefined；不用 hasOwn
+ * 判定，悬空绑定会被当成有效 pack，`pack` 变成函数，求值时抛 TypeError 并被吞成一条 warn。
+ */
+test('绑定值落在原型链上时回落 default', async () => {
+  await freshHome()
+  const cwd = 'D:/work/proto'
+  await writeJson(workspacesPath(), { bindings: { [normalizeCwd(cwd)]: 'toString' } })
+  const state = await loadState(cwd)
+  assert.equal(state.binding, 'toString')
+  assert.equal(state.packId, 'default')
+  assert.equal(state.pack, null)
+})
+
 test('renameGroup 撞上已有名字同样被拒', async () => {
   await freshHome()
   await applyCommands(null, [
