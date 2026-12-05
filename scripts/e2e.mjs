@@ -34,6 +34,14 @@ const PROFILE = 'e2e-verify'
 const PORT = 3300
 // 合并后只装 Space Pack：四域的路由与命令都由它提供，旧四包不再进 profile。
 const PACKAGES = ['dsh-space-pack', 'dsh-lsp-lens']
+/**
+ * 装发布产物而不是源码链接。
+ *
+ * `link:` 装的是 `packages/<pkg>` 目录，`files`、`exports`、`prepublishOnly` 都不参与：
+ * 打包漏了 `lib/`、exports 指向不存在的文件，全部断言照样绿。发布前跑一次
+ * `node scripts/e2e.mjs --tarball` 才验得到真实形态。
+ */
+const FROM_TARBALL = process.argv.includes('--tarball')
 
 const log = []
 const check = (name, cond, detail) => log.push({ name, pass: !!cond, detail: cond ? undefined : detail })
@@ -100,6 +108,30 @@ async function run(command, args) {
     // 文件没写出来：命令可能在 spawn 阶段就失败了，错误由调用方的 code 判据兜住。
   }
   return { code, stdout: text, stderr: text }
+}
+
+/**
+ * 把每个包打成 tgz，返回给 `dsh plugin add` 的 `file:` 目标。
+ *
+ * 打的是当前源码的构建产物（`npm pack` 会先跑 `prepare` 里的 tsc），不是 registry 上的
+ * 旧版本：既验打包清单，又不依赖网络与已发布态。
+ */
+async function tarballTargets() {
+  const dest = join(ROOT, '.tmp', 'e2e', 'pack')
+  await mkdir(dest, { recursive: true })
+  const targets = []
+  for (const pkg of PACKAGES) {
+    const packed = await run('npm', ['pack', join(ROOT, 'packages', pkg), '--pack-destination', dest])
+    if (packed.code !== 0) throw new Error('打包 ' + pkg + ' 失败：' + packed.stdout.slice(-800))
+    const line = packed.stdout
+      .split('\n')
+      .map((row) => row.trim())
+      .filter((row) => row.endsWith('.tgz'))
+      .pop()
+    if (line === undefined) throw new Error('打包 ' + pkg + ' 没有输出 tgz 名：' + packed.stdout.slice(-800))
+    targets.push('file:' + join(dest, line))
+  }
+  return targets
 }
 
 /**
@@ -181,7 +213,7 @@ async function main() {
   const created = await run('dsh', [PROFILE, '--from-default-profile', 'web', '--dump-config'])
   if (created.code !== 0) throw new Error('建 profile 失败：' + created.stderr.slice(-800))
 
-  const links = PACKAGES.map((pkg) => 'link:' + join(ROOT, 'packages', pkg))
+  const links = FROM_TARBALL ? await tarballTargets() : PACKAGES.map((pkg) => 'link:' + join(ROOT, 'packages', pkg))
   const installed = await run('dsh', ['plugin', '--profile', PROFILE, 'add', ...links])
   if (installed.code !== 0) throw new Error('装包失败：' + installed.stderr.slice(-800))
 
