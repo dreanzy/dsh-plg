@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * 发布四个包，并清掉 npm 12 的 staged publishing 占位版本。
+ * 发布全部公开包，并清掉 npm 12 的 staged publishing 占位版本。
  *
  * npm 11.6 起，`npm publish` 会先推一个 `0.0.0-stage` 占位包占住包名，再推真实
  * 版本。占位包没有命令行开关能关掉，只能发布后删。这个脚本把「发布 → 等真实版本
@@ -10,7 +10,7 @@
  * 不阻塞。
  *
  * 用法：
- *   node scripts/release.mjs                 发布全部四个包
+ *   node scripts/release.mjs                 发布全部公开包
  *   node scripts/release.mjs dsh-plugin-pack 只发一个
  *   node scripts/release.mjs --dry-run       只打印将要做什么
  *   node scripts/release.mjs --yes           失败时不询问，直接退出
@@ -60,7 +60,7 @@ const only = args.filter((a) => !a.startsWith('-'))
 /** 仓库里所有可发布的包，按目录名。 */
 // 合并后的形态：Space Pack 是唯一要发的新包；四个旧包与 core 保留目录一个版本周期，
 // 只 deprecate、不再发新版本（见 ADR-0023）。
-const ALL = ['dsh-space-pack', 'dsh-pack-core', 'dsh-plugin-pack', 'dsh-mcp-pack', 'dsh-skill-pack', 'dsh-model-pack']
+const ALL = ['dsh-space-pack', 'dsh-lsp-lens', 'dsh-pack-core', 'dsh-plugin-pack', 'dsh-mcp-pack', 'dsh-skill-pack', 'dsh-model-pack']
 
 /** 能否交互：非 TTY 或 --yes 时一律不询问。 */
 const interactive = process.stdin.isTTY === true && !assumeYes
