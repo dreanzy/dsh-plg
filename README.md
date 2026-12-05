@@ -40,9 +40,14 @@ pnpm build
 ## 发布
 
 ```sh
-# 改 packages/<pkg>/package.json 的 version
-pnpm --filter @dreanzy/dsh-plugin-<name> publish --access public
-git tag dsh-plugin-<name>@<version>
+# 1. 改 packages/<pkg>/package.json 的 version
+# 2. 发布：脚本逐包 publish、等真实版本上线、清掉 npm 的 0.0.0-stage 占位版本
+node scripts/release.mjs
+# 3. 每个发出去的版本打 tag（历史惯例，不带 scope）
+git tag dsh-<包名>@<version>
+git push origin main --tags
 ```
+
+`release.mjs` 的清单在脚本顶部的 `ALL` 里；新增包时要同步加进去，否则首发会漏。
 
 决策记录见 `docs/adr/`，术语见 `GLOSSARY.md`。
