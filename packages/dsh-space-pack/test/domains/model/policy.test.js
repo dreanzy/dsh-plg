@@ -853,11 +853,23 @@ test('normalizeCwd：同一目录的不同写法落到同一个绑定键', async
 
 test('路径：默认落在 DSH home 下，注入时落在注入根下', async () => {
   const home = await tempRoot()
-  assert.equal(packsPath(), join(sandboxHome, 'packs', 'model', 'packs.json'))
-  assert.equal(packsPath({ home }), join(home, 'packs', 'model', 'packs.json'))
-  assert.equal(promptsPath(), join(sandboxHome, 'packs', 'model', 'prompts.json'))
-  assert.equal(promptsPath({ home }), join(home, 'packs', 'model', 'prompts.json'))
-  assert.equal(workspacesPath(), join(sandboxHome, 'packs', 'model', 'workspaces.json'))
+  /**
+   * 本用例验的是「不传 home 时读 DSH_HOME」。全量跑 `test/` 时同进程的其他文件
+   * （mcp 的 `freshHome()`）会改写这个变量且不恢复，所以断言前把本文件的沙箱
+   * 指回去，结束时还原：谁改动全局状态谁负责收尾，消费者不信任别人的残留。
+   */
+  const previous = process.env.DSH_HOME
+  process.env.DSH_HOME = sandboxHome
+  try {
+    assert.equal(packsPath(), join(sandboxHome, 'packs', 'model', 'packs.json'))
+    assert.equal(packsPath({ home }), join(home, 'packs', 'model', 'packs.json'))
+    assert.equal(promptsPath(), join(sandboxHome, 'packs', 'model', 'prompts.json'))
+    assert.equal(promptsPath({ home }), join(home, 'packs', 'model', 'prompts.json'))
+    assert.equal(workspacesPath(), join(sandboxHome, 'packs', 'model', 'workspaces.json'))
+  } finally {
+    if (previous === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previous
+  }
 })
 
 test('隔离：整轮测试没有在真实 home 下创建 pack 或提示词文件', () => {
