@@ -71,7 +71,7 @@ $DSH_HOME/packs/plugin/    packs.json  groups.json   workspaces.json
 1. 卸载旧包：`dsh plugin remove dsh-model-pack dsh-skill-pack dsh-mcp-pack dsh-plugin-pack`；
 2. 安装本包。
 
-旧包与新包**不要同装**：会出现五个设置页分区与五枚 chip，命令名也会撞。旧包已 `npm deprecate`，目录保留一个版本周期后删除。
+旧包与新包**不要同装**：会出现五个设置页分区与五枚 chip，命令名也会撞。旧包已 `npm deprecate`，仓库里的旧包目录已删除（ADR-0024）；registry 上的 0.4.0 仍可安装。
 
 ## 状态
 

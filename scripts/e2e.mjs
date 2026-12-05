@@ -32,7 +32,7 @@ const PROFILE = 'e2e-verify'
  * stderr 里，表现是「进程起来了但端口不通」。3300 不在任何保留段内。
  */
 const PORT = 3300
-// 合并后只装 Space Pack：四域的路由与命令都由它提供，旧四包不再进 profile。
+// 合并后只装 Space Pack：四域的路由与命令都由它提供，旧包不再进 profile。
 const PACKAGES = ['dsh-space-pack', 'dsh-lsp-lens']
 /**
  * 装发布产物而不是源码链接。
@@ -482,7 +482,7 @@ async function main() {
           { a: sessA.json?.result?.error, b: sessB.json?.result?.error })
 
         if (typeof sidA === 'string' && typeof sidB === 'string') {
-          // 四个包的工作区视图都按会话所属工作区求值。
+          // 四个域的工作区视图都按会话所属工作区求值。
           const views = [
             ['skill', '/api/skill-pack/workspace'],
             ['plugin', '/api/plugin-pack/workspace'],
@@ -614,8 +614,8 @@ async function main() {
       const bad3 = await post('/api/mcp-pack/apply', { commands: [{ op: 'nope' }] })
       const bad4 = await post('/api/model-pack/apply', { commands: [{ op: 'nope' }] })
       const codes = [bad, bad2, bad3, bad4].map((r) => r.json.error?.code)
-      check('四包对坏命令回同一个 code', codes.every((c) => c === 'bad-request'), codes)
-      check('四包 HTTP 恒 200', [bad, bad2, bad3, bad4].every((r) => r.status === 200),
+      check('四域对坏命令回同一个 code', codes.every((c) => c === 'bad-request'), codes)
+      check('四域 HTTP 恒 200', [bad, bad2, bad3, bad4].every((r) => r.status === 200),
         [bad, bad2, bad3, bad4].map((r) => r.status))
     }
 

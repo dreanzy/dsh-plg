@@ -1,5 +1,7 @@
 # 四个 pack 插件合并为 Space Pack
 
+> **执行记录**：第 12 条的「删目录」已由 [ADR-0024](./0024-remove-legacy-pack-directories.md) 落地（2026-12-05），删除时点早于「一个版本周期」的理由写在那一份里。
+
 ## 背景与决定
 
 `dsh-model-pack`、`dsh-skill-pack`、`dsh-mcp-pack`、`dsh-plugin-pack` 做的是同一件事的四个切面：按工作区把某个领域的可见性交给一张具名策略表（**pack**）。四个包各自有一条 entry、一个设置页 section、一枚输入栏 chip、一套 `/api/*-pack/*` 路由和一条 `/pack-*` 命令。装齐之后，设置页侧栏有四行，输入栏有四枚 chip，术语表与 ADR 里有四份几乎同构的边界说明。

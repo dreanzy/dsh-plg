@@ -1,7 +1,7 @@
 /**
  * 面板的基础层：React、样式、基础组件、以及不依赖条目形状的工具。
  *
- * 这些在四个包里真的相同（`Switch` 不会因为管的是 MCP 行而变形）。协议相关的部分
+ * 这些在四个域里真的相同（`Switch` 不会因为管的是 MCP 行而变形）。协议相关的部分
  * （路径、传输、待保存键、求值对象）在 `panel-protocol.js` 或各包的 `client/protocol.js`。
  *
  * 拼接顺序：`client/prelude.js` → 本文件 → 协议层 → `client/panel.js`。

@@ -77,7 +77,7 @@ const S_EXTRA = () => ({
 /**
  * 面板的基础层：React、样式、基础组件、以及不依赖条目形状的工具。
  *
- * 这些在四个包里真的相同（`Switch` 不会因为管的是 MCP 行而变形）。协议相关的部分
+ * 这些在四个域里真的相同（`Switch` 不会因为管的是 MCP 行而变形）。协议相关的部分
  * （路径、传输、待保存键、求值对象）在 `panel-protocol.js` 或各包的 `client/protocol.js`。
  *
  * 拼接顺序：`client/prelude.js` → 本文件 → 协议层 → `client/panel.js`。
@@ -4122,7 +4122,7 @@ const S_EXTRA = () => ({
 /**
  * 面板的基础层：React、样式、基础组件、以及不依赖条目形状的工具。
  *
- * 这些在四个包里真的相同（`Switch` 不会因为管的是 MCP 行而变形）。协议相关的部分
+ * 这些在四个域里真的相同（`Switch` 不会因为管的是 MCP 行而变形）。协议相关的部分
  * （路径、传输、待保存键、求值对象）在 `panel-protocol.js` 或各包的 `client/protocol.js`。
  *
  * 拼接顺序：`client/prelude.js` → 本文件 → 协议层 → `client/panel.js`。
@@ -8496,7 +8496,7 @@ const S_EXTRA = () => ({
 /**
  * 面板的基础层：React、样式、基础组件、以及不依赖条目形状的工具。
  *
- * 这些在四个包里真的相同（`Switch` 不会因为管的是 MCP 行而变形）。协议相关的部分
+ * 这些在四个域里真的相同（`Switch` 不会因为管的是 MCP 行而变形）。协议相关的部分
  * （路径、传输、待保存键、求值对象）在 `panel-protocol.js` 或各包的 `client/protocol.js`。
  *
  * 拼接顺序：`client/prelude.js` → 本文件 → 协议层 → `client/panel.js`。
@@ -9814,7 +9814,7 @@ const RANK_ORDER = {
  * 面板的协议层：路径、传输、待保存键、求值对象。
  *
  * 这一层是各包**本来就不一样**的地方——API 路径、命令集、被管理的条目形状。
- * 四包真正相同的是组件与展示逻辑，那在 `panel-base.js` 里（见 ADR-0017）。
+ * 四个域真正相同的是组件与展示逻辑，那在 `panel-base.js` 里（见 ADR-0017）。
  *
  * 包可以提供自己的 `client/protocol.js` 覆盖这一份；构建器优先用它。
  */
@@ -12027,7 +12027,7 @@ const S_EXTRA = () => ({})
 /**
  * 面板的基础层：React、样式、基础组件、以及不依赖条目形状的工具。
  *
- * 这些在四个包里真的相同（`Switch` 不会因为管的是 MCP 行而变形）。协议相关的部分
+ * 这些在四个域里真的相同（`Switch` 不会因为管的是 MCP 行而变形）。协议相关的部分
  * （路径、传输、待保存键、求值对象）在 `panel-protocol.js` 或各包的 `client/protocol.js`。
  *
  * 拼接顺序：`client/prelude.js` → 本文件 → 协议层 → `client/panel.js`。
@@ -13345,7 +13345,7 @@ const RANK_ORDER = {
  * 面板的协议层：路径、传输、待保存键、求值对象。
  *
  * 这一层是各包**本来就不一样**的地方——API 路径、命令集、被管理的条目形状。
- * 四包真正相同的是组件与展示逻辑，那在 `panel-base.js` 里（见 ADR-0017）。
+ * 四个域真正相同的是组件与展示逻辑，那在 `panel-base.js` 里（见 ADR-0017）。
  *
  * 包可以提供自己的 `client/protocol.js` 覆盖这一份；构建器优先用它。
  */

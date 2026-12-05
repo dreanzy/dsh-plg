@@ -51,7 +51,7 @@ Single-context layout: one `GLOSSARY.md` at the repo root plus `docs/adr/`. See 
 
 - 每包至少覆盖：读初始状态、新建、改名、绑定、试算不落盘、删除、名册回到初始。
 - 试算（`dryRun: true`）必须验证「响应变了但磁盘没变」，两条都要断言。
-- **四包对比同一操作的信封 `code`**：不一致就是缺陷。`bad-request` 与 `internal` 混用会让客户端把输入错误当成服务端故障。
+- **四域对比同一操作的信封 `code`**：不一致就是缺陷。`bad-request` 与 `internal` 混用会让客户端把输入错误当成服务端故障。
 - 隔离 profile 用完即删，不留在 `~/.dsh/profiles/` 下。
 
 web 服务有浏览器认证栅栏：无 cookie 的 `/api/*` 请求一律 401。端到端脚本要先完成认证——用 `~/.dsh/.credentials.yaml` 里的签名 secret 自签 cookie，或从启动 URL 的 `?token=` 换。凭据只在本机用，不进提交、不进文档。
