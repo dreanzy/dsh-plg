@@ -1,18 +1,18 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { registerBindCommand } from '../../lib/core/bindCommand.js'
+import { registerCommandTrees, registerSpaceCommand } from '../../lib/core/bindCommand.js'
 
 /**
- * 绑定命令骨架的测试面。
+ * `/sp` 骨架的测试面。
  *
- * 四个包各注册一条命令，解析、面板、`default` 解绑、写后复核、结果文本都在这里。
- * 各包的 `view` / `apply` 由它们的用例覆盖，这里用假实现。
+ * 解析、清单、`default` 解绑、域开关、写后复核与补全树都在这里；各域的
+ * `view` / `apply` 由它们的用例覆盖，这里用假实现。
  */
 
 const CHOICES = [
-  { id: 'default', name: 'default', builtin: true, note: '当前 · 默认' },
-  { id: 'p1', name: '美术', builtin: false, note: '关闭 3 项' },
-  { id: 'p2', name: '开发', builtin: false, note: '' },
+  { id: 'default', name: 'default', builtin: true, summary: '' },
+  { id: 'p1', name: '美术', builtin: false, summary: '关闭 a、b 等 3 项' },
+  { id: 'p2', name: '开发', builtin: false, summary: '' },
 ]
 
 const AGENT = { session: { header: { cwd: 'C:/work' } } }
@@ -23,37 +23,50 @@ const AGENT = { session: { header: { cwd: 'C:/work' } } }
  * `get` 对未知服务抛错而不是返回 `undefined`——宿主就是这么做的，替身若返回
  * `undefined`，取不到服务的降级路径测不到。
  */
-function fakeContext({ commands = true, ask } = {}) {
+function fakeContext({ commands = true, trees = false, domains = [] } = {}) {
   const definitions = []
-  const asks = []
-  const service = commands ? { register(definition) { definitions.push(definition); return () => {} } } : undefined
+  const providers = []
   const listeners = new Map()
-  const questions =
-    ask === undefined
-      ? undefined
-      : {
-          async ask(request) {
-            asks.push(request)
-            return ask(request)
-          },
-        }
+  const service = commands ? { register(definition) { definitions.push(definition); return () => {} } } : undefined
   return {
     ctx: {
       get(name) {
-      if (name === 'commands') return service
-      if (name === 'userQuestions') return questions
-      throw new Error(`未声明的服务：${name}`)
+        if (name === 'commands') return service
+        if (name === 'tuiCommandTrees') {
+          if (!trees) return undefined
+          return {
+            register(provider) {
+              providers.push(provider)
+              return () => {
+                const at = providers.indexOf(provider)
+                if (at >= 0) providers.splice(at, 1)
+              }
+            },
+            children(path) {
+              return providers.flatMap((provider) => provider.children(path))
+            },
+          }
+        }
+        if (name === 'agents') {
+          return { list: () => domains.length === 0 ? [] : [AGENT] }
+        }
+        throw new Error(`未声明的服务：${name}`)
+      },
+      on(event, listener) {
+        listeners.set(event, [...(listeners.get(event) ?? []), listener])
+        return () => {}
+      },
+      effect() {},
+      inject(_names, callback) {
+        callback()
+      },
+      logger: { warn() {} },
     },
-    on(event, listener) {
-      listeners.set(event, [...(listeners.get(event) ?? []), listener])
-      return () => {}
+    definitions,
+    providers,
+    emit(event) {
+      for (const listener of listeners.get(event) ?? []) listener()
     },
-  },
-  definitions,
-  asks,
-  emit(event) {
-    for (const listener of listeners.get(event) ?? []) listener()
-  },
   }
 }
 
@@ -72,14 +85,9 @@ function fakeView(initial = { binding: null, packId: 'default' }, choices = CHOI
   }
 }
 
-function specOf(ctx, fake, applied, overrides = {}) {
+function domainOf(id, fake, applied, extra = {}) {
   return {
-    ctx,
-    domain: 'skill',
-    command: 'sp-skill',
-    title: 'skill',
-    description: 'Bind this workspace to a skill pack',
-    hint: '[pack 名]',
+    id,
     view: fake.view,
     apply: async (cwd, packId) => {
       applied.push({ cwd, packId })
@@ -87,6 +95,18 @@ function specOf(ctx, fake, applied, overrides = {}) {
       fake.state.packId = packId ?? 'default'
       return { warnings: [] }
     },
+    ...extra,
+  }
+}
+
+function specOf(ctx, domains, overrides = {}) {
+  return {
+    ctx,
+    command: 'sp',
+    description: 'Space Pack 工作区绑定',
+    hint: '<域> <pack 名>',
+    domains,
+    enabled: () => true,
     ...overrides,
   }
 }
@@ -95,359 +115,283 @@ async function runOf(definition, rawInput = '', agent = AGENT) {
   return await definition.handler({ agent, rawInput })
 }
 
+const tick = async () => {
+  await new Promise((resolve) => setTimeout(resolve, 0))
+}
+
 test('没有 commands 服务时返回 null，不抛', () => {
   const { ctx } = fakeContext({ commands: false })
-  assert.equal(registerBindCommand(specOf(ctx, fakeView(), [])), null)
+  assert.equal(registerSpaceCommand(specOf(ctx, [domainOf('mcp', fakeView(), [])])), null)
 })
 
-test('注册只带命令名与描述：菜单里不提示参数', () => {
+test('注册带命令名、描述与参数提示', () => {
   const { ctx, definitions } = fakeContext()
-  registerBindCommand(specOf(ctx, fakeView(), []))
+  registerSpaceCommand(specOf(ctx, [domainOf('mcp', fakeView(), [])]))
   assert.equal(definitions.length, 1)
-  assert.equal(definitions[0].name, 'sp-skill')
-  assert.equal(definitions[0].input, undefined)
+  assert.equal(definitions[0].name, 'sp')
+  assert.deepEqual(definitions[0].input, { hint: '<域> <pack 名>' })
 })
 
-test('无参：候选按「当前、default、其余」交给面板，选中即绑定', async () => {
-  const { ctx, definitions, asks } = fakeContext({
-    ask: async () => ({ answers: [{ id: 'pack', selected: ['美术'] }] }),
-  })
+test('无参：四域现状，未绑定与关闭各有措辞', async () => {
   const applied = []
-  registerBindCommand(specOf(ctx, fakeView(), applied))
-  const result = await runOf(definitions[0])
-
-  assert.equal(asks.length, 1)
-  assert.deepEqual(
-    asks[0].questions[0].options.map((option) => option.label),
-    ['default', '开发', '美术'],
+  const open = fakeView({ binding: null, packId: 'default' })
+  const bound = fakeView({ binding: 'p1', packId: 'p1' })
+  const { ctx, definitions } = fakeContext()
+  registerSpaceCommand(
+    specOf(ctx, [
+      domainOf('mcp', bound, applied),
+      domainOf('skill', open, applied),
+      domainOf('model', open, applied),
+      domainOf('plugin', open, applied),
+    ], { enabled: (id) => id !== 'plugin' }),
   )
-  // default 固定第二；其余按名字序（开发 < 美术），所以带覆盖条数的那张在最后。
-  assert.equal(asks[0].questions[0].options[0].description, '当前 · 默认')
-  assert.equal(asks[0].questions[0].options[1].description, undefined)
-  assert.equal(asks[0].questions[0].options[2].description, '关闭 3 项')
-  assert.equal(applied.length, 1)
-  assert.deepEqual(applied[0], { cwd: 'C:/work', packId: 'p1' })
+  const result = await runOf(definitions[0])
   assert.equal(result.kind, 'success')
-  assert.match(result.text, /C:\/work/)
-  assert.match(result.text, /美术/)
+  assert.match(result.text, /工作区：C:\/work/)
+  assert.match(result.text, /mcp\s+美术\s+关闭 a、b 等 3 项/)
+  assert.match(result.text, /skill\s+未绑定/)
+  assert.match(result.text, /plugin\s+域已关闭/)
 })
 
-test('已绑定某 pack 时它排在第一', async () => {
-  const { ctx, definitions, asks } = fakeContext({
-    ask: async () => ({ answers: [{ id: 'pack', selected: ['开发'] }] }),
-  })
-  registerBindCommand(specOf(ctx, fakeView({ binding: 'p2', packId: 'p2' }), []))
-  await runOf(definitions[0])
-  assert.deepEqual(
-    asks[0].questions[0].options.map((option) => option.label),
-    ['开发', 'default', '美术'],
+test('带域名不带走 pack：列清单，顺序是当前、default、其余', async () => {
+  const applied = []
+  const fake = fakeView({ binding: 'p1', packId: 'p1' })
+  const { ctx, definitions } = fakeContext()
+  registerSpaceCommand(specOf(ctx, [domainOf('mcp', fake, applied)]))
+  const result = await runOf(definitions[0], 'mcp')
+  assert.equal(result.kind, 'success')
+  assert.match(result.text, /1\. 美术（当前 · 关闭 a、b 等 3 项）/)
+  assert.match(result.text, /2\. default（默认）/)
+  assert.match(result.text, /3\. 开发/)
+  assert.match(result.text, /\/sp mcp <名字>/)
+})
+
+test('带 pack 名：绑定并回读复核', async () => {
+  const applied = []
+  const fake = fakeView()
+  const { ctx, definitions } = fakeContext()
+  registerSpaceCommand(specOf(ctx, [domainOf('mcp', fake, applied)]))
+  const result = await runOf(definitions[0], 'mcp 美术')
+  assert.equal(result.kind, 'success')
+  assert.deepEqual(applied, [{ cwd: 'C:/work', packId: 'p1' }])
+  assert.match(result.text, /已把 C:\/work 绑定到 美术（mcp）/)
+})
+
+test('default：解绑，落盘为 null', async () => {
+  const applied = []
+  const fake = fakeView({ binding: 'p1', packId: 'p1' })
+  const { ctx, definitions } = fakeContext()
+  registerSpaceCommand(specOf(ctx, [domainOf('mcp', fake, applied)]))
+  const result = await runOf(definitions[0], 'mcp default')
+  assert.equal(result.kind, 'success')
+  assert.deepEqual(applied, [{ cwd: 'C:/work', packId: null }])
+  assert.match(result.text, /已解除 C:\/work 的 mcp 绑定/)
+})
+
+test('pack 名含空格：整串匹配', async () => {
+  const applied = []
+  const fake = fakeView(
+    { binding: null, packId: 'default' },
+    [...CHOICES, { id: 'p3', name: '我的 包', builtin: false, summary: '' }],
   )
-})
-
-test('带参：直接绑定，不弹面板', async () => {
-  const { ctx, definitions, asks } = fakeContext()
-  const applied = []
-  registerBindCommand(specOf(ctx, fakeView(), applied))
-  const result = await runOf(definitions[0], '美术')
-  assert.equal(asks.length, 0)
-  assert.deepEqual(applied[0], { cwd: 'C:/work', packId: 'p1' })
+  const { ctx, definitions } = fakeContext()
+  registerSpaceCommand(specOf(ctx, [domainOf('mcp', fake, applied)]))
+  const result = await runOf(definitions[0], 'mcp 我的 包')
   assert.equal(result.kind, 'success')
+  assert.deepEqual(applied, [{ cwd: 'C:/work', packId: 'p3' }])
 })
 
-test('带 id 也能绑定', async () => {
+test('未知域：报错并列出四个域名', async () => {
   const { ctx, definitions } = fakeContext()
-  const applied = []
-  registerBindCommand(specOf(ctx, fakeView(), applied))
-  await runOf(definitions[0], 'p2')
-  assert.deepEqual(applied[0], { cwd: 'C:/work', packId: 'p2' })
-})
-
-test('default：传给 apply 的是 null，解绑后返回成功文本', async () => {
-  const { ctx, definitions } = fakeContext()
-  const applied = []
-  registerBindCommand(specOf(ctx, fakeView({ binding: 'p1', packId: 'p1' }), applied))
-  const result = await runOf(definitions[0], 'default')
-  assert.deepEqual(applied[0], { cwd: 'C:/work', packId: null })
-  assert.equal(result.kind, 'success')
-  assert.match(result.text, /已解除/)
-  assert.match(result.text, /default/)
-})
-
-test('未知名字：报错且不写盘', async () => {
-  const { ctx, definitions } = fakeContext()
-  const applied = []
-  registerBindCommand(specOf(ctx, fakeView(), applied))
-  const result = await runOf(definitions[0], '不存在')
-  assert.equal(applied.length, 0)
+  registerSpaceCommand(specOf(ctx, [domainOf('mcp', fakeView(), []), domainOf('skill', fakeView(), [])]))
+  const result = await runOf(definitions[0], 'nope')
   assert.equal(result.kind, 'error')
-  assert.match(result.text, /没有名为/)
+  assert.match(result.text, /没有名为 \`nope\` 的域/)
+  assert.match(result.text, /mcp、skill/)
 })
 
-test('没有回答方：退回文本列表，不写盘', async () => {
+test('域已关闭：拒绝且不写盘', async () => {
+  const applied = []
   const { ctx, definitions } = fakeContext()
-  const applied = []
-  registerBindCommand(specOf(ctx, fakeView(), applied))
-  const result = await runOf(definitions[0])
-  assert.equal(applied.length, 0)
-  assert.equal(result.kind, 'success')
-  assert.match(result.text, /1\. default/)
-  assert.match(result.text, /\/sp-skill <名字>/)
-})
-
-test('跳过（selected 为空、无 custom）按取消处理，不写盘', async () => {
-  const { ctx, definitions } = fakeContext({ ask: async () => ({ answers: [{ id: 'pack', selected: [] }] }) })
-  const applied = []
-  registerBindCommand(specOf(ctx, fakeView(), applied))
-  const result = await runOf(definitions[0])
-  assert.equal(applied.length, 0)
-  assert.equal(result.kind, 'error')
-  assert.match(result.text, /已取消/)
-})
-
-test('ASK_CANCELLED 按取消处理，不抛', async () => {
-  const { ctx, definitions } = fakeContext({
-    ask: async () => {
-      const error = new Error('cancelled')
-      error.code = 'ASK_CANCELLED'
-      throw error
-    },
-  })
-  const applied = []
-  registerBindCommand(specOf(ctx, fakeView(), applied))
-  const result = await runOf(definitions[0])
-  assert.equal(applied.length, 0)
-  assert.equal(result.kind, 'error')
-  assert.match(result.text, /已取消/)
-})
-
-test('NO_PROVIDER 退回文本列表', async () => {
-  const { ctx, definitions } = fakeContext({
-    ask: async () => {
-      const error = new Error('no provider')
-      error.code = 'NO_PROVIDER'
-      throw error
-    },
-  })
-  const applied = []
-  registerBindCommand(specOf(ctx, fakeView(), applied))
-  const result = await runOf(definitions[0])
-  assert.equal(applied.length, 0)
-  assert.equal(result.kind, 'success')
-  assert.match(result.text, /1\. default/)
-})
-
-test('写后复核不符：报未写入，不把失败报成成功', async () => {
-  const { ctx, definitions } = fakeContext()
-  registerBindCommand(
-    specOf(ctx, fakeView(), [], {
-      apply: async () => ({ warnings: ['workspaces.json 写入失败：磁盘满'] }),
-    }),
+  registerSpaceCommand(
+    specOf(ctx, [domainOf('mcp', fakeView(), applied)], { enabled: () => false }),
   )
-  const result = await runOf(definitions[0], '美术')
+  const result = await runOf(definitions[0], 'mcp 美术')
   assert.equal(result.kind, 'error')
-  assert.match(result.text, /磁盘满/)
-})
-
-test('写后复核不符但没有 warning：也要报未写入', async () => {
-  const { ctx, definitions } = fakeContext()
-  registerBindCommand(specOf(ctx, fakeView(), [], { apply: async () => ({ warnings: [] }) }))
-  const result = await runOf(definitions[0], '美术')
-  assert.equal(result.kind, 'error')
-  assert.match(result.text, /未写入/)
-})
-
-test('成功文本带上实际工作区路径', async () => {
-  const { ctx, definitions } = fakeContext()
-  registerBindCommand(specOf(ctx, fakeView(), []))
-  const result = await runOf(definitions[0], '美术')
-  assert.equal(result.kind, 'success')
-  assert.match(result.text, /已把 C:\/work 绑定到 美术/)
-})
-
-test('工作区取 header.cwd，不读 workingDirectory 投影', async () => {
-  const { ctx, definitions } = fakeContext()
-  const applied = []
-  registerBindCommand(specOf(ctx, fakeView(), applied))
-  await definitions[0].handler({
-    agent: {
-      session: { header: { cwd: 'C:/workspace' } },
-      projections: { values: { workingDirectory: { cwd: 'C:/somewhere-else' } } },
-    },
-    rawInput: '美术',
-  })
-  assert.deepEqual(applied[0], { cwd: 'C:/workspace', packId: 'p1' })
-})
-
-test('读不到工作区：报错且不写盘', async () => {
-  const { ctx, definitions } = fakeContext()
-  const applied = []
-  registerBindCommand(specOf(ctx, fakeView(), applied))
-  const result = await definitions[0].handler({ agent: {}, rawInput: '美术' })
+  assert.match(result.text, /mcp 域已关闭/)
   assert.equal(applied.length, 0)
+})
+
+test('未知 pack：报错且不写盘', async () => {
+  const applied = []
+  const { ctx, definitions } = fakeContext()
+  registerSpaceCommand(specOf(ctx, [domainOf('mcp', fakeView(), applied)]))
+  const result = await runOf(definitions[0], 'mcp 不存在')
+  assert.equal(result.kind, 'error')
+  assert.match(result.text, /没有名为 \`不存在\` 的 mcp pack/)
+  assert.equal(applied.length, 0)
+})
+
+test('同名多 pack：提 id 消歧', async () => {
+  const applied = []
+  const fake = fakeView(
+    { binding: null, packId: 'default' },
+    [
+      ...CHOICES,
+      { id: 'p9', name: '美术', builtin: false, summary: '' },
+    ],
+  )
+  const { ctx, definitions } = fakeContext()
+  registerSpaceCommand(specOf(ctx, [domainOf('mcp', fake, applied)]))
+  const result = await runOf(definitions[0], 'mcp 美术')
+  assert.equal(result.kind, 'error')
+  assert.match(result.text, /有多个 mcp pack 匹配/)
+  assert.equal(applied.length, 0)
+})
+
+test('写后回读不一致：报错而不是假成功', async () => {
+  const applied = []
+  const fake = fakeView()
+  const { ctx, definitions } = fakeContext()
+  registerSpaceCommand(
+    specOf(ctx, [domainOf('mcp', fake, applied, {
+      apply: async () => ({ warnings: ['磁盘只读'] }),
+    })]),
+  )
+  const result = await runOf(definitions[0], 'mcp 美术')
+  assert.equal(result.kind, 'error')
+  assert.match(result.text, /mcp 绑定未写入：磁盘只读/)
+})
+
+test('读不到工作区：报错且不调 view', async () => {
+  const { ctx, definitions } = fakeContext()
+  let viewed = 0
+  const fake = {
+    view: async () => {
+      viewed += 1
+      return { binding: null, packId: 'default', choices: [] }
+    },
+  }
+  registerSpaceCommand(specOf(ctx, [{ id: 'mcp', view: fake.view, apply: async () => ({ warnings: [] }) }]))
+  const result = await runOf(definitions[0], 'mcp', {})
   assert.equal(result.kind, 'error')
   assert.match(result.text, /读不到会话所属工作区/)
+  assert.equal(viewed, 0)
 })
 
-test('两个 pack 同名：面板标签带 id 消歧', async () => {
-  const duplicated = [
-    { id: 'default', name: 'default', builtin: true, note: '' },
-    { id: 'p1', name: '美术', builtin: false, note: '' },
-    { id: 'p2', name: '美术', builtin: false, note: '' },
-  ]
-  const { ctx, definitions, asks } = fakeContext({
-    ask: async () => ({ answers: [{ id: 'pack', selected: ['美术 (p2)'] }] }),
-  })
+test('域成功后带 note（model 的「新会话生效」）', async () => {
   const applied = []
-  registerBindCommand(specOf(ctx, fakeView({ binding: null, packId: 'default' }, duplicated), applied))
-  const result = await runOf(definitions[0])
-  assert.deepEqual(
-    asks[0].questions[0].options.map((option) => option.label),
-    ['default', '美术 (p1)', '美术 (p2)'],
+  const fake = fakeView()
+  const { ctx, definitions } = fakeContext()
+  registerSpaceCommand(
+    specOf(ctx, [domainOf('model', fake, applied, { note: '当前会话的模型不变，新会话生效。' })]),
   )
-  assert.deepEqual(applied[0], { cwd: 'C:/work', packId: 'p2' })
+  const result = await runOf(definitions[0], 'model 美术')
   assert.equal(result.kind, 'success')
+  assert.match(result.text, /新会话生效/)
 })
 
-test('同名包用名字带参时拒绝，要求用 id', async () => {
-  const duplicated = [
-    { id: 'default', name: 'default', builtin: true, note: '' },
-    { id: 'p1', name: '美术', builtin: false, note: '' },
-    { id: 'p2', name: '美术', builtin: false, note: '' },
-  ]
-  const { ctx, definitions } = fakeContext()
-  const applied = []
-  registerBindCommand(specOf(ctx, fakeView({ binding: null, packId: 'default' }, duplicated), applied))
-  const result = await runOf(definitions[0], '美术')
-  assert.equal(applied.length, 0)
-  assert.equal(result.kind, 'error')
-  assert.match(result.text, /p1, p2/)
-})
-
-test('先不带 agent 提问：TUI 的回答者只认领 agentless 与自己的 agent', async () => {
-  const { ctx, definitions, asks } = fakeContext({
-    ask: async () => ({ answers: [{ id: 'pack', selected: ['美术'] }] }),
-  })
-  registerBindCommand(specOf(ctx, fakeView(), []))
-  await runOf(definitions[0])
-  assert.equal(asks.length, 1)
-  assert.equal(asks[0].agent, undefined)
-})
-
-test('agentless 无人接（NO_PROVIDER）时带上 agent 再试一次', async () => {
-  let call = 0
-  const { ctx, definitions, asks } = fakeContext({
-    ask: async () => {
-      call += 1
-      if (call === 1) {
-        const error = new Error('no provider')
-        error.code = 'NO_PROVIDER'
-        throw error
-      }
-      return { answers: [{ id: 'pack', selected: ['美术'] }] }
-    },
-  })
-  const applied = []
-  registerBindCommand(specOf(ctx, fakeView(), applied))
-  const result = await runOf(definitions[0])
-  assert.equal(asks.length, 2)
-  assert.equal(asks[0].agent, undefined)
-  assert.notEqual(asks[1].agent, undefined)
-  assert.equal(result.kind, 'success')
-  assert.deepEqual(applied[0], { cwd: 'C:/work', packId: 'p1' })
-})
-
-test('两次都无人答：超时后退回文本列表，不永远挂着', async () => {
-  const { ctx, definitions } = fakeContext({
-    ask: () => new Promise(() => {}),
-  })
-  const applied = []
-  registerBindCommand(
-    specOf(ctx, fakeView(), applied, { askTimeoutMs: 10 }),
-  )
-  const result = await runOf(definitions[0])
-  assert.equal(applied.length, 0)
-  assert.equal(result.kind, 'success')
-  assert.match(result.text, /1\. default/)
-})
-
-test('超时会 abort 自己合成的 signal，面板随之中止', async () => {
-  let seen
-  const { ctx, definitions } = fakeContext({
-    ask: (request) => {
-      seen = request
-      return new Promise(() => {})
-    },
-  })
-  registerBindCommand(specOf(ctx, fakeView(), [], { askTimeoutMs: 10 }))
-  await runOf(definitions[0])
-  assert.equal(seen.signal.aborted, true)
-})
-
-test('命令描述带上当前 pack 名：换会话时重注册一次', async () => {
-  const { ctx, definitions } = fakeContext()
-  registerBindCommand(specOf(ctx, fakeView(), [], { current: async () => '美术' }))
-  await new Promise((resolve) => setTimeout(resolve, 20))
-  assert.equal(definitions.length, 2)
-  assert.match(definitions[1].description, /当前：美术/)
-})
-
-test('当前 pack 名取不到时保持原描述，不重注册', async () => {
-  const { ctx, definitions } = fakeContext()
-  registerBindCommand(specOf(ctx, fakeView(), [], { current: async () => null }))
-  await new Promise((resolve) => setTimeout(resolve, 20))
-  assert.equal(definitions.length, 1)
-  assert.equal(definitions[0].description, "Bind this workspace to a skill pack")
-})
-
-test('绑定成功后重新读当前 pack，描述跟着变', async () => {
-  let name = '美术'
-  const { ctx, definitions } = fakeContext()
-  registerBindCommand(specOf(ctx, fakeView(), [], { current: async () => name }))
-  await new Promise((resolve) => setTimeout(resolve, 20))
-  const before = definitions.length
-  name = '开发'
-  await runOf(definitions.at(-1), '美术')
-  await new Promise((resolve) => setTimeout(resolve, 20))
-  assert.ok(definitions.length > before)
-  assert.match(definitions.at(-1).description, /当前：开发/)
-})
-
-test('agent/created 之后也刷新描述', async () => {
-  let name = '美术'
-  const { ctx, definitions, emit } = fakeContext()
-  registerBindCommand(specOf(ctx, fakeView(), [], { current: async () => name }))
-  await new Promise((resolve) => setTimeout(resolve, 20))
-  name = '开发'
-  emit('agent/created')
-  await new Promise((resolve) => setTimeout(resolve, 20))
-  assert.match(definitions.at(-1).description, /当前：开发/)
-})
-
-test('外部改动（面板保存）也刷新描述', async () => {
-  let name = '美术'
-  let notify = () => {}
-  const { ctx, definitions } = fakeContext()
-  registerBindCommand(
-    specOf(ctx, fakeView(), [], {
-      current: async () => name,
-      watch: (n) => {
-        notify = n
-        return () => {}
-      },
-    }),
-  )
-  await new Promise((resolve) => setTimeout(resolve, 20))
-  name = '开发'
-  notify()
-  await new Promise((resolve) => setTimeout(resolve, 20))
-  assert.match(definitions.at(-1).description, /当前：开发/)
-})
-
-test('释放命令时退订文件监听', async () => {
-  let stopped = false
+test('补全树：没有服务时返回 null，不抛', () => {
   const { ctx } = fakeContext()
-  const dispose = registerBindCommand(specOf(ctx, fakeView(), [], { watch: () => () => { stopped = true } }))
-  await new Promise((resolve) => setTimeout(resolve, 20))
-  dispose()
-  assert.equal(stopped, true)
+  assert.equal(registerCommandTrees(specOf(ctx, [domainOf('mcp', fakeView(), [])])), null)
+})
+
+test('补全树：第一层四个域，第二层 pack 名，第三层按前缀过滤', async () => {
+  const applied = []
+  const ascii = [
+    { id: 'default', name: 'default', builtin: true, summary: '' },
+    { id: 'p1', name: 'alpha', builtin: false, summary: '关闭 a' },
+    { id: 'p2', name: 'beta', builtin: false, summary: '' },
+  ]
+  const fake = fakeView({ binding: 'p1', packId: 'p1' }, ascii)
+  const { ctx, providers } = fakeContext({ trees: true, domains: ['mcp'] })
+  const stop = registerCommandTrees(specOf(ctx, [domainOf('mcp', fake, applied)]))
+  assert.notEqual(stop, null)
+  await tick()
+
+  assert.equal(providers.length, 1)
+  assert.equal(providers[0].root, 'sp')
+  const domains = providers[0].children(['sp'])
+  assert.equal(domains.length, 1)
+  assert.equal(domains[0].name, 'mcp')
+  assert.match(domains[0].description, /当前：alpha/)
+
+  const packs = providers[0].children(['sp', 'mcp'])
+  assert.deepEqual(packs.map((node) => node.name), ['alpha', 'default', 'beta'])
+  // 第三层必须是空：pack 名是叶子，DST 在尾随空格时会拿已选好的名字再问一次。
+  assert.deepEqual(providers[0].children(['sp', 'mcp', 'beta']), [])
+
+  stop()
+  assert.equal(providers.length, 0)
+})
+
+test('补全树：域关闭时描述为「域已关闭」', async () => {
+  const { ctx, providers } = fakeContext({ trees: true, domains: ['mcp'] })
+  const stop = registerCommandTrees(
+    specOf(ctx, [domainOf('mcp', fakeView(), [])], { enabled: () => false }),
+  )
+  await tick()
+  const domains = providers[0].children(['sp'])
+  assert.equal(domains[0].description, '域已关闭')
+  stop()
+})
+const ALIAS_CHOICES = [
+  { id: 'default', name: 'default', builtin: true, summary: '' },
+  { id: 'p1', name: 'ut0|wc', builtin: false, summary: '覆盖 web' },
+  { id: 'p2', name: 'agy+ds', builtin: false, summary: '' },
+]
+
+test('补全：DST 词法不接受的字符显示成 _', async () => {
+  const { ctx, providers } = fakeContext({ trees: true, domains: ['mcp'] })
+  const fake = fakeView({ binding: null, packId: 'default' }, ALIAS_CHOICES)
+  const stop = registerCommandTrees(specOf(ctx, [domainOf('mcp', fake, [])]))
+  await tick()
+  const names = providers[0].children(['sp', 'mcp']).map((node) => node.name)
+  assert.deepEqual(names, ['default', 'agy_ds', 'ut0_wc'])
+  stop()
+})
+
+test('别名能绑定：点选插入的名字解析回原名', async () => {
+  const applied = []
+  const fake = fakeView({ binding: null, packId: 'default' }, ALIAS_CHOICES)
+  const { ctx, definitions } = fakeContext()
+  registerSpaceCommand(specOf(ctx, [domainOf('mcp', fake, applied)]))
+  const result = await runOf(definitions[0], 'mcp ut0_wc')
+  assert.equal(result.kind, 'success')
+  assert.deepEqual(applied, [{ cwd: 'C:/work', packId: 'p1' }])
+})
+
+test('别名撞车：两条都规范化成同一名字时都不列举', async () => {
+  const choices = [
+    { id: 'default', name: 'default', builtin: true, summary: '' },
+    { id: 'p1', name: 'a|b', builtin: false, summary: '' },
+    { id: 'p2', name: 'a+b', builtin: false, summary: '' },
+  ]
+  const fake = fakeView({ binding: null, packId: 'default' }, choices)
+  const { ctx, providers } = fakeContext({ trees: true, domains: ['mcp'] })
+  const stop = registerCommandTrees(specOf(ctx, [domainOf('mcp', fake, [])]))
+  await tick()
+  assert.deepEqual(providers[0].children(['sp', 'mcp']).map((node) => node.name), ['default'])
+  stop()
+})
+
+test('别名被别的原名占着：只列举原名，原名仍可精确绑定', async () => {
+  const choices = [
+    { id: 'default', name: 'default', builtin: true, summary: '' },
+    { id: 'p1', name: 'a|b', builtin: false, summary: '' },
+    { id: 'p2', name: 'a_b', builtin: false, summary: '' },
+  ]
+  const fake = fakeView({ binding: null, packId: 'default' }, choices)
+  const { ctx, providers } = fakeContext({ trees: true, domains: ['mcp'] })
+  const stop = registerCommandTrees(specOf(ctx, [domainOf('mcp', fake, [])]))
+  await tick()
+  assert.deepEqual(providers[0].children(['sp', 'mcp']).map((node) => node.name), ['default', 'a_b'])
+  stop()
+
+  const applied = []
+  const box = fakeContext()
+  registerSpaceCommand(specOf(box.ctx, [domainOf('mcp', fake, applied)]))
+  const hit = await runOf(box.definitions[0], 'mcp a_b')
+  assert.equal(hit.kind, 'success')
+  assert.deepEqual(applied, [{ cwd: 'C:/work', packId: 'p2' }])
 })

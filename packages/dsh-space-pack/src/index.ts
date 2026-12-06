@@ -10,7 +10,17 @@
  *   否则关掉之后就再也打不开了。
  */
 
-import { readFetchFace, registerRoutes, resolveSession, type Envelope } from './core/index.js'
+import {
+  readFetchFace,
+  registerCommandTrees,
+  registerRoutes,
+  registerSpaceCommand,
+  resolveSession,
+  type BindDomain,
+  type BindDomainId,
+  type Envelope,
+  type SpaceCommandSpec,
+} from './core/index.js'
 import type { DomainOptions } from './domain.js'
 import * as mcp from './domains/mcp/index.js'
 import * as model from './domains/model/index.js'
@@ -44,9 +54,10 @@ function badRequest(message: string): Envelope<unknown> {
   return { ok: false, error: { code: 'bad-request', message } }
 }
 
-/** 域句柄的最小面：按当前开关重新落地。 */
+/** 域句柄的最小面：按当前开关重新落地，并交出一条命令用的读写面。 */
 interface DomainHandle {
   reapply(): Promise<void>
+  bind: BindDomain
 }
 
 export function apply(ctx: unknown): void {
@@ -79,6 +90,35 @@ export function apply(ctx: unknown): void {
       }
     }
   }
+
+  // 一条 `/sp` 收拢四域：域名做参数，域开关在执行时判（ADR-0025）。
+  const spec: SpaceCommandSpec = {
+    ctx: context,
+    command: 'sp',
+    description: '按域绑定工作区 pack',
+    hint: '<域> <pack 名>',
+    domains: handles.map((handle) => handle.bind),
+    enabled: (id: BindDomainId) => gate.enabled(id),
+  }
+
+  // 补全树必须在这里注册，不能搬进 inject 回调。
+  //
+  // DST 的 `tuiCommandTrees.register` 走 `requirePluginCaller` → `assertLiveContext`，
+  // 靠 AsyncLocalStorage 认「还在激活期」；inject 的回调是依赖就绪之后才执行的，那时
+  // 这个上下文已经没了，注册会抛 "requires a live Cordis activation context"（实测）。
+  // 树只依赖 tuiCommandTrees、不依赖 commands，所以不必等注入。
+  const stopTrees = registerCommandTrees(spec)
+  if (stopTrees !== null) context.effect(() => stopTrees)
+
+  // 没有命令服务时静默跳过——那是「没有命令面」，不是故障，与 connection 一致。
+  context.inject(['commands'], () => {
+    const dispose = registerSpaceCommand(spec)
+    if (dispose === null) {
+      context.logger.warn(`${name}: commands 服务在册但没有 register，/sp 未注册`)
+      return
+    }
+    context.effect(() => dispose)
+  })
 
   context.inject(['connection'], () => {
     const face = readFetchFace(context)

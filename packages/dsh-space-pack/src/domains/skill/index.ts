@@ -1,6 +1,6 @@
-import { readFetchFace, registerRoutes } from '../../core/index.js'
+import { readFetchFace, registerRoutes, type BindDomain } from '../../core/index.js'
 import type { DomainOptions } from '../../domain.js'
-import { installBindCommand } from './command.js'
+import { bindDomain } from './command.js'
 import { installHooks, type PluginContext } from './hooks.js'
 import {
   handleApply,
@@ -34,7 +34,10 @@ const ROUTES = {
   apply: '/api/skill-pack/apply',
 } as const
 
-export function apply(ctx: unknown, options: DomainOptions = {}): ReturnType<typeof installHooks> {
+export function apply(
+  ctx: unknown,
+  options: DomainOptions = {},
+): ReturnType<typeof installHooks> & { bind: BindDomain } {
   const context = ctx as PluginContext & { inject(names: readonly string[], callback: () => void): unknown }
   const enabled = options.enabled ?? (() => true)
   const hooks = installHooks(context, { enabled })
@@ -44,9 +47,9 @@ export function apply(ctx: unknown, options: DomainOptions = {}): ReturnType<typ
     context.logger.warn(`${name}: 重载后补落地失败：${String(error)}`)
   })
 
-  // 斜杠命令：与面板走同一套 applyCommands + reapply，只是入口换到命令面。
-  // 域被关掉时命令也不贡献——命令是生效面，配置面（路由）不受影响。
-  if (enabled()) installBindCommand(context, hooks.reapply)
+  // 命令入口：一条 `/sp` 汇聚四域，这里只交出本域的读写面。
+  // 域开关不在装配期判——命令常驻，执行时再看（ADR-0025）。
+  const bind = bindDomain(context, hooks.reapply)
 
   context.inject(['connection'], () => {
     const face = readFetchFace(context)
@@ -78,5 +81,5 @@ export function apply(ctx: unknown, options: DomainOptions = {}): ReturnType<typ
   })
 
   context.logger.info(`${name}: applied`)
-  return hooks
+  return { ...hooks, bind }
 }

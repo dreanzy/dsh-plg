@@ -26,15 +26,16 @@ export {
 } from './routes.js'
 
 export {
-  registerBindCommand,
+  registerSpaceCommand,
+  registerCommandTrees,
   summarizeNames,
-  activeAgentOf,
-  watchWorkspaceFile,
   type BindChoice,
   type BindCommandResult,
-  type BindCommandSpec,
+  type BindDomain,
+  type BindDomainId,
   type BindOutcome,
   type BindView,
+  type SpaceCommandSpec,
 } from './bindCommand.js'
 
 export {

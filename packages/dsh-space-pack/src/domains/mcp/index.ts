@@ -1,9 +1,9 @@
 import { loadAdapters, loadMcpClientModule, probeAdapters, type AdapterProbe } from './adapter.js'
 import { createGate, suppressedServers } from './gate.js'
 import { mountMcpServer, type MountHandle } from './mount.js'
-import { readFetchFace, registerRoutes } from '../../core/index.js'
+import { readFetchFace, registerRoutes, type BindDomain } from '../../core/index.js'
 import type { DomainOptions } from '../../domain.js'
-import { installBindCommand } from './command.js'
+import { bindDomain } from './command.js'
 import { installHooks } from './hooks.js'
 import { scanRows } from './inventory.js'
 import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
@@ -86,7 +86,10 @@ function createStore(context: PluginContext): ScopeSnapshot {
   })
 }
 
-export function apply(ctx: unknown, options: DomainOptions = {}): { reapply: () => Promise<void>; dispose: () => void } {
+export function apply(
+  ctx: unknown,
+  options: DomainOptions = {},
+): { reapply: () => Promise<void>; dispose: () => void; bind: BindDomain } {
   const context = ctx as PluginContext
   /** 域开关：缺省视为启用。 */
   const isEnabled = options.enabled ?? (() => true)
@@ -297,7 +300,7 @@ export function apply(ctx: unknown, options: DomainOptions = {}): { reapply: () 
    * 写后重算：策略重读 → per-agent 视图 → 闸门 → 挂载同步 → 自检快照。
    *
    * per-agent 视图不会自己更新：保存后必须重算，否则会话里还是旧名册。
-   * 面板保存与 `/sp-mcp` 共用这一条，两边的生效边界不会分叉。
+   * 面板保存与 `/sp mcp` 共用这一条，两边的生效边界不会分叉。
    */
   const afterWrite = async (): Promise<void> => {
     await state.refresh()
@@ -309,8 +312,8 @@ export function apply(ctx: unknown, options: DomainOptions = {}): { reapply: () 
     noteRows()
   }
 
-  // 斜杠命令：与面板保存共用同一条重算链，只是入口换到命令面。
-  if (isEnabled()) installBindCommand(context, afterWrite)
+  // 命令入口：一条 `/sp` 汇聚四域，这里只交出本域的读写面（写后链与面板同一套）。
+  const bind = bindDomain(context, afterWrite)
   // 必须等 agents 就绪再补：恢复的会话不会再收到 agent/created，
   // 而 apply 那一刻 agents 常常还没注册，直接 get 会拿到 undefined 然后静默放弃。
   context.inject(['agents'], () => {
@@ -468,5 +471,6 @@ export function apply(ctx: unknown, options: DomainOptions = {}): { reapply: () 
       gate.dispose()
       hooks.dispose()
     },
+    bind,
   }
 }

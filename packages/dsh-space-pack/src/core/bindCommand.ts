@@ -1,18 +1,20 @@
 /**
- * 工作区绑定命令的骨架。
+ * 一条 `/sp`：按域把当前工作区绑到某张 pack。
  *
- * 四个 pack 插件各注册一条斜杠命令（\`/sp-skill\` 等），行为只差领域名与读写入口：
- * 解析输入、没有输入时弹选择面板、\`default\` 解绑、写完后复核是否真的落盘、拼结果文本。
- * 这些是同一个问题的四份副本，所以住在这里（见 ADR-0022）。
+ * 四域各自的读写入口由 `BindDomain` 注入，core 只做解析、清单、`default` 解绑、
+ * 写后复核与结果文本。取舍见 ADR-0025（取代 ADR-0022 的「一域一条命令」）。
  *
- * 刻意不碰各包的 store 与命令协议：`view` 与 `apply` 由各包注入，core 不认识 pack 的
- * 条目形状（skill 的 items、mcp 的 rows），也不替它们决定写后要做什么。
+ * 刻意不认识各域条目形状（skill 的 items、mcp 的 rows、model 的 session/tiers）：
+ * `view` 与 `apply` 由各域实现，core 只按字段用。
  */
 
-import { appendFileSync, mkdirSync, statSync, truncateSync, watch } from 'node:fs'
+import { appendFileSync, mkdirSync, statSync, truncateSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { dshHomePath } from '@deepseek-ai/dsh-home-paths'
 import { cwdFromAgent } from './cwd.js'
+
+/** 四个域的稳定 id，同时是命令的子命令名。 */
+export type BindDomainId = 'mcp' | 'skill' | 'model' | 'plugin'
 
 /**
  * 命令面诊断。
@@ -39,16 +41,24 @@ function diagnose(message: string): void {
 /** 内置 pack 的 id：绑到它等于解除绑定（与各包 `bind` op 的语义一致）。 */
 const DEFAULT_PACK_ID = 'default'
 
-/** 面板里的一个候选。 */
+/**
+ * 清单里单个域最多列几项差异。
+ *
+ * 用户要「看得见差异项」而不是计数，但一个 pack 可能有十几项；列满会把一次输出
+ * 撑成两屏，反而不如一眼扫完。超出部分折成「等 N 项」。
+ */
+const SUMMARY_LIMIT = 8
+
+/** 一个候选 pack。 */
 export interface BindChoice {
   readonly id: string
   readonly name: string
   readonly builtin: boolean
-  /** 一行说明，给人看：当前 / 默认 / 覆盖条数。空字符串不显示副标题。 */
-  readonly note: string
+  /** 相对 `default` 的差异摘要（已按 `SUMMARY_LIMIT` 折叠）；空串表示与默认一致。 */
+  readonly summary: string
 }
 
-/** 一次读取给出的绑定视图。各包自己拼，core 只按字段用。 */
+/** 一次读取给出的绑定视图。各域自己拼，core 只按字段用。 */
 export interface BindView {
   /** 该 cwd 的原始绑定 id；未绑定为 `null`。可能悬空。 */
   readonly binding: string | null
@@ -57,62 +67,39 @@ export interface BindView {
   readonly choices: readonly BindChoice[]
 }
 
-/** 各包 `apply` 的结论。写失败一律走 `warnings`，不抛。 */
+/** 各域 `apply` 的结论。写失败一律走 `warnings`，不抛。 */
 export interface BindOutcome {
   readonly warnings: readonly string[]
 }
 
-/** 一条绑定命令的定义。 */
-export interface BindCommandSpec {
-  /** 宿主 ctx。 */
-  readonly ctx: unknown
-  /** 领域短名，只用于文本：`skill` / `plugin` / `mcp` / `model`。 */
-  readonly domain: string
-  /** 命令名，小写、不含斜杠：`sp-skill`。 */
-  readonly command: string
-  /** 面板块与文本里用的领域名。 */
-  readonly title: string
-  /** 进 `/\` 菜单的一行说明。 */
-  readonly description: string
-  /** 成功后再补一句（例如 model 的「只对新会话生效」）。 */
+/** 一个域交给命令面的读写入口。 */
+export interface BindDomain {
+  readonly id: BindDomainId
+  /** 成功后补一句（model 的「只对新会话生效」）。 */
   readonly note?: string
-  /** 单次提问的等待上限；缺省 20 秒。测试用它把超时压到毫秒级。 */
-  readonly askTimeoutMs?: number
-  /**
-   * 当前生效 pack 的显示名，用于在命令描述后补一句「（当前：X）」。
-   *
-   * 描述是注册时的静态字段，而 pack 名随工作区变，所以换会话时会重注册一次。
-   * 返回 `null` 表示没有可说的（未绑定 / 取不到会话），描述保持原样。
-   */
-  readonly current?: () => Promise<string | null>
-  /**
-   * 订阅「绑定表被外部改动」，用于面板保存后也刷新描述。
-   *
-   * 返回释放函数。没提供就不订阅，描述只在会话变化与命令成功时刷新。
-   */
-  readonly watch?: (notify: () => void) => () => void
   readonly view: (cwd: string) => Promise<BindView>
-  /** 写盘 + 各包自己的写后动作。失败不抛，只记 `warnings`。 */
+  /** 写盘 + 各域自己的写后动作。失败不抛，只记 `warnings`。 */
   readonly apply: (cwd: string, packId: string | null) => Promise<BindOutcome>
+}
+
+/** 一条命令的装配规格。 */
+export interface SpaceCommandSpec {
+  readonly ctx: unknown
+  /** 命令名，小写、不含斜杠：`sp`。 */
+  readonly command: string
+  /** 进 `/` 菜单的一行说明。 */
+  readonly description: string
+  /** 输入框占位提示：`<域> [pack 名]`。 */
+  readonly hint: string
+  readonly domains: readonly BindDomain[]
+  /** 域开关。命令常驻，可用性在执行时判（ADR-0025）。 */
+  readonly enabled: (id: BindDomainId) => boolean
 }
 
 /** 命令结果。形状与 `dsh-commands` 的 `CommandResult` 相同。 */
 export interface BindCommandResult {
   readonly kind: 'success' | 'error'
   readonly text: string
-}
-
-/**
- * 把一组键名压成一行副标题：`关闭 alpha、beta、gamma 等 5 项`。
- *
- * 面板的顺序与「有几个」能让人比较 pack，但看不出「关了什么」；只列计数时用户仍要
- * 一个个去面板里翻。名字列表给前三个，其余折成计数。键名本身由各包决定（skill 是
- * 名字、mcp 是行键），所以只做拼接，不做解释。
- */
-export function summarizeNames(label: string, names: readonly string[]): string {
-  if (names.length === 0) return ''
-  const head = names.slice(0, 3).join('、')
-  return names.length > 3 ? `${label} ${head} 等 ${String(names.length)} 项` : `${label} ${head}`
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -136,54 +123,8 @@ function serviceOf(ctx: unknown, name: string): Record<string, unknown> | null {
   }
 }
 
-/**
- * 监听绑定表所在目录，变化时回调。
- *
- * 面板保存、手改文件都走这条路：命令自己的绑定会在成功后主动刷新，但 Web 面板改的
- * 绑定不会惊动命令，只能靠看门。看的是**目录**而不是文件：原子写先落临时文件再 rename，
- * 只看文件名会漏掉 rename 事件。事件密集（一次保存多个事件），所以做 200ms 去抖。
- *
- * 目录还不存在（从没保存过）时 `watch` 抛错，返回一个空释放函数：功能照常，只是这次
- * 会话里描述不会自己变。
- */
-export function watchWorkspaceFile(dir: string, name: string, notify: () => void): () => void {
-  let timer: ReturnType<typeof setTimeout> | undefined
-  const fire = (): void => {
-    if (timer !== undefined) clearTimeout(timer)
-    timer = setTimeout(() => {
-      timer = undefined
-      notify()
-    }, 200)
-    timer.unref()
-  }
-  let watcher: ReturnType<typeof watch> | undefined
-  try {
-    watcher = watch(dir, { persistent: false }, (_event, filename) => {
-      // 同目录还住着诊断文件与插件目录缓存，它们频繁改写；只认绑定表自己的事件。
-      // 原子写会先落临时名再 rename，所以按前缀匹配而不是相等。
-      if (typeof filename === 'string' && !filename.startsWith(name)) return
-      fire()
-    })
-  } catch {
-    return () => {}
-  }
-  return () => {
-    if (timer !== undefined) clearTimeout(timer)
-    try {
-      watcher?.close()
-    } catch {
-      // 关闭失败不影响释放。
-    }
-  }
-}
-
-/**
- * 取一个活跃 Agent，用来读「当前工作区」。
- *
- * 命令是全局注册的，描述也只能写一个值；TUI 里同时只有一个会话在用，取第一个即可。
- * 没有 agents 服务（headless）时返回 `undefined`，调用方据此保持静态描述。
- */
-export function activeAgentOf(ctx: unknown): unknown {
+/** 取一个活跃 Agent，用来读「当前工作区」。 */
+function activeAgentOf(ctx: unknown): unknown {
   const agents = serviceOf(ctx, 'agents')
   const list = agents?.['list']
   if (typeof list !== 'function') return undefined
@@ -199,145 +140,69 @@ function error(text: string): BindCommandResult {
   return { kind: 'error', text }
 }
 
-/**
- * 注册一条绑定命令。
- *
- * 宿主没有 `commands` 服务、或注册抛错时返回 `null`：那是「没有命令面」，不是故障，
- * 调用方只 warn（与 `connection` 的处理一致）。
- */
-export function registerBindCommand(spec: BindCommandSpec): (() => void) | null {
-  const commands = serviceOf(spec.ctx, 'commands')
-  const register = commands?.['register']
-  if (typeof register !== 'function') return null
-
-  const registerWith = (description: string): (() => unknown) | null => {
-    try {
-      const dispose = (register as (definition: unknown) => unknown).call(commands, {
-        name: spec.command,
-        description,
-          handler: async (invocation: unknown) => {
-          const result = await run(spec, invocation)
-          // 绑定成功了：描述里的「当前：X」必须跟着变，否则菜单一直显示旧 pack 名。
-          if (result.kind === 'success') void refresh()
-          return result
-        },
-      })
-      return typeof dispose === 'function' ? (dispose as () => unknown) : null
-    } catch {
-      return null
-    }
-  }
-
-  let shown = spec.description
-  let dispose = registerWith(shown)
-  if (dispose === null) return null
-
-  /**
-   * 把「当前生效的 pack」写进命令描述。
-   *
-   * 描述是注册时的静态字段，而 pack 名随工作区变——所以换会话时重注册一次；TUI 每次
-   * 打开 `/` 菜单都会重新 list，重注册后的描述立刻可见。失败一律保留旧描述：
-   * 命令消失比描述过时更难解释。
-   */
-  let refreshing = false
-  let refreshPending = false
-  async function refresh(): Promise<void> {
-    if (spec.current === undefined) return
-    // 事件源有三处（会话变化、命令成功、文件看门），同一 tick 里可能来好几次。
-    // 串行化：跑着就记一个待跑标记，收尾再跑一次，既不并发重注册，也不丢最后一次。
-    if (refreshing) {
-      refreshPending = true
-      return
-    }
-    refreshing = true
-    try {
-      await refreshOnce()
-    } finally {
-      refreshing = false
-      if (refreshPending) {
-        refreshPending = false
-        void refresh()
-      }
-    }
-  }
-
-  async function refreshOnce(): Promise<void> {
-    if (spec.current === undefined) return
-    let name: string | null
-    try {
-      name = await spec.current()
-    } catch {
-      return
-    }
-    diagnose('refresh ' + spec.command + ' current=' + String(name))
-    const next = name === null ? spec.description : `${spec.description}（当前：${name}）`
-    if (next === shown) return
-    const previous = shown
-    if (dispose !== null) {
-      try {
-        dispose()
-      } catch {
-        // 旧注册释放不掉时不要注册新的：同层重名会抛，命令反而消失。
-        return
-      }
-    }
-    dispose = null
-    const created = registerWith(next)
-    if (created === null) {
-      dispose = registerWith(previous)
-      shown = dispose === null ? '' : previous
-      return
-    }
-    diagnose('refresh ' + spec.command + ' reregistered')
-    dispose = created
-    shown = next
-  }
-
-  const offs: Array<() => void> = []
-  for (const event of ['agent/created', 'agent/disposed']) {
-    const on = asRecord(spec.ctx)?.['on']
-    if (typeof on !== 'function') continue
-    try {
-      const off = (on as (name: string, listener: () => void) => unknown).call(spec.ctx, event, () => {
-        void refresh()
-      })
-      if (typeof off === 'function') offs.push(off as () => void)
-    } catch {
-      // 监听不上就只在启动时刷新一次。
-    }
-  }
-
-  const stopWatch = spec.watch === undefined ? null : spec.watch(() => {
-    void refresh()
-  })
-
-  void refresh()
-
-  return () => {
-    if (stopWatch !== null) {
-      try {
-        stopWatch()
-      } catch {
-        // 退订失败不影响释放注册。
-      }
-    }
-    for (const off of offs.splice(0)) {
-      try {
-        off()
-      } catch {
-        // 退订失败不影响释放注册。
-      }
-    }
-    if (dispose !== null) {
-      try {
-        dispose()
-      } catch {
-        // 同上。
-      }
-      dispose = null
-    }
-  }
+/** 把候选名压成一行：`关闭 alpha、beta、gamma 等 5 项`。 */
+export function summarizeNames(label: string, names: readonly string[], limit = 8): string {
+  if (names.length === 0) return ''
+  const head = names.slice(0, limit).join('、')
+  return names.length > limit ? `${label} ${head} 等 ${String(names.length)} 项` : `${label} ${head}`
 }
+
+function labelOf(choice: BindChoice): string {
+  return choice.builtin ? DEFAULT_PACK_ID : choice.name
+}
+
+/** DST 补全的词法白名单；不在里面的字符不会出现在子项候选里。 */
+const COMPLETION_TOKEN = /^[a-z0-9_.:@/-]+$/iu
+
+/**
+ * 补全里显示的名字：非法字符统一换成 `_`。
+ *
+ * DST 对子项候选跑 `isArgumentCompletionToken`（`/^[a-z0-9_.:@\/-]+$/iu`），不匹配
+ * 的候选被它直接丢掉——`ut0|wc`、`agy+ds`、中文名都会消失。这里把非法字符换成
+ * `_` 让名字先出现在候选里，命令解析再按别名兜底匹配回原名（见 `matchChoice`）。
+ * 连续多个非法字符折叠成一个 `_`，避免 `a||b` 变成 `a__b` 这种噪音（虽然它合法）。
+ */
+export function completionName(label: string): string {
+  return COMPLETION_TOKEN.test(label) ? label : label.replace(/[^a-z0-9_.:@/-]+/giu, '_')
+}
+
+/**
+ * 清单顺序：当前、`default`、其余按名字。
+ *
+ * `default` 排第二而不是最后：它是「解绑」这一动作，用户常直接切回去，放在当前项旁边
+ * 顺手；其余按名字（`localeCompare(…, 'zh')`）。
+ */
+function orderedChoices(view: BindView): BindChoice[] {
+  const current = view.choices.filter((choice) => !choice.builtin && choice.id === view.packId)
+  const builtin = view.choices.filter((choice) => choice.builtin)
+  const rest = view.choices
+    .filter((choice) => !choice.builtin && choice.id !== view.packId)
+    .sort((a, b) => a.name.localeCompare(b.name, 'zh'))
+  return [...current, ...builtin, ...rest]
+}
+
+/** 一行副标题：当前 / 默认标记 + 差异摘要。 */
+function describeChoice(choice: BindChoice, view: BindView): string {
+  const parts: string[] = []
+  if (!choice.builtin && choice.id === view.packId) parts.push('当前')
+  if (choice.builtin) parts.push('默认')
+  if (choice.summary !== '') parts.push(choice.summary)
+  return parts.join(' · ')
+}
+
+/** 总览里当前绑定那一格。 */
+function currentLabel(view: BindView): string {
+  const choice = view.choices.find((entry) => !entry.builtin && entry.id === view.packId)
+  if (choice !== undefined) return choice.name
+  return view.binding === null ? '未绑定' : DEFAULT_PACK_ID
+}
+
+/** 总览里当前 pack 的差异摘要。 */
+function currentSummary(view: BindView): string {
+  const choice = view.choices.find((entry) => !entry.builtin && entry.id === view.packId)
+  return choice?.summary ?? ''
+}
+
 interface Invocation {
   readonly agent: unknown
   readonly rawInput: string
@@ -357,7 +222,41 @@ function invocationOf(raw: unknown): Invocation {
   }
 }
 
-async function run(spec: BindCommandSpec, raw: unknown): Promise<BindCommandResult> {
+/** 按第一个空白切出域名；余下整串（可能含空格）作为 pack 名。 */
+function parseInput(raw: string): { readonly domain: string; readonly rest: string } {
+  const text = raw.trim()
+  const at = text.search(/\s/u)
+  if (at < 0) return { domain: text, rest: '' }
+  return { domain: text.slice(0, at), rest: text.slice(at + 1).trim() }
+}
+
+/**
+ * 注册 `/sp`。
+ *
+ * 宿主没有 `commands` 服务、或注册抛错时返回 `null`：那是「没有命令面」，不是故障，
+ * 调用方只 warn（与 `connection` 的处理一致）。
+ */
+export function registerSpaceCommand(spec: SpaceCommandSpec): (() => void) | null {
+  const commands = serviceOf(spec.ctx, 'commands')
+  const register = commands?.['register']
+  if (typeof register !== 'function') return null
+
+  try {
+    const dispose = (register as (definition: unknown) => unknown).call(commands, {
+      name: spec.command,
+      description: spec.description,
+      input: { hint: spec.hint },
+      handler: async (invocation: unknown) => run(spec, invocation),
+    })
+    diagnose(`register ${spec.command} ${typeof dispose === 'function' ? 'ok' : 'no-disposer'}`)
+    return typeof dispose === 'function' ? (dispose as () => void) : null
+  } catch (thrown) {
+    diagnose(`register ${spec.command} failed: ${String(thrown)}`)
+    return null
+  }
+}
+
+async function run(spec: SpaceCommandSpec, raw: unknown): Promise<BindCommandResult> {
   const invocation = invocationOf(raw)
   diagnose(`enter ${spec.command} input=${JSON.stringify(invocation.rawInput)}`)
   try {
@@ -366,253 +265,138 @@ async function run(spec: BindCommandSpec, raw: unknown): Promise<BindCommandResu
     return result
   } catch (thrown) {
     diagnose(`throw ${spec.command}: ${String(thrown)}`)
-    return error(`${spec.title} 绑定命令失败，未改动：${String(thrown)}`)
+    return error(`Space Pack 命令失败，未改动：${String(thrown)}`)
   }
 }
 
-async function handle(spec: BindCommandSpec, invocation: Invocation): Promise<BindCommandResult> {
+async function handle(spec: SpaceCommandSpec, invocation: Invocation): Promise<BindCommandResult> {
   // 工作区一律取 header.cwd：绑定键、面板 chip 与模型侧求值读的都是它。
   const cwd = cwdFromAgent(invocation.agent)
-  diagnose(`cwd=${String(cwd)} agent=${String((invocation.agent as { id?: unknown } | undefined)?.id)}`)
-  if (cwd === null) return error(`读不到会话所属工作区，${spec.title} 绑定未改动`)
+  if (cwd === null) return error('读不到会话所属工作区，Space Pack 绑定未改动')
+
+  const raw = invocation.rawInput.trim()
+  if (raw === '') return overview(spec, cwd)
+
+  const { domain, rest } = parseInput(raw)
+  const target = spec.domains.find((entry) => entry.id === domain)
+  if (target === undefined) {
+    return error(`没有名为 \`${domain}\` 的域；可用：${spec.domains.map((entry) => entry.id).join('、')}`)
+  }
+  if (!spec.enabled(target.id)) {
+    return error(`${target.id} 域已关闭，未改动；在「设置 → Space Pack」开启该域后再试`)
+  }
 
   let view: BindView
-  const viewStart = Date.now()
   try {
-    view = await spec.view(cwd)
-    diagnose(`view ${String(Date.now() - viewStart)}ms`)
+    view = await target.view(cwd)
   } catch (thrown) {
-    return error(`读取 ${spec.title} 名册失败，未改动：${String(thrown)}`)
+    return error(`读取 ${target.id} 名册失败，未改动：${String(thrown)}`)
   }
 
-  const typed = invocation.rawInput.trim()
-  if (typed === '') return choose(spec, invocation, cwd, view)
-  return bind(spec, cwd, view, typed)
+  if (rest === '') return listDomain(spec, cwd, target, view)
+  return bind(spec, cwd, target, view, rest)
 }
 
-/**
- * 给面板选项起一个能当答案值用的标签。
- *
- * 正常情况就是 pack 名；手改文件可能造出重名（`parsePack` 在 name 缺失时用 id 顶替），
- * 那时加上 id 消歧——面板的 label 是答案值，两个选项同标签等于答了也没法区分。
- */
-function labelsOf(choices: readonly BindChoice[]): Map<string, BindChoice> {
-  const byName = new Map<string, number>()
-  for (const choice of choices) {
-    const label = choice.builtin ? DEFAULT_PACK_ID : choice.name
-    byName.set(label, (byName.get(label) ?? 0) + 1)
-  }
-  const out = new Map<string, BindChoice>()
-  for (const choice of choices) {
-    const base = choice.builtin ? DEFAULT_PACK_ID : choice.name
-    const duplicated = (byName.get(base) ?? 0) > 1
-    out.set(duplicated ? `${base} (${choice.id})` : base, choice)
-  }
-  return out
-}
-
-/**
- * 面板顺序：当前、`default`、其余按名字。
- *
- * `default` 排第二而不是最后：它是「解绑」这一动作，用户常直接切回去，放在当前项旁边
- * 顺手；其余按名字（`localeCompare(…, 'zh')`），与面板 `packViews` 逐字一致。
- */
-function orderedChoices(view: BindView): BindChoice[] {
-  const current = view.choices.filter((choice) => !choice.builtin && choice.id === view.packId)
-  const builtin = view.choices.filter((choice) => choice.builtin)
-  const rest = view.choices
-    .filter((choice) => !choice.builtin && choice.id !== view.packId)
-    .sort((a, b) => a.name.localeCompare(b.name, 'zh'))
-  return [...current, ...builtin, ...rest]
-}
-
-async function choose(
-  spec: BindCommandSpec,
-  invocation: Invocation,
-  cwd: string,
-  view: BindView,
-): Promise<BindCommandResult> {
-  const ordered = orderedChoices(view)
-  const labels = labelsOf(ordered)
-  const answer = await askChoice(spec, invocation, cwd, labels)
-  if (answer.kind === 'cancelled') return error(`已取消，${spec.title} 绑定未改动`)
-  if (answer.kind === 'unavailable') return listOnly(spec, cwd, view)
-  const choice = labels.get(answer.label)
-  if (choice === undefined) return error(`没有名为 \`${answer.label}\` 的 ${spec.title} pack`)
-  return bindTo(spec, cwd, choice.builtin ? null : choice.id, choice.builtin ? DEFAULT_PACK_ID : choice.name)
-}
-
-type AskOutcome = { readonly kind: 'answer'; readonly label: string } | { readonly kind: 'cancelled' } | { readonly kind: 'unavailable' }
-
-/**
- * 弹原生选择面板。
- *
- * 没有 `userQuestions` 服务、或没有任何回答方（`NO_PROVIDER`）时返回 `unavailable`，
- * 由调用方退化成打印列表——headless 与脚本里没有面板，但命令仍要有用。
- */
-/** 单次提问的结果。 */
-type AskAttempt =
-  | { readonly kind: 'answer'; readonly label: string }
-  | { readonly kind: 'cancelled' }
-  | { readonly kind: 'noProvider' }
-  | { readonly kind: 'timeout' }
-
-/**
- * 一次提问最多等多久。
- *
- * 超过它说明请求既没人答、也没人报错：TUI 的回答者会把来自别的 agent 的请求交给
- * `next()`，而瀑布后面可能没有别的回答者，`ask()` 就此永远挂着（实测现场）。
- */
-const ASK_TIMEOUT_MS = 20_000
-
-/** 把一次 answer 载荷翻成结论。 */
-function decodeAnswer(answer: unknown): AskAttempt {
-  const answers = (answer as { answers?: unknown } | null)?.answers
-  const first = Array.isArray(answers) ? (answers[0] as unknown) : undefined
-  const entry = asRecord(first)
-  const selected = entry?.['selected']
-  const label = Array.isArray(selected) && typeof selected[0] === 'string' ? selected[0] : ''
-  if (label !== '') return { kind: 'answer', label }
-  const custom = entry?.['custom']
-  if (typeof custom === 'string' && custom.trim() !== '') return { kind: 'answer', label: custom.trim() }
-  // 跳过（selected 为空且无 custom）按取消处理：不改盘。
-  return { kind: 'cancelled' }
-}
-
-/**
- * 发一次请求并等回答。
- *
- * 超时会 abort 自己合成的 signal：面板若已经出现，它随之中止；否则这条请求就此作废，
- * 命令退化成文本列表，而不是永远挂在半空。
- */
-async function attemptAsk(
-  service: Record<string, unknown>,
-  ask: (value: unknown) => Promise<unknown>,
-  request: Record<string, unknown>,
-  invocation: Invocation,
-  withAgent: boolean,
-  tag: string,
-  timeoutMs: number,
-): Promise<AskAttempt> {
-  const controller = new AbortController()
-  const forward = (): void => controller.abort()
-  invocation.signal?.addEventListener('abort', forward, { once: true })
-  const payload = { ...request, ...(withAgent ? { agent: invocation.agent } : {}), signal: controller.signal }
-  diagnose('ask ' + tag + ' agent=' + (withAgent ? 'yes' : 'no'))
-  let timer: ReturnType<typeof setTimeout> | undefined
-  try {
-    const raced = await Promise.race([
-      ask.call(service, payload).then(
-        (value) => ({ kind: 'settled' as const, value }),
-        (error: unknown) => ({ kind: 'threw' as const, error }),
-      ),
-      new Promise<{ kind: 'timeout' }>((resolve) => {
-        timer = setTimeout(() => resolve({ kind: 'timeout' }), timeoutMs)
-        timer.unref()
-      }),
-    ])
-    if (raced.kind === 'timeout') {
-      diagnose('ask ' + tag + ' timeout')
-      controller.abort()
-      return { kind: 'timeout' }
-    }
-    if (raced.kind === 'threw') {
-      const code = (raced.error as { code?: unknown } | null)?.code
-      diagnose('ask ' + tag + ' rejected code=' + String(code) + ' ' + String(raced.error))
-      if (code === 'ASK_CANCELLED' || code === 'ASK_ABORTED') return { kind: 'cancelled' }
-      if (code === 'NO_PROVIDER') return { kind: 'noProvider' }
-      throw raced.error
-    }
-    diagnose('ask ' + tag + ' settled ' + JSON.stringify(raced.value).slice(0, 200))
-    return decodeAnswer(raced.value)
-  } finally {
-    if (timer !== undefined) clearTimeout(timer)
-    invocation.signal?.removeEventListener('abort', forward)
-  }
-}
-
-async function askChoice(
-  spec: BindCommandSpec,
-  invocation: Invocation,
-  cwd: string,
-  labels: ReadonlyMap<string, BindChoice>,
-): Promise<AskOutcome> {
-  const userQuestions = serviceOf(spec.ctx, 'userQuestions')
-  const ask = userQuestions?.['ask']
-  diagnose('userQuestions=' + (userQuestions === null ? 'missing' : typeof ask === 'function' ? 'ok' : 'no-ask'))
-  if (userQuestions === null || typeof ask !== 'function') return { kind: 'unavailable' }
-
-  const options = [...labels.entries()].map(([label, choice]) => ({
-    label,
-    ...(choice.note === '' ? {} : { description: choice.note }),
-  }))
-  diagnose('ask options=' + JSON.stringify(options.map((option) => option.label)))
-  const request: Record<string, unknown> = {
-    questions: [
-      {
-        id: 'pack',
-        header: '绑定 ' + spec.title,
-        question: cwd + ' 用哪个 ' + spec.title + ' pack？',
-        options,
-      },
-    ],
-  }
-  const call = ask as (value: unknown) => Promise<unknown>
-  const timeoutMs = spec.askTimeoutMs ?? ASK_TIMEOUT_MS
-
-  // 先不带 agent：TUI 的回答者只替自己那个 channel 认领带 agent 的请求，别的 agent 一律
-  // `next()`；它同时明确认领 agentless 请求。带 agent 先试会在 TUI 里一直挂到超时。
-  const agentless = await attemptAsk(userQuestions, call, request, invocation, false, 'agentless', timeoutMs)
-  if (agentless.kind !== 'noProvider') {
-    return agentless.kind === 'timeout' ? { kind: 'unavailable' } : agentless
-  }
-
-  // 没有 agentless 回答者（Web 端只把带存活 agent 的请求路由给回答者）：带上 agent 再试一次。
-  const withAgent = await attemptAsk(userQuestions, call, request, invocation, true, 'with-agent', timeoutMs)
-  return withAgent.kind === 'timeout' || withAgent.kind === 'noProvider' ? { kind: 'unavailable' } : withAgent
-}
-
-/** 没有回答方时的退化：打印编号列表，让用户带参再敲一次。 */
-function listOnly(spec: BindCommandSpec, cwd: string, view: BindView): BindCommandResult {
-  const ordered = orderedChoices(view)
-  const lines = ordered.map((choice, index) => {
-    const label = choice.builtin ? DEFAULT_PACK_ID : choice.name
-    return `${String(index + 1)}. ${label}${choice.note === '' ? '' : `（${choice.note}）`}`
+/** 无参：四域现状。 */
+async function overview(spec: SpaceCommandSpec, cwd: string): Promise<BindCommandResult> {
+  const rows = await Promise.all(
+    spec.domains.map(async (domain) => {
+      if (!spec.enabled(domain.id)) return { id: domain.id, state: 'closed' as const }
+      try {
+        return { id: domain.id, state: 'ok' as const, view: await domain.view(cwd) }
+      } catch {
+        return { id: domain.id, state: 'failed' as const }
+      }
+    }),
+  )
+  const lines = rows.map((row) => {
+    if (row.state === 'closed') return `  ${row.id.padEnd(7)}域已关闭`
+    if (row.state === 'failed') return `  ${row.id.padEnd(7)}读取失败`
+    const summary = currentSummary(row.view)
+    const head = `  ${row.id.padEnd(7)}${currentLabel(row.view)}`
+    return summary === '' ? head : `${head}  ${summary}`
   })
   return {
     kind: 'success',
     text: [
-      `${cwd} 的 ${spec.title} pack：`,
+      `工作区：${cwd}`,
       ...lines,
-      `用 \`/${spec.command} <名字>\` 绑定，\`/${spec.command} default\` 解绑。`,
+      '',
+      `用 /${spec.command} <域> <pack 名> 绑定，/${spec.command} <域> default 解绑。`,
     ].join('\n'),
   }
 }
 
+/** 带域名不带走 pack：列该域清单。 */
+function listDomain(
+  spec: SpaceCommandSpec,
+  cwd: string,
+  domain: BindDomain,
+  view: BindView,
+): BindCommandResult {
+  const ordered = orderedChoices(view)
+  const lines = ordered.map((choice, index) => {
+    const note = describeChoice(choice, view)
+    return `${String(index + 1)}. ${labelOf(choice)}${note === '' ? '' : `（${note}）`}`
+  })
+  return {
+    kind: 'success',
+    text: [
+      `${cwd} 的 ${domain.id} pack：`,
+      ...lines,
+      `用 /${spec.command} ${domain.id} <名字> 绑定，/${spec.command} ${domain.id} default 解绑。`,
+    ].join('\n'),
+  }
+}
+
+/**
+ * 按用户敲的名字找 pack：id → 原名 → 补全别名。
+ *
+ * 三步的顺序是语义的一部分：原名永远优先，`a-b` 存在时不会被 `a|b` 的别名抢走；
+ * 别名只服务补全点选插入的那一版名字。
+ */
+function matchChoice(
+  view: BindView,
+  typed: string,
+): { readonly choice?: BindChoice; readonly ambiguous?: readonly BindChoice[] } {
+  const byId = view.choices.filter((choice) => choice.id === typed)
+  if (byId.length === 1) return { choice: byId[0] as BindChoice }
+  if (byId.length > 1) return { ambiguous: byId }
+
+  const byName = view.choices.filter((choice) => choice.name === typed)
+  if (byName.length === 1) return { choice: byName[0] as BindChoice }
+  if (byName.length > 1) return { ambiguous: byName }
+
+  // 别名只认「本身就是合法补全词」的输入：否则一个中文 pack 名的别名 `_` 会被任意
+  // 含中文的输入撞上，把「没有这个名字」变成莫名其妙的歧义报错。
+  if (!COMPLETION_TOKEN.test(typed)) return {}
+  const alias = completionName(typed).toLowerCase()
+  const byAlias = view.choices.filter((choice) => completionName(labelOf(choice)).toLowerCase() === alias)
+  if (byAlias.length === 1) return { choice: byAlias[0] as BindChoice }
+  if (byAlias.length > 1) return { ambiguous: byAlias }
+  return {}
+}
+
 /** 按用户敲的名字绑定。 */
 async function bind(
-  spec: BindCommandSpec,
+  spec: SpaceCommandSpec,
   cwd: string,
+  domain: BindDomain,
   view: BindView,
   typed: string,
 ): Promise<BindCommandResult> {
-  if (typed === DEFAULT_PACK_ID) return bindTo(spec, cwd, null, DEFAULT_PACK_ID)
+  if (typed === DEFAULT_PACK_ID) return bindTo(spec, domain, cwd, null, DEFAULT_PACK_ID)
 
-  const byId = view.choices.filter((choice) => choice.id === typed)
-  if (byId.length === 1) {
-    const choice = byId[0] as BindChoice
-    return bindTo(spec, cwd, choice.builtin ? null : choice.id, choice.builtin ? DEFAULT_PACK_ID : choice.name)
+  const matched = matchChoice(view, typed)
+  if (matched.ambiguous !== undefined) {
+    const ids = matched.ambiguous.map((choice) => choice.id).join(', ')
+    return error(`有多个 ${domain.id} pack 匹配 \`${typed}\`（${ids}），请改用 id 指定`)
   }
-  const byName = view.choices.filter((choice) => choice.name === typed)
-  if (byName.length === 1) {
-    const choice = byName[0] as BindChoice
-    return bindTo(spec, cwd, choice.builtin ? null : choice.id, choice.builtin ? DEFAULT_PACK_ID : choice.name)
+  if (matched.choice === undefined) {
+    return error(`没有名为 \`${typed}\` 的 ${domain.id} pack；用 /${spec.command} ${domain.id} 看清单`)
   }
-  if (byName.length > 1) {
-    const ids = byName.map((choice) => choice.id).join(', ')
-    return error(`有多个 ${spec.title} pack 叫 \`${typed}\`（${ids}），请改用 id 指定`)
-  }
-  return error(`没有名为 \`${typed}\` 的 ${spec.title} pack；用 \`/${spec.command}\` 看清单`)
+  const choice = matched.choice
+  return bindTo(spec, domain, cwd, choice.builtin ? null : choice.id, labelOf(choice))
 }
 
 /**
@@ -622,41 +406,214 @@ async function bind(
  * 「写成了」与「写失败了但命令返回成功」。判据是绑定表里那一格真的等于期望值。
  */
 async function bindTo(
-  spec: BindCommandSpec,
+  spec: SpaceCommandSpec,
+  domain: BindDomain,
   cwd: string,
   packId: string | null,
   display: string,
 ): Promise<BindCommandResult> {
   let outcome: BindOutcome
-  const applyStart = Date.now()
   try {
-    outcome = await spec.apply(cwd, packId)
-    diagnose(`apply ${String(Date.now() - applyStart)}ms`)
+    outcome = await domain.apply(cwd, packId)
   } catch (thrown) {
-    return error(`${spec.title} 绑定未写入：${String(thrown)}`)
+    return error(`${domain.id} 绑定未写入：${String(thrown)}`)
   }
 
   let after: BindView | null = null
-  const verifyStart = Date.now()
   try {
-    after = await spec.view(cwd)
-    diagnose(`verify ${String(Date.now() - verifyStart)}ms`)
+    after = await domain.view(cwd)
   } catch {
     // 回读失败不影响「写成功没有」这个结论的依据——但也就无从复核，按失败处理。
     after = null
   }
-  const expected = packId === null ? null : packId
-  if (after === null || after.binding !== expected) {
+  if (after === null || after.binding !== packId) {
     const reason = outcome.warnings[0] ?? '写入后回读不一致'
-    return error(`${spec.title} 绑定未写入：${reason}`)
+    return error(`${domain.id} 绑定未写入：${reason}`)
   }
 
   const head =
     packId === null
-      ? `已解除 ${cwd} 的 ${spec.title} 绑定，改按 ${DEFAULT_PACK_ID} 求值`
-      : `已把 ${cwd} 绑定到 ${display}（${spec.title}）`
+      ? `已解除 ${cwd} 的 ${domain.id} 绑定，改按 ${DEFAULT_PACK_ID} 求值`
+      : `已把 ${cwd} 绑定到 ${display}（${domain.id}）`
   return {
     kind: 'success',
-    text: spec.note === undefined ? head : `${head}\n${spec.note}`,
+    text: domain.note === undefined ? head : `${head}\n${domain.note}`,
+  }
+}
+
+/**
+ * 一个补全节点。形状与 DST 的 `CommandCompletionNode` 一致：DST 只读 name 与
+ * description，其余字段它自己会补。刻意不 import 那个类型——它是第三方接口
+ * （见 docs/dsh-api-watch.md 的 command-trees 条目）。
+ */
+interface CompletionNode {
+  readonly name: string
+  readonly description: string
+}
+
+/**
+ * 给 DST 注册 `/` 菜单的子命令树：域 → pack 名。
+ *
+ * 探测不到 `tuiCommandTrees`（Web、headless、旧版 TUI）时返回 `null`，命令照常可用，
+ * 只是没有补全。DST 的 `children` 是同步的，读盘来不及，所以这里维护一份异步缓存：
+ * 注册时、每个新会话出现时、以及两次检索间隔超过 5 秒时刷新；缓存为空时返回空候选
+ * （补全消失，不影响执行）。
+ */
+export function registerCommandTrees(spec: SpaceCommandSpec): (() => void) | null {
+  diagnose(`trees enter ${spec.command}`)
+  const service = serviceOf(spec.ctx, 'tuiCommandTrees')
+  const register = service?.['register']
+  diagnose(`trees probe service=${service === null ? 'null' : typeof service} register=${typeof register}`)
+  if (typeof register !== 'function') return null
+
+  /** 域名 → 该域视图；`null` 表示还没读到。 */
+  let cache: Map<BindDomainId, BindView> | null = null
+  let refreshedAt = 0
+  let refreshing = false
+  let pending = false
+
+  /** 菜单每次检索都会调 `children`，缓存超过这个年龄才重读，避免连着敲键就扫盘。 */
+  const CACHE_TTL_MS = 5_000
+
+  const refresh = async (): Promise<void> => {
+    if (refreshing) {
+      pending = true
+      return
+    }
+    refreshing = true
+    try {
+      const agents = serviceOf(spec.ctx, 'agents')
+      const live = (() => {
+        const list = agents?.['list']
+        if (typeof list !== 'function') return -1
+        try {
+          const out = (list as () => unknown).call(agents)
+          return Array.isArray(out) ? out.length : -2
+        } catch {
+          return -3
+        }
+      })()
+      const cwd = cwdFromAgent(activeAgentOf(spec.ctx))
+      diagnose(`trees refresh agents=${String(live)} cwd=${String(cwd)}`)
+      if (cwd === null) return
+      const next = new Map<BindDomainId, BindView>()
+      for (const domain of spec.domains) {
+        if (!spec.enabled(domain.id)) continue
+        try {
+          next.set(domain.id, await domain.view(cwd))
+        } catch {
+          // 一个域读不到不影响其余域。
+        }
+      }
+      cache = next
+      refreshedAt = Date.now()
+    } finally {
+      refreshing = false
+      if (pending) {
+        pending = false
+        void refresh()
+      }
+    }
+  }
+
+  const children = (path: readonly string[]): readonly CompletionNode[] => {
+    // 缓存过期就顺手补一次：绑定改过之后，下一次敲 Tab 就能看到新值。
+    if (Date.now() - refreshedAt > CACHE_TTL_MS) void refresh()
+    const snapshot = cache
+    diagnose(`trees children path=${JSON.stringify(path)} cache=${snapshot === null ? 'empty' : String(snapshot.size)}`)
+    if (snapshot === null) return []
+    if (path.length <= 1) {
+      return spec.domains.map((domain) => {
+        if (!spec.enabled(domain.id)) return { name: domain.id, description: '域已关闭' }
+        const view = snapshot.get(domain.id)
+        if (view === undefined) return { name: domain.id, description: `${domain.id} pack` }
+        return { name: domain.id, description: `当前：${currentLabel(view)}` }
+      })
+    }
+    // pack 名是叶子：DST 在尾随空格时会把已选完的名字也送进来问下一层，这里必须回空，
+    // 否则它会认为还能继续补全，Tab 就把同一个名字再追加一遍（实测）。
+    if (path.length !== 2) return []
+    const id = path[1] as BindDomainId
+    const view = snapshot.get(id)
+    if (view === undefined) return []
+    const entries = orderedChoices(view).map((choice) => ({ choice, label: labelOf(choice) }))
+    // 撞名判定：同一别名对应多条 pack，或某条别名被另一条的原名占着。两种都不列举——
+    // 点选插入的名字必须唯一解析得回一张 pack，宁可让用户手打原名。
+    const originals = new Set(entries.map((entry) => entry.label.toLowerCase()))
+    const originalCounts = new Map<string, number>()
+    const counts = new Map<string, number>()
+    for (const entry of entries) {
+      const label = entry.label.toLowerCase()
+      originalCounts.set(label, (originalCounts.get(label) ?? 0) + 1)
+      const alias = completionName(entry.label).toLowerCase()
+      counts.set(alias, (counts.get(alias) ?? 0) + 1)
+    }
+    const nodes: CompletionNode[] = []
+    for (const entry of entries) {
+      const alias = completionName(entry.label)
+      const lower = alias.toLowerCase()
+      const replaced = lower !== entry.label.toLowerCase()
+      if (replaced) {
+        // 换过的名字要独占：撞车、或被另一条的合法原名占着，都不列举。
+        if ((counts.get(lower) ?? 0) > 1) continue
+        if (originals.has(lower)) continue
+      } else if ((originalCounts.get(lower) ?? 0) > 1) {
+        // 原名本身重名（数据问题）：两个同名候选选谁都说不清。
+        continue
+      }
+      // 换完只剩符号的名字（纯中文 pack 名 → `_`）不列举：点选了也认不出是哪一张。
+      if (!/[a-z0-9]/iu.test(lower)) continue
+      // 前缀过滤由 DST 自己做（`matchingCompletionToken`），这里返回全集。
+      nodes.push({ name: alias, description: describeChoice(entry.choice, view) || '与默认一致' })
+    }
+    return nodes
+  }
+
+  try {
+    const dispose = (register as (provider: unknown) => unknown).call(service, {
+      root: spec.command,
+      children,
+    })
+    diagnose(`trees register ${spec.command} ok`)
+    // 注册后拉一次候选；失败只是没有补全。
+    void refresh()
+    // apply 那一刻 agents 常常还没注册，这一次刷新会空跑。等它可用再补一次，
+    // 否则用户第一次按 Tab 只能拿到空候选（要等 TTL 过期才会有值）。
+    const inject = asRecord(spec.ctx)?.['inject']
+    if (typeof inject === 'function') {
+      try {
+        ;(inject as (names: readonly string[], callback: () => void) => unknown).call(spec.ctx, ['agents'], () => {
+          void refresh()
+        })
+      } catch {
+        // 注入不上就只靠 TTL 刷新。
+      }
+    }
+    const on = asRecord(spec.ctx)?.['on']
+    let off: unknown = undefined
+    if (typeof on === 'function') {
+      try {
+        off = (on as (name: string, listener: () => void) => unknown).call(spec.ctx, 'agent/created', () => {
+          void refresh()
+        })
+      } catch {
+        off = undefined
+      }
+    }
+    return () => {
+      try {
+        if (typeof off === 'function') off()
+      } catch {
+        // 退订失败不影响释放注册。
+      }
+      try {
+        if (typeof dispose === 'function') dispose()
+      } catch {
+        // 同上。
+      }
+    }
+  } catch (thrown) {
+    diagnose(`trees register ${spec.command} failed: ${String(thrown)}`)
+    return null
   }
 }

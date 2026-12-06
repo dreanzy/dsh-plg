@@ -4,9 +4,9 @@ import { join } from 'node:path'
 import { mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { applyCommands, loadState } from '../../../lib/domains/mcp/store.js'
-import { installBindCommand } from '../../../lib/domains/mcp/command.js'
+import { bindDomain } from '../../../lib/domains/mcp/command.js'
 
-/** `/sp-mcp` 的接线面：本包的 pack 是逐行字段 + 组级布尔，副标题按行/组计数。 */
+/** MCP 域交给 `/sp` 的接线面：pack 是逐行字段 + 组级布尔，摘要按行/组说。 */
 
 async function freshHome() {
   const home = await mkdtemp(join(tmpdir(), 'dsh-mcp-cmd-'))
@@ -14,69 +14,32 @@ async function freshHome() {
   return home
 }
 
-function fakeContext({ ask } = {}) {
-  const definitions = []
-  const asks = []
-  const context = {
-    get(name) {
-      if (name === 'commands') {
-        return {
-          register(definition) {
-            definitions.push(definition)
-            return () => {}
-          },
-        }
-      }
-      if (name === 'userQuestions') {
-        if (ask === undefined) return undefined
-        return {
-          async ask(request) {
-            asks.push(request)
-            return ask(request)
-          },
-        }
-      }
-      throw new Error(`未声明的服务：${name}`)
-    },
-    inject(_names, callback) {
-      callback()
-    },
-    effect() {},
-    logger: { warn() {} },
-  }
-  return { context, definitions, asks }
-}
+const CONTEXT = { get() { throw new Error('no services') }, logger: { warn() {} } }
 
-
-test('注册 sp-mcp，带参绑定并触发写后重算', async () => {
+test('apply：带参绑定并触发写后重算', async () => {
   await freshHome()
   await applyCommands(null, [{ op: 'createPack', name: '浏览器' }])
-  const { context, definitions } = fakeContext()
   let afterWrites = 0
-  installBindCommand(context, async () => {
+  const domain = bindDomain(CONTEXT, async () => {
     afterWrites += 1
   })
-  assert.equal(definitions.length, 1)
-  assert.equal(definitions[0].name, 'sp-mcp')
+  assert.equal(domain.id, 'mcp')
 
-  const result = await definitions[0].handler({ agent: { session: { header: { cwd: 'C:/work' } } }, rawInput: '浏览器' })
-  assert.equal(result.kind, 'success')
+  const outcome = await domain.apply('C:/work', 'p1')
+  assert.deepEqual(outcome.warnings, [])
   assert.equal(afterWrites, 1)
   const state = await loadState('C:/work')
   assert.equal(state.binding, 'p1')
 })
 
-test('候选副标题按行计数', async () => {
+test('view：摘要按行说「覆盖」', async () => {
   await freshHome()
   // 两批：mcp 的跨文件前置校验不允许同一批里 createPack + packRow（新 id 在写入前未知）。
   await applyCommands(null, [{ op: 'createPack', name: '浏览器' }])
   await applyCommands(null, [{ op: 'packRow', packId: 'p1', rowKey: 'global:web', patch: { enabled: false } }])
-  const { context, definitions, asks } = fakeContext({
-    ask: async () => ({ answers: [{ id: 'pack', selected: ['浏览器'] }] }),
-  })
-  installBindCommand(context, async () => {})
-  await definitions[0].handler({ agent: { session: { header: { cwd: 'C:/work' } } }, rawInput: '' })
-  const options = asks[0].questions[0].options
-  assert.equal(options[1].label, '浏览器')
-  assert.match(options[1].description, /覆盖 web/)
+  const domain = bindDomain(CONTEXT, async () => {})
+  const view = await domain.view('C:/work')
+  const pack = view.choices.find((choice) => choice.name === '浏览器')
+  assert.match(pack.summary, /覆盖 web/)
+  assert.equal(view.choices[0].summary, '')
 })

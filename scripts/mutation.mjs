@@ -308,6 +308,22 @@ const SERVER = [
     to: "      if (hostDispose !== null) disposeQuietly(hostDispose.bind(null))",
   },
   {
+    // 域名参数被忽略：`/sp skill ...` 落到第一个域。症状是「绑定成功，但改的是另一个
+    // 域」——四个域的策略文件互不可见，用户很难发现绑错了地方。
+    name: '域参数被忽略（恒取第一个域）',
+    file: 'packages/dsh-space-pack/src/core/bindCommand.ts',
+    from: '  const target = spec.domains.find((entry) => entry.id === domain)',
+    to: '  const target = spec.domains[0]!',
+  },
+  {
+    // 各包的 applyCommands 永不抛，写失败只进 warnings。删掉回读复核，写失败就变成
+    // 「命令说改好了、盘上没动」——ADR-0022 把复核列为必须，正是这个理由。
+    name: '写后不回读复核',
+    file: 'packages/dsh-space-pack/src/core/bindCommand.ts',
+    from: '  if (after === null || after.binding !== packId) {',
+    to: '  if (after === null) {',
+  },
+  {
     // 对照：任何一层都不该抓住。被抓住说明变异其实改变了可观察行为，或者测试在
     // 断言一件没人能触发的事。
     //

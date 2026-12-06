@@ -7,11 +7,11 @@
  */
 
 import { applyCommands, loadState, previewCommands, resolve, type PackState } from './policy.js'
-import { installBindCommand } from './command.js'
+import { bindDomain } from './command.js'
 import { installHooks, type PluginContext } from './hooks.js'
 import { BUILTIN_PROMPT, resolvePrompt } from './prompt.js'
 import type { PromptOverrides, Route } from './pack.js'
-import { readFetchFace, registerRoutes } from '../../core/index.js'
+import { readFetchFace, registerRoutes, type BindDomain } from '../../core/index.js'
 import type { DomainOptions } from '../../domain.js'
 import { ROUTES, handleApply, handleRead, type Envelope, type RouteDeps } from './routes.js'
 
@@ -79,7 +79,10 @@ async function syncDefaultModel(context: ApplyContext): Promise<void> {
   }
 }
 
-export function apply(ctx: unknown, options: DomainOptions = {}): ReturnType<typeof installHooks> {
+export function apply(
+  ctx: unknown,
+  options: DomainOptions = {},
+): ReturnType<typeof installHooks> & { bind: BindDomain } {
   const context = ctx as ApplyContext
   const enabled = options.enabled ?? (() => true)
   const hooks = installHooks(context, { enabled })
@@ -113,8 +116,8 @@ export function apply(ctx: unknown, options: DomainOptions = {}): ReturnType<typ
     }
   }
 
-  // 斜杠命令：与面板保存共用同一条写后链，只是入口换到命令面。
-  if (enabled()) installBindCommand(context, afterWrite)
+  // 命令入口：一条 `/sp` 汇聚四域，这里只交出本域的读写面（写后链与面板同一套）。
+  const bind = bindDomain(context, afterWrite)
 
   context.inject(['connection'], () => {
     const face = readFetchFace(context)
@@ -161,5 +164,5 @@ export function apply(ctx: unknown, options: DomainOptions = {}): ReturnType<typ
   void syncDefaultModel(context)
 
   context.logger.info(name + ': applied')
-  return hooks
+  return { ...hooks, bind }
 }

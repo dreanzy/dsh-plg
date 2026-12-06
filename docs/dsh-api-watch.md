@@ -223,6 +223,21 @@
 - 退役：宿主保证 `apply` 阶段所有声明依赖的服务已就绪后，本条删除。
 
 
+### tui-command-trees
+
+- 包：`@deepseek-harness-tui/dsh-tui`
+- 依赖面：`ctx.get('tuiCommandTrees')` 上的 `register({ root, children })`，返回 disposer；`children(canonicalPath)` 返回 `{ name, description }` 节点数组。
+  1. `root` 必须与命令注册名逐字相同，且匹配 `^[a-z][a-z0-9_-]*$`；重复注册抛错。
+  2. `children` 是**同步**调用，读盘来不及——候选只能来自本地缓存，缓存空了补全就消失（不影响执行）。
+  2.1 子项候选还要过 `isArgumentCompletionToken`（`commands.js`）：只接受 `[a-z0-9_.:@/-]`，其余字符的候选被它**静默丢掉**。所以本地把非法字符换成 `_` 再给候选，命令解析按别名兜底（`completionName` / `matchChoice`）。
+  3. 注册走 `requirePluginCaller` + `activationFiber`，但校验的是 service 自己的 ctx，第三方插件在激活期调用能通过。2026-12-06 在真实 profile 实测：拿到 service、register、两层 `children`、`dispose` 后返回空，全部正常。
+- 位置：`packages/dsh-space-pack/src/core/bindCommand.ts`（`registerCommandTrees`）
+- 起始版本：0.20.2
+- 为什么：DSH 官方的命令注册表只有 `name` / `description` / `input.hint`，没有参数枚举或子命令。`/sp <域> <pack>` 要能 Tab 出 pack 名，只能借 TUI 这个非官方服务；它一变，表现是补全消失而不是报错，最难发现。
+- 判据：从装机 `dsh-tui` 读 `lib/types/dsh-adapter/command-trees.d.ts` 的 `TuiCommandTreeProvider`（`root` / `children` / `descriptions`）与 `CommandCompletionNode`（`name` / `description` / `aliases` / `example`）字段集；确认 `command-trees.js` 的 `register` 仍校验 root 正则、`children` 仍同步返回数组；跑 `node --test test/core/bindCommand.test.js` 的「补全树」三条
+- 上游在哪查：npm `@deepseek-harness-tui/dsh-tui` 的 dist-tag，与 `api.github.com/repos/ccch1mneyyy/dsh-TUI/releases`；形状以装机文件为准
+- 退役：DSH 官方命令注册表提供参数枚举或子命令机制（ADR-0022 的「何时重新考虑」同一条），或 TUI 把 `tuiCommandTrees` 写成对外稳定契约
+
 ### tui-status-setfield-budget
 
 - 包：`@deepseek-harness-tui/dsh-tui`
