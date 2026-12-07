@@ -1,7 +1,7 @@
 import type { Envelope, ErrorCode } from '../../core/index.js'
 import { packViews as corePackViews, staleKeysOf } from '../../core/index.js'
 import { HOST_PACKAGES } from './types.js'
-import { candidateTools, defaultCatalogFeed, type CatalogFeed } from './catalog.js'
+import { candidateTools, defaultCatalogFeed, describeOfficialScopes, type CatalogFeed } from './catalog.js'
 import { resolveSession, type Rank, type RouteContext, type SessionResolution } from '../../core/index.js'
 import { effective, type EffectiveDiff, type EffectiveRow } from './effective.js'
 import type { Support, ToolSchemaLike, ToolsFace } from './hooks.js'
@@ -396,6 +396,11 @@ function buildPluginView(input: BuildInput): PluginView {
 
   const showOfficial = loaded.ui.showOfficialPlugins === true
   const officialTotal = plugins.filter((plugin) => plugin.pkg.startsWith(OFFICIAL_SCOPE)).length
+  // 一个官方包都没有时把试过的目录打出来：这条链断了，面板只会显示一堆残留键，
+  // 而断点在哪（环境变量被改写？安装形态不认识？）只能靠这份清单定位。
+  if (officialTotal === 0 && plugins.length > 0) {
+    warnings.push('没识别到官方插件。试过的官方包目录：' + describeOfficialScopes().join('；'))
+  }
   // 归属的两个来源必须同口径：hooks 按它算掩码，面板按它显示「N 工具」。
   const candidateExtras = catalog === null ? new Map<string, Set<string>>() : candidateTools(catalog)
   const rows: PluginRow[] = []

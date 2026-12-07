@@ -62,19 +62,26 @@ async function freshHome(tag) {
   process.env['DSH_HOME'] = home
   process.env['DSH_APP_ASAR'] = join(home, 'absent.asar')
   process.env['APPDATA'] = join(home, 'AppData', 'Roaming')
+  // 兜底还会用 USERPROFILE / homedir() 再试一次 npm 全局前缀，同样要隔离。
+  process.env['USERPROFILE'] = home
+  process.env['HOME'] = home
   delete process.env['npm_config_prefix']
   delete process.env['DSH_PROFILE_DIR']
   return home
 }
 
-// 本文件改了 APPDATA：同进程跑别的测试文件时要还回去。
-const SAVED_APPDATA = process.env['APPDATA']
-const SAVED_NPM_PREFIX = process.env['npm_config_prefix']
+// 本文件改了 APPDATA / USERPROFILE / HOME：同进程跑别的测试文件时要还回去。
+const SAVED_ENV = {
+  APPDATA: process.env['APPDATA'],
+  USERPROFILE: process.env['USERPROFILE'],
+  HOME: process.env['HOME'],
+  npm_config_prefix: process.env['npm_config_prefix'],
+}
 after(() => {
-  if (SAVED_APPDATA === undefined) delete process.env['APPDATA']
-  else process.env['APPDATA'] = SAVED_APPDATA
-  if (SAVED_NPM_PREFIX === undefined) delete process.env['npm_config_prefix']
-  else process.env['npm_config_prefix'] = SAVED_NPM_PREFIX
+  for (const [key, value] of Object.entries(SAVED_ENV)) {
+    if (value === undefined) delete process.env[key]
+    else process.env[key] = value
+  }
 })
 
 const tool = (name) => "export const t = defineTool({ name: '" + name + "', description: '' })\n"
@@ -700,6 +707,40 @@ test('argv 里没有 node_modules 时退回 npm 全局默认前缀', async () =>
     process.argv = savedArgv
     if (savedAppData === undefined) delete process.env['APPDATA']
     else process.env['APPDATA'] = savedAppData
+  }
+})
+
+test('多个官方 scope 都要扫，第一个命中不能挡住后面的', async () => {
+  // 实测踩过：argv 的最近 node_modules 根里有个只含两个包的 @deepseek-ai，
+  // 「第一个存在就返回」把它当成唯一答案，真正的 npm 全局 scope 再没试过。
+  const home = await freshHome('multi-scope')
+  const profile = join(home, 'profile')
+  await makeProfile(profile, {})
+  process.env['DSH_PROFILE_DIR'] = profile
+
+  const deepDsh = join(home, 'deep', 'node_modules', '@deepseek-ai', 'dsh')
+  await mkdir(join(deepDsh, 'bin'), { recursive: true })
+  await writePackage(deepDsh, '@deepseek-ai/demo-small', {
+    version: '1.0.0',
+    files: { 'lib/index.js': tool('small_tool') },
+  })
+
+  const npmDsh = join(home, 'AppData', 'Roaming', 'npm', 'node_modules', '@deepseek-ai', 'dsh')
+  await mkdir(join(npmDsh, 'bin'), { recursive: true })
+  await writePackage(npmDsh, '@deepseek-ai/demo-big', {
+    version: '1.0.0',
+    files: { 'lib/index.js': tool('big_tool') },
+  })
+
+  const saved = process.argv
+  process.argv = [process.execPath, join(deepDsh, 'bin', 'dsh.js')]
+  try {
+    const catalog = await defaultCatalogFeed.load({ force: true })
+    const names = catalog.plugins.map((plugin) => plugin.pkg)
+    assert.ok(names.includes('@deepseek-ai/demo-small'), 'argv 那个 scope 里的包要扫到')
+    assert.ok(names.includes('@deepseek-ai/demo-big'), 'npm 全局前缀那个 scope 也要扫到')
+  } finally {
+    process.argv = saved
   }
 })
 

@@ -2,6 +2,7 @@ import { HOST_PACKAGES } from './types.js'
 import { createHash } from 'node:crypto'
 import { readFileSync, statSync } from 'node:fs'
 import { mkdir, open, readdir, readFile, stat } from 'node:fs/promises'
+import { homedir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
@@ -549,37 +550,40 @@ function officialRoot(): { kind: 'archive' | 'dir'; path: string } | null {
 
 
 /**
- * npm 全局安装形态下官方包所在的 scope（`@deepseek-ai` 目录）。
+ * npm 全局安装形态下官方包所在的 scope（`@deepseek-ai` 目录）——**全部**候选，不是一个。
  *
  * 桌面版把官方包打进 `app.asar/dsh/node_modules/@deepseek-ai/<包>`；npm 全局安装时
  * 它们躺在 dsh 包自己依赖的 node_modules 下。只认 asar 的版本在 npm 安装下一个官方包
  * 都扫不到——面板上表现为「没识别到任何官方插件」，而策略文件里那些开关全变成残留键。
  *
- * 先按进程入口反推：取 argv 里那条**含 node_modules 的路径**向上找根，试两种布局
- * （`<root>/@deepseek-ai/dsh/node_modules/@deepseek-ai` 与 `<root>/@deepseek-ai`）。
- * 不能只匹配 `@deepseek-ai/dsh` 这个入口名——TUI 形态（`/open-web` 就是它起的 Web
- * 服务）的入口是 `@deepseek-harness-tui/dsh-tui`，名字里根本没有 dsh。
+ * 候选来源两条：argv 里含 node_modules 的路径向上取根，以及各平台 npm 全局默认前缀。
  *
- * argv 推不出来时退回各平台 npm 全局的默认前缀。这一步不能省：TUI、启动器包装、
- * scoop 形态下进程入口未必是 node 脚本，argv 里一条 node_modules 都没有——实测
- * 就是这种情形（扫描只认出 profile 里那十几个包，官方包一个没有）。候选都要过
- * 存在性校验，不凭空把某个路径当事实。
+ * 这里必须返回**所有**存在的 scope，不能「第一个命中就返回」。实测踩过：argv 里那条
+ * 路径的最近 node_modules 根是某个包的私有依赖目录，里面恰好有 `@deepseek-ai`（只有
+ * cosmokit、schemastery 两个），于是抢先返回，真正的 npm 全局 scope 再没试过——面板
+ * 上就是「2 个官方包 + 340 多条残留键」。
  */
-function npmOfficialScope(): string | null {
+function npmOfficialScopes(): string[] {
+  const out: string[] = []
+  const seen = new Set<string>()
+  const add = (scopes: readonly string[]) => {
+    for (const scope of scopes) {
+      if (seen.has(scope)) continue
+      seen.add(scope)
+      out.push(scope)
+    }
+  }
   for (const hint of process.argv) {
     if (typeof hint !== 'string' || hint === '') continue
     const root = nodeModulesRootOf(hint)
     if (root === null) continue
-    const found = officialScopeUnder(root)
-    if (found !== null) return found
+    add(officialScopesUnder(root))
   }
   for (const prefix of npmPrefixCandidates()) {
-    for (const root of [join(prefix, 'node_modules'), join(prefix, 'lib', 'node_modules')]) {
-      const found = officialScopeUnder(root)
-      if (found !== null) return found
-    }
+    add(officialScopesUnder(join(prefix, 'node_modules')))
+    add(officialScopesUnder(join(prefix, 'lib', 'node_modules')))
   }
-  return null
+  return out
 }
 
 /** 从一条路径里取最近的 `node_modules` 根；没有就返回 null。 */
@@ -590,16 +594,17 @@ function nodeModulesRootOf(hint: string): string | null {
   return normalized.slice(0, at + '/node_modules'.length)
 }
 
-/** 在一个 `node_modules` 根下找官方包 scope：先看 dsh 包内部，再看与它平级的那份。 */
-function officialScopeUnder(root: string): string | null {
+/** 在一个 `node_modules` 根下找官方包 scope：dsh 包内部那份与跟它平级的那份都算。 */
+function officialScopesUnder(root: string): string[] {
+  const out: string[] = []
   for (const scope of [
     join(root, '@deepseek-ai', 'dsh', 'node_modules', '@deepseek-ai'),
     join(root, '@deepseek-ai'),
   ]) {
     const info = statSync(scope, { throwIfNoEntry: false })
-    if (info !== undefined && info.isDirectory()) return scope
+    if (info !== undefined && info.isDirectory()) out.push(scope)
   }
-  return null
+  return out
 }
 
 /**
@@ -607,14 +612,51 @@ function officialScopeUnder(root: string): string | null {
  *
  * Windows 是 `%APPDATA%\npm`；POSIX 是 `/usr/local` 与 `/usr`（包在 `lib/node_modules`）。
  * 显式配了 `npm_config_prefix` 时先用它——它比默认值更可信。
+ *
+ * `APPDATA` 之外还要用主目录与 `USERPROFILE` 再兜一层：启动器可能改写或清掉环境变量，
+ * 而这条路径恰恰是唯一能定位到官方包的线索，不能只挂在一个变量上。
  */
 function npmPrefixCandidates(): string[] {
   const out: string[] = []
-  const configured = process.env['npm_config_prefix']
-  if (typeof configured === 'string' && configured.trim() !== '') out.push(configured.trim())
+  const push = (value: string | undefined) => {
+    if (typeof value !== 'string' || value.trim() === '') return
+    const normalized = value.trim()
+    if (!out.includes(normalized)) out.push(normalized)
+  }
+  push(process.env['npm_config_prefix'])
   const appData = process.env['APPDATA']
-  if (typeof appData === 'string' && appData !== '') out.push(join(appData, 'npm'))
+  if (typeof appData === 'string' && appData !== '') push(join(appData, 'npm'))
+  const userProfile = process.env['USERPROFILE']
+  if (typeof userProfile === 'string' && userProfile !== '') {
+    push(join(userProfile, 'AppData', 'Roaming', 'npm'))
+  }
+  const home = homedir()
+  if (home !== '') push(join(home, 'AppData', 'Roaming', 'npm'))
   out.push('/usr/local', '/usr')
+  return out
+}
+
+/**
+ * 诊断：官方包 scope 的候选与存在性。
+ *
+ * 面板在「一个官方插件都没识别到」时把这份列表打出来。环境变量可能被启动器改写，
+ * 光看代码猜不出来；让用户直接看到试过哪些路径、哪个存在，比再猜一轮有用。
+ */
+export function describeOfficialScopes(): string[] {
+  const out: string[] = []
+  const describe = (scope: string) => {
+    const info = statSync(scope, { throwIfNoEntry: false })
+    out.push(scope + (info !== undefined && info.isDirectory() ? ' [存在]' : ' [不存在]'))
+  }
+  for (const hint of process.argv) {
+    if (typeof hint !== 'string' || hint === '') continue
+    const root = nodeModulesRootOf(hint)
+    if (root !== null) describe(root)
+  }
+  for (const prefix of npmPrefixCandidates()) {
+    describe(join(prefix, 'node_modules'))
+    describe(join(prefix, 'lib', 'node_modules'))
+  }
   return out
 }
 
@@ -827,8 +869,7 @@ async function collectCandidates(deadline: number): Promise<CandidateScan> {
 
   // npm 全局安装：官方包在 dsh 包自己依赖的 node_modules 下。与 asar 互斥，
   // 两边都有时按名字去重，profile 里装的那份仍然优先。
-  const npmScope = npmOfficialScope()
-  if (npmScope !== null) {
+  for (const npmScope of npmOfficialScopes()) {
     const entries = await readdir(npmScope, { withFileTypes: true }).catch(() => [])
     for (const entry of entries.sort((left, right) => (left.name < right.name ? -1 : 1))) {
       if (Date.now() > deadline) break
@@ -855,7 +896,7 @@ async function collectCandidates(deadline: number): Promise<CandidateScan> {
  * 全局前缀兜底）而旧缓存的 key 恰好还匹配时，缓存会一直命中，新规则永远不跑——
  * 表现就是「代码改了、重启了、面板一点没变」。改规则时把这里 +1。
  */
-const SCANNER_VERSION = 2
+const SCANNER_VERSION = 4
 
 /**
  * 指纹：每个候选包 `name@version@入口 mtime@lib 最大 mtime@文件数@总字节数`，
