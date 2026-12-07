@@ -555,32 +555,67 @@ function officialRoot(): { kind: 'archive' | 'dir'; path: string } | null {
  * 它们躺在 dsh 包自己依赖的 node_modules 下。只认 asar 的版本在 npm 安装下一个官方包
  * 都扫不到——面板上表现为「没识别到任何官方插件」，而策略文件里那些开关全变成残留键。
  *
- * 定位从 `process.argv` 里那条**含 node_modules 的路径**向上取根，再试两种布局：
+ * 先按进程入口反推：取 argv 里那条**含 node_modules 的路径**向上找根，试两种布局
+ * （`<root>/@deepseek-ai/dsh/node_modules/@deepseek-ai` 与 `<root>/@deepseek-ai`）。
+ * 不能只匹配 `@deepseek-ai/dsh` 这个入口名——TUI 形态（`/open-web` 就是它起的 Web
+ * 服务）的入口是 `@deepseek-harness-tui/dsh-tui`，名字里根本没有 dsh。
  *
- * 1. `<root>/@deepseek-ai/dsh/node_modules/@deepseek-ai` —— 官方包是 dsh 的依赖。
- * 2. `<root>/@deepseek-ai` —— 官方包与宿主平级。
- *
- * 不能只匹配 `@deepseek-ai/dsh` 这个入口名：TUI 形态（`/open-web` 就是它起的 Web 服务）
- * 的进程入口是 `@deepseek-harness-tui/dsh-tui`，名字里根本没有 dsh，于是永远推不出来。
- * 也不能猜前缀（`process.execPath` 是 node 本体，与 dsh 装在哪无关）。
+ * argv 推不出来时退回各平台 npm 全局的默认前缀。这一步不能省：TUI、启动器包装、
+ * scoop 形态下进程入口未必是 node 脚本，argv 里一条 node_modules 都没有——实测
+ * 就是这种情形（扫描只认出 profile 里那十几个包，官方包一个没有）。候选都要过
+ * 存在性校验，不凭空把某个路径当事实。
  */
 function npmOfficialScope(): string | null {
   for (const hint of process.argv) {
     if (typeof hint !== 'string' || hint === '') continue
-    const normalized = hint.replace(/\\/g, '/')
-    const at = normalized.lastIndexOf('/node_modules/')
-    if (at < 0) continue
-    const root = normalized.slice(0, at + '/node_modules'.length)
-    const candidates = [
-      join(root, '@deepseek-ai', 'dsh', 'node_modules', '@deepseek-ai'),
-      join(root, '@deepseek-ai'),
-    ]
-    for (const scope of candidates) {
-      const info = statSync(scope, { throwIfNoEntry: false })
-      if (info !== undefined && info.isDirectory()) return scope
+    const root = nodeModulesRootOf(hint)
+    if (root === null) continue
+    const found = officialScopeUnder(root)
+    if (found !== null) return found
+  }
+  for (const prefix of npmPrefixCandidates()) {
+    for (const root of [join(prefix, 'node_modules'), join(prefix, 'lib', 'node_modules')]) {
+      const found = officialScopeUnder(root)
+      if (found !== null) return found
     }
   }
   return null
+}
+
+/** 从一条路径里取最近的 `node_modules` 根；没有就返回 null。 */
+function nodeModulesRootOf(hint: string): string | null {
+  const normalized = hint.replace(/\\/g, '/')
+  const at = normalized.lastIndexOf('/node_modules/')
+  if (at < 0) return null
+  return normalized.slice(0, at + '/node_modules'.length)
+}
+
+/** 在一个 `node_modules` 根下找官方包 scope：先看 dsh 包内部，再看与它平级的那份。 */
+function officialScopeUnder(root: string): string | null {
+  for (const scope of [
+    join(root, '@deepseek-ai', 'dsh', 'node_modules', '@deepseek-ai'),
+    join(root, '@deepseek-ai'),
+  ]) {
+    const info = statSync(scope, { throwIfNoEntry: false })
+    if (info !== undefined && info.isDirectory()) return scope
+  }
+  return null
+}
+
+/**
+ * 各平台 npm 全局前缀的候选。
+ *
+ * Windows 是 `%APPDATA%\npm`；POSIX 是 `/usr/local` 与 `/usr`（包在 `lib/node_modules`）。
+ * 显式配了 `npm_config_prefix` 时先用它——它比默认值更可信。
+ */
+function npmPrefixCandidates(): string[] {
+  const out: string[] = []
+  const configured = process.env['npm_config_prefix']
+  if (typeof configured === 'string' && configured.trim() !== '') out.push(configured.trim())
+  const appData = process.env['APPDATA']
+  if (typeof appData === 'string' && appData !== '') out.push(join(appData, 'npm'))
+  out.push('/usr/local', '/usr')
+  return out
 }
 
 function collectHints(): string[] {

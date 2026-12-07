@@ -1,4 +1,4 @@
-import { test } from 'node:test'
+import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, readFile, stat, utimes, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
@@ -54,15 +54,28 @@ async function makeProfile(dir, packages) {
  * 每个用例一套独立的 DSH_HOME，避免缓存互相污染。
  *
  * `DSH_APP_ASAR` 显式指向一个不存在的文件：官方包这一路在测试里恒为空，
- * 不会去摸本机真的 app.asar。
+ * 不会去摸本机真的 app.asar。`APPDATA` 同理——兜底会去 npm 全局前缀找官方包，
+ * 不隔离的话会把本机真实安装的几百个包扫进临时 profile 的用例里。
  */
 async function freshHome(tag) {
   const home = await mkdtemp(join(tmpdir(), 'dpm-catalog-' + tag + '-'))
   process.env['DSH_HOME'] = home
   process.env['DSH_APP_ASAR'] = join(home, 'absent.asar')
+  process.env['APPDATA'] = join(home, 'AppData', 'Roaming')
+  delete process.env['npm_config_prefix']
   delete process.env['DSH_PROFILE_DIR']
   return home
 }
+
+// 本文件改了 APPDATA：同进程跑别的测试文件时要还回去。
+const SAVED_APPDATA = process.env['APPDATA']
+const SAVED_NPM_PREFIX = process.env['npm_config_prefix']
+after(() => {
+  if (SAVED_APPDATA === undefined) delete process.env['APPDATA']
+  else process.env['APPDATA'] = SAVED_APPDATA
+  if (SAVED_NPM_PREFIX === undefined) delete process.env['npm_config_prefix']
+  else process.env['npm_config_prefix'] = SAVED_NPM_PREFIX
+})
 
 const tool = (name) => "export const t = defineTool({ name: '" + name + "', description: '' })\n"
 
@@ -655,6 +668,38 @@ test('TUI 形态：入口不叫 dsh 时也能从 node_modules 根推出官方包
     assert.deepEqual(found.tools, ['official_tool'])
   } finally {
     process.argv = saved
+  }
+})
+
+test('argv 里没有 node_modules 时退回 npm 全局默认前缀', async () => {
+  // 实测形态：TUI 经启动器包装，argv 里一条 node_modules 都没有。只靠 argv 反推
+  // 会一个官方包都扫不到，面板上就是「14 个包 + 343 条残留键」。
+  const home = await freshHome('npm-prefix')
+  const profile = join(home, 'profile')
+  await makeProfile(profile, {})
+  process.env['DSH_PROFILE_DIR'] = profile
+
+  const appData = join(home, 'AppData', 'Roaming')
+  const dshDir = join(appData, 'npm', 'node_modules', '@deepseek-ai', 'dsh')
+  await mkdir(join(dshDir, 'bin'), { recursive: true })
+  await writePackage(dshDir, '@deepseek-ai/demo-official', {
+    version: '2.3.4',
+    files: { 'lib/index.js': tool('official_tool') },
+  })
+
+  const savedArgv = process.argv
+  const savedAppData = process.env['APPDATA']
+  process.argv = [process.execPath, 'C:/no-node-modules/bin/tui.js']
+  process.env['APPDATA'] = appData
+  try {
+    const catalog = await defaultCatalogFeed.load({ force: true })
+    const found = catalog.plugins.find((plugin) => plugin.pkg === '@deepseek-ai/demo-official')
+    assert.notEqual(found, undefined, 'argv 推不出来时要退回 npm 全局前缀')
+    assert.deepEqual(found.tools, ['official_tool'])
+  } finally {
+    process.argv = savedArgv
+    if (savedAppData === undefined) delete process.env['APPDATA']
+    else process.env['APPDATA'] = savedAppData
   }
 })
 
