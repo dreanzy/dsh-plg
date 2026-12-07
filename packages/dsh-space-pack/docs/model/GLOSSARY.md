@@ -20,6 +20,10 @@ _Avoid_: 模型选择、选择项、目标模型
 一个档位内的有序路由列表。首选不可用或确定失败时按序换下一个；不重试已失败的子任务。
 _Avoid_: 重试、降级、候选
 
+**不可用（Unavailable）**:
+三件事共用这个词，必须分清：(1) **目录里查不到**——`provider/model` 不在已就绪的模型目录里；保存允许写入，执行时按当前不可用处理。(2) **目录未就绪**——`catalog.phase` 不是 `ready`（`idle` / `loading` / `error` / `unavailable`），此时任何「查不到」都不成立，面板不得标记。(3) **执行期失败**——`subagent_tier` 派发前探测抛错；档位按序换备选，会话路由不回退。口径见 [ADR 0001](./adr/0001-unavailable-requires-settled-catalog.md)。
+_Avoid_: 失效、坏配置、找不到
+
 **内置提示词（Built-in prompt）**:
 随插件发布的编排段与四档判定线索。用户以 `prompts.json` 逐键覆盖，缺省即跟随内置。内置更新不自动合并已有覆盖。
 _Avoid_: 默认提示词、模板、文案
@@ -43,7 +47,7 @@ _Avoid_: 关联、分配、默认 pack
 _Avoid_: 新会话、空会话、未使用的会话
 
 **求值链（Resolution chain）**:
-`工作区绑定的 pack → default pack → 出厂内置`。前一环存在就不读后面的。绑定悬空（指向已删 pack）时跳过第一环，并在面板标「绑定失效」。
+`工作区绑定的 pack → default pack → 出厂内置`。前一环存在就不读后面的。绑定悬空（指向已删 pack）时跳过第一环，面板按 `default` 求值；悬空 id 只在 chip 弹层标题里标「（已删除）」，工作区下拉不单独标注。
 _Avoid_: 合并、继承、两层
 
 **跟随（Follow）**:
