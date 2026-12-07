@@ -80,6 +80,7 @@ web 服务有浏览器认证栅栏：无 cookie 的 `/api/*` 请求一律 401。
 
 - `~/.dsh/profiles/` —— `dsh <name> --from-default-profile web` 默认写这里，报 `EPERM: mkdtemp` 或 `EPERM: open ... cordis.yml`。**绕开**：先 `$env:DSH_HOME = (Resolve-Path .tmp/e2e/home).Path`，再跑 `dsh`。profile 落在工作区内，用完连 `.tmp/e2e` 一起删。
 - `~/AppData/Local/pnpm-store-operation-locks/` —— `pnpm --filter <pkg> test` 报 `ERR_PNPM_STORE_DIR_OPEN_OPERATION_LOCK`。**绕开**：不进 pnpm，直接 `node --test --test-isolation=none test/`（在包目录下），或 `node node_modules/.pnpm/typescript@5.9.3/node_modules/typescript/bin/tsc -p tsconfig.json`（在仓库根下）。
+- 上面的锁**不跟 `--store-dir`、也不跟 `npm_config_store_dir` 走**（实测两者都仍打到 `%LOCALAPPDATA%`），它跟 `os.homedir()` 走。所以 `pnpm e2e` 或 `node scripts/e2e.mjs` 在装包那步失败时，**绕开**：把 `USERPROFILE` 与 `HOME` 指到工作区内再跑，`dsh plugin add` 内部那条 pnpm 链也一起通。实测 `node scripts/e2e.mjs` 85/85 通过；代价是 pnpm store 与缓存落到工作区，首次会重新下载。跑完先确认没有 `dsh`/`node`/`pnpm` 残留进程，再删 `.tmp/e2e`、`.tmp/home` 与 store 目录，否则 `EBUSY`。
 
 **管道被拦**：
 
