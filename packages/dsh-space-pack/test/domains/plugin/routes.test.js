@@ -768,3 +768,25 @@ test('同一个 dryRun 请求连发两次结果一致：命令是绝对状态，
   assert.deepEqual(second.value.packs, first.value.packs)
   assert.deepEqual(Object.keys((await readJson(packsFile(home))).packs), ['default'])
 })
+
+test('全局视图带关不掉的工具与孤儿工具', async () => {
+  // 改前 `stuck` 只在工作区视图，而面板读的是全局视图——这个字段从来没到过客户端。
+  await freshHome()
+  const catalog = { ...catalogFor(defaultPlugins), orphanTools: ['ghost-tool'] }
+  const ctx = fakeCtx()
+  const view = await handleGlobal(
+    ctx,
+    {},
+    deps({ catalog: feedFor(catalog), stuck: () => ['ghost-tool', 'alpha'] }),
+  )
+  assert.equal(view.ok, true)
+  // 并集按名字排序：面板直接渲染，不自己排。
+  assert.equal(view.value.stuck.join(','), 'alpha,ghost-tool')
+  // 归属得到的那一条标在行上。
+  const plugA = view.value.plugins.find((row) => row.pkg === 'plug-a')
+  assert.equal(plugA.stuckTools.join(','), 'alpha')
+  // 认不出归属的只留在视图级：行上没有它，但面板要提示「任何开关都管不到」。
+  assert.equal(view.value.orphanTools.join(','), 'ghost-tool')
+  const onRows = view.value.plugins.flatMap((row) => row.stuckTools)
+  assert.equal(onRows.includes('ghost-tool'), false)
+})

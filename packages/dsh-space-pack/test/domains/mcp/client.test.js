@@ -183,3 +183,18 @@ test('渲染面板组件（含 effect 回调）时不引用未声明的标识符
   }
   assert.deepEqual(problems, [])
 })
+
+test('分包页「跟随」的落点认宿主声明的 disabled', () => {
+  const { landingOf } = loadClient(CLIENT).__internals.mcp
+  const empty = { rows: {}, groups: {} }
+  // 任何 pack 都没表态时，落点由宿主 `cordis.patch.yml` 里的声明决定。
+  // 不认它就会把「宿主关掉的行」显示成「跟随（开）」——正好是相反的值。
+  assert.equal(landingOf(empty, empty, 'global:x', null, true), false)
+  assert.equal(landingOf(empty, empty, 'global:x', null, false), true)
+  // default 层的项级记录压过内置缺省，声明不再参与。
+  const onByRow = { rows: { 'global:x': { enabled: true } }, groups: {} }
+  assert.equal(landingOf(empty, onByRow, 'global:x', null, true), true)
+  // default 层的组级记录同理。
+  const offByGroup = { rows: {}, groups: { g1: false } }
+  assert.equal(landingOf(empty, offByGroup, 'global:x', 'g1', false), false)
+})

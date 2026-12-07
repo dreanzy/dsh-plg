@@ -279,16 +279,20 @@
      * 这一行在选中 pack 里「跟随」时会落到哪。
      *
      * 与 `resolveRow` 的 `landing` 同一条规则，只是把「工作区绑定的 pack」换成
-     * 「选中的 pack」：先看这张 pack 的组记录，再走 default 层的行、组，最后内置缺省开。
+     * 「选中的 pack」：先看这张 pack 的组记录，再走 default 层的行、组，最后内置缺省。
+     *
+     * `declaredDisabled` 是用户在 `cordis.patch.yml` 里写的 `disabled: true`。它只影响
+     * 内置缺省——不传的话「跟随」会恒落到开，把宿主层关掉的行显示成「跟随（开）」，
+     * 正好是相反的值。
      */
-    function landingOf(pack, defaultPack, rowKey, gid) {
+    function landingOf(pack, defaultPack, rowKey, gid, declaredDisabled) {
       const byGroup = packGroupOf(pack, gid)
       if (byGroup !== null) return byGroup
       const byRow = packEnabledOf(defaultPack, rowKey)
       if (byRow !== null) return byRow
       const defaultGroup = packGroupOf(defaultPack, gid)
       if (defaultGroup !== null) return defaultGroup
-      return true
+      return declaredDisabled !== true
     }
 
     /**

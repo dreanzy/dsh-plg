@@ -218,6 +218,73 @@
       return null
     }
 
+    /**
+     * 目录是否已经给出权威答案。
+     *
+     * 只有 `ready` 时「目录里找不到」才等于「这条路由不可用」。`idle` / `loading` /
+     * `error` / `unavailable` 时目录本身不完整，任何 miss 都不能当结论——否则目录还没
+     * 回来就把每条已填路由都标红，用户会以为磁盘上的配置坏了。
+     */
+    function catalogSettled(catalog) {
+      return Boolean(catalog) && catalog.phase === 'ready'
+    }
+
+    /**
+     * 这个 provider 的目录这次没读到。
+     *
+     * 宿主把读失败的 provider 从 `groups` 里摘掉、单独列进 `failures`（见官方
+     * `buildModelCatalog`）。此时它下面的路由是「未知」，不是「不在目录」。
+     */
+    function providerUnsettled(catalog, provider) {
+      const failures = catalog && Array.isArray(catalog.failures) ? catalog.failures : []
+      return failures.some((failure) => failure && failure.id === provider)
+    }
+
+    /**
+     * 全部「已保存、但当前目录里查不到」的路由。
+     *
+     * 只在目录就绪时成立（见 `catalogSettled`）。返回扁平清单：顶部汇总与名册行角标
+     * 共用这一份数据，分组留给渲染层。
+     */
+    function missingRoutesOf(data, catalog) {
+      if (!catalogSettled(catalog)) return []
+      const out = []
+      const missing = (route) => {
+        if (!isRecord(route)) return false
+        const provider = route.provider
+        const model = route.model
+        if (typeof provider !== 'string' || provider === '') return false
+        if (typeof model !== 'string' || model === '') return false
+        if (providerUnsettled(catalog, provider)) return false
+        return findModel(catalog, provider, model) === null
+      }
+      const add = (packId, packName, where, route) => {
+        out.push({
+          packId: packId,
+          packName: packName,
+          where: where,
+          route: String(route.provider) + '/' + String(route.model),
+        })
+      }
+      for (const entry of packListOf(data)) {
+        const pack = entry.pack
+        if (isRecord(pack.session) && missing(pack.session)) add(entry.id, entry.name, '会话路由', pack.session)
+        const tiers = isRecord(pack.tiers) ? pack.tiers : {}
+        for (const tierId of TIER_IDS) {
+          const tier = tiers[tierId]
+          if (!isRecord(tier)) continue
+          const label =
+            tierId + ' ' + (typeof tier.name === 'string' && tier.name !== '' ? tier.name : TIER_NAMES[tierId])
+          if (missing(tier.primary)) add(entry.id, entry.name, label, tier.primary)
+          const fallbacks = Array.isArray(tier.fallbacks) ? tier.fallbacks : []
+          fallbacks.forEach((route, index) => {
+            if (missing(route)) add(entry.id, entry.name, label + ' · 备选 ' + String(index + 1), route)
+          })
+        }
+      }
+      return out
+    }
+
     /** 目录里的第一条可用路由。新档位与「指定会话路由」都从它起步。 */
     function firstRoute(catalog) {
       const groups = catalog && Array.isArray(catalog.groups) ? catalog.groups : []
@@ -527,14 +594,26 @@
      * 这样刷新页面时不会出现「每个渲染各发一次 modelCatalog」。
      */
     function createCatalog(host) {
-      let snapshot = { phase: 'idle', groups: [], error: null }
+      let snapshot = { phase: 'idle', groups: [], error: null, failures: [] }
       const listeners = new Set()
 
       const emit = () => {
         for (const listener of listeners) listener()
       }
-      const set = (phase, groups, error) => {
-        snapshot = { phase: phase, groups: groups || [], error: error || null }
+      /**
+       * `failures` 是「某个 provider 的目录没读到」。
+       *
+       * 宿主把读失败的 provider 从 `groups` 里摘出去、单独列进 `failures`（见官方
+       * `buildModelCatalog`）。不记这一份的话，那些 provider 下的路由会被当成
+       * 「目录里查不到」——正是要避免的误标。
+       */
+      const set = (phase, groups, error, failures) => {
+        snapshot = {
+          phase: phase,
+          groups: groups || [],
+          error: error || null,
+          failures: Array.isArray(failures) ? failures : [],
+        }
         emit()
       }
       const read = () => snapshot
@@ -552,17 +631,17 @@
       const load = () => {
         const session = host.remote && host.remote.session
         if (!session || typeof session.modelCatalog !== 'function') {
-          set('unavailable', [], '宿主没有提供模型目录（remote.session.modelCatalog 不存在），模型下拉为空')
+          set('unavailable', [], '宿主没有提供模型目录（remote.session.modelCatalog 不存在），模型下拉为空', [])
           return
         }
         const id = ++loadSeq
-        set('loading', snapshot.groups, null)
+        set('loading', snapshot.groups, null, snapshot.failures)
         let pending
         try {
           pending = session.modelCatalog()
         } catch (error) {
           if (id !== loadSeq) return
-          set('error', [], '读取模型目录失败：' + String(error))
+          set('error', [], '读取模型目录失败：' + String(error), [])
           return
         }
         Promise.resolve(pending).then(
@@ -570,15 +649,15 @@
             if (id !== loadSeq) return
             if (!response || response.ok !== true) {
               const message = response && response.error && response.error.message ? response.error.message : '未知原因'
-              set('error', [], '读取模型目录失败：' + message)
+              set('error', [], '读取模型目录失败：' + message, [])
               return
             }
             const value = response.value || {}
-            set('ready', Array.isArray(value.groups) ? value.groups : [], null)
+            set('ready', Array.isArray(value.groups) ? value.groups : [], null, value.failures)
           },
           (failure) => {
             if (id !== loadSeq) return
-            set('error', [], '读取模型目录失败：' + String(failure && failure.message ? failure.message : failure))
+            set('error', [], '读取模型目录失败：' + String(failure && failure.message ? failure.message : failure), [])
           },
         )
       }
@@ -927,6 +1006,61 @@
 
     /** 每条命令命中哪一格状态。同键后写覆盖，队列里永远只有最后一次取值。 */
 
+    // ---------- 不可用路由汇总 ----------
+
+    /**
+     * 顶部汇总：所有「已保存、但目录里查不到」的路由。
+     *
+     * 行内红标只有展开那一张 pack 才看得见，名册折叠时用户不知道坏在哪张。与残留键的
+     * 提示同形：一条黄条 + 折叠明细，默认只给条数。
+     *
+     * 目录没就绪时整条不渲染：`missingRoutesOf` 已经返回空，这里再挡一次，免得把
+     * 「还没读到」渲染成「有 N 条坏了」。
+     */
+    function MissingRoutes(props) {
+      const [open, setOpen] = useState(false)
+      const entries = Array.isArray(props.entries) ? props.entries : []
+      if (!props.settled || entries.length === 0) return null
+      const collapsed = entries.length > 6
+      const shown = open || !collapsed ? entries : entries.slice(0, 6)
+      return h(
+        'div',
+        { style: { ...S.probeWarn, marginTop: '8px' } },
+        h('div', null, entries.length + ' 条路由不在模型目录里。保存后仍会写入，执行时按「当前不可用」处理：'),
+        h(
+          'div',
+          { style: { marginTop: '6px' } },
+          shown.map((entry, index) =>
+            h(
+              'div',
+              {
+                key: String(index) + ':' + entry.packId + ':' + entry.where,
+                style: { display: 'flex', alignItems: 'baseline', gap: '6px', marginTop: '2px' },
+              },
+              h('span', { style: S.badge }, entry.packName),
+              h('span', { style: { ...S.hint, flex: '0 0 auto' } }, entry.where),
+              h(
+                'span',
+                { style: { fontFamily: 'ui-monospace, monospace', wordBreak: 'break-word', flex: '1 1 auto' } },
+                entry.route,
+              ),
+            ),
+          ),
+        ),
+        collapsed
+          ? h(
+              'div',
+              { style: { marginTop: '6px' } },
+              h(
+                Button,
+                { variant: 'quiet', onClick: () => setOpen(!open) },
+                open ? '收起' : '展开全部 ' + entries.length + ' 条',
+              ),
+            )
+          : null,
+      )
+    }
+
     // ---------- 路由编辑 ----------
 
     /**
@@ -948,8 +1082,13 @@
       const entry = models.find((candidate) => candidate.id === value.model)
       // 只有「填了但目录里没有」才标灰。空路由是新建中的正常状态，
       // 一进来就标红「当前不可用」会让用户以为磁盘上已经有一条坏配置。
+      //
+      // 目录没就绪时同样不判：那时 groups 是空的，每条已填路由都会 miss。区分见
+      // `catalogSettled`——「还没读到」不是「不可用」。
       const filled = value.provider !== '' && value.model !== ''
       const known = filled && Boolean(group && entry)
+      const settled = catalogSettled(catalog)
+      const missing = filled && settled && !known && !providerUnsettled(catalog, value.provider)
       const efforts = entry && entry.reasoning && Array.isArray(entry.reasoning.efforts) ? entry.reasoning.efforts : []
       const effort = typeof value.reasoningEffort === 'string' ? value.reasoningEffort : ''
 
@@ -971,7 +1110,10 @@
       }
       const currentKey = value.provider !== '' && value.model !== '' ? value.provider + SEP + value.model : ''
       if (currentKey !== '' && !known) {
-        routeOptions.unshift({ value: currentKey, label: value.provider + ' · ' + value.model + '（不在目录中）' })
+        routeOptions.unshift({
+          value: currentKey,
+          label: value.provider + ' · ' + value.model + (settled ? '（不在目录中）' : '（目录未就绪）'),
+        })
       }
 
       const chooseRoute = (key) => {
@@ -1000,7 +1142,7 @@
       // 容器一旦 opacity < 1，会把整个合成层做半透明，下拉菜单也不例外：
       // 菜单背后的表单文字透出来，就成了一眼看不清的两层字。子元素无法把
       // 父级 opacity 补回来，所以这里把透明度下发给 ModelPicker，由它只装饰触发器。
-      const dim = filled && !known
+      const dim = missing
 
       return h(
         'div',
@@ -1041,8 +1183,10 @@
                   {
                     type: 'button',
                     disabled: disabled || efforts.length === 0,
-                    title:
-                      efforts.length === 0
+                    // 目录没就绪时 efforts 必然为空，不能说成「该模型不公布」。
+                    title: !settled
+                      ? '模型目录未就绪，暂时无法确定该模型公布的思考等级'
+                      : efforts.length === 0
                         ? '该模型不公布思考等级'
                         : '当前跟随模型默认；点一下指定强度',
                     style: {
@@ -1054,7 +1198,7 @@
                     onClick: () =>
                       onChange({ ...value, reasoningEffort: pickEffort(catalog, value.provider, value.model) }),
                   },
-                  h('span', { style: S.pickerLabel }, efforts.length === 0 ? '无' : '默认'),
+                  h('span', { style: S.pickerLabel }, !settled ? '—' : efforts.length === 0 ? '无' : '默认'),
                 ),
           ),
           effort !== ''
@@ -1070,7 +1214,7 @@
                 '↺',
               )
             : null,
-          filled && !known
+          missing
             ? h(
                 Tag,
                 { danger: true, title: '目录里找不到这条路由；保存后仍会写入，执行时按「当前不可用」处理' },
@@ -1579,6 +1723,8 @@
       const bindings = props.bindings
       const expanded = props.expanded
       const isPending = props.isPending
+      /** 这张 pack 有几条路由不在目录里；目录没就绪时为空表。 */
+      const missingCounts = props.missingCounts || {}
       const onCreate = props.onCreate
       const onRename = props.onRename
       const onDuplicate = props.onDuplicate
@@ -1690,6 +1836,13 @@
                     entry.name,
                   ),
               h('span', { style: S.badge }, String(configured(entry)) + ' 处配置'),
+              missingCounts[entry.id] > 0
+                ? h(
+                    Tag,
+                    { danger: true, title: '这张 pack 有 ' + String(missingCounts[entry.id]) + ' 条路由不在模型目录里' },
+                    String(missingCounts[entry.id]) + ' 条不可用',
+                  )
+                : null,
               dirty ? h(Tag, { title: '这张 pack 有未保存的改动' }, '待保存') : null,
               // 复制对 default 也开放：以默认为底改一套正是这个功能最典型的用法。
               // 还没保存的 pack 不给入口——磁盘上没有实体，复制出来的是试算视图里的幻影。
@@ -1896,6 +2049,18 @@
       const packs = useMemo(() => packListOf(data, frozenOrder), [data, frozenOrder])
       const bindings = useMemo(() => bindingsOf(data), [data])
       const support = (data && data.support) || {}
+      /**
+       * 已保存、但目录里查不到的路由。
+       *
+       * 目录没就绪时是空数组——「还没读到」不等于「没有坏路由」，渲染侧靠
+       * `catalogSettled` 再挡一次，两者不混。
+       */
+      const missingRoutes = useMemo(() => missingRoutesOf(data, catalog), [data, catalog])
+      const missingByPack = useMemo(() => {
+        const counts = {}
+        for (const item of missingRoutes) counts[item.packId] = (counts[item.packId] || 0) + 1
+        return counts
+      }, [missingRoutes])
 
       /**
        * 绑定列表：会话来的目录与绑定表里多出来的目录合并，按归一化键去重，
@@ -2073,6 +2238,7 @@
         warnings.length > 0
           ? h('div', { style: S.probeWarn }, '配置有告警：' + warnings.slice(0, 4).join('；') + (warnings.length > 4 ? ' …' : ''))
           : null,
+        h(MissingRoutes, { entries: missingRoutes, settled: catalogSettled(catalog) }),
 
         // 「当前页」只由分页按钮切；「默认页」只由这个下拉写。两者混成一个状态时，
         // 临时看一眼分包会顺手改掉用户的默认页。默认页是当场生效的偏好，不进队列。
@@ -2111,6 +2277,7 @@
               onDelete: deletePack,
               catalog: catalog,
               support: support,
+              missingCounts: missingByPack,
             })
           : null,
 
@@ -2137,6 +2304,15 @@
 
         catalog.phase === 'error' || catalog.phase === 'unavailable' ? h('div', { style: S.probeWarn }, catalog.error) : null,
         catalog.phase === 'loading' ? h('div', { style: S.hint }, '正在读取模型目录…') : null,
+        catalog.phase === 'ready' && Array.isArray(catalog.failures) && catalog.failures.length > 0
+          ? h(
+              'div',
+              { style: S.hint },
+              '部分模型提供方目录未加载（' +
+                catalog.failures.map((failure) => failure.name || failure.id).join('、') +
+                '），这些 provider 下的路由暂不判定是否可用。',
+            )
+          : null,
 
         /*
          * 底部停靠区：提示在上、待保存条在下，两行一起贴住底边。
@@ -2683,7 +2859,7 @@
       /** 合并后的 chip 弹层：外壳按 tab 渲染它，本域不再自己注册 overlay。 */
       chipModal: ChipModal,
       chipHost: () => __chipHost,
-      __internals: { pendingKey, createQueue, frozenRank, packListOf, usePending, listWorkspaces, TABS, PackRoster, WorkspaceBoard, SettingsPanel, ChipModal, CHIP_CSS },
+      __internals: { pendingKey, createQueue, frozenRank, packListOf, usePending, listWorkspaces, TABS, PackRoster, WorkspaceBoard, SettingsPanel, ChipModal, CHIP_CSS, catalogSettled, providerUnsettled, missingRoutesOf, MissingRoutes },
       // 依赖声明照抄官方 settings-subagent：remote.session 是独立服务名，
       // 只声明 remote 拿不到它（ctx.remote.session 会是空的，模型目录读不到）。
       // 声明里少一个 → 插件停在 pending → 整个设置分区连入口都不出现。

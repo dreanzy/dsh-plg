@@ -180,6 +180,59 @@
       return row && typeof row.pkg === 'string' ? row.pkg : ''
     }
 
+    /**
+     * 「开关没达到预期」的两类提示：关不掉的工具、认不出归属的工具。
+     *
+     * 前者是安全侧：用户关了插件，工具仍对模型可见（宿主把同名工具注册在该会话自己的
+     * 作用域里，掩码只作用于继承来的全局工具）。后者是认知侧：任何插件开关都管不到，
+     * 用户会以为关掉某个插件就省下了它们。
+     */
+    function OwnershipNotices(props) {
+      const stuck = Array.isArray(props.stuck) ? props.stuck : []
+      const orphans = Array.isArray(props.orphanTools) ? props.orphanTools : []
+      if (stuck.length === 0 && orphans.length === 0) return null
+      return h(
+        'div',
+        null,
+        stuck.length > 0
+          ? h(
+              'div',
+              { style: S.probeWarn },
+              stuck.length +
+                ' 个工具关不掉：宿主把同名工具注册在该会话自己的作用域里，掩码只作用于继承来的全局工具，它们此刻仍对模型可见。',
+              h(
+                'div',
+                { style: { ...S.hint, marginTop: '4px', wordBreak: 'break-word' } },
+                stuck.join('、'),
+              ),
+            )
+          : null,
+        orphans.length > 0
+          ? h(
+              'div',
+              { style: { ...S.probeWarn, marginTop: stuck.length > 0 ? '6px' : '0' } },
+              orphans.length + ' 个工具认不出归属，任何插件开关都管不到它们：',
+              h(
+                'div',
+                { style: { ...S.hint, marginTop: '4px', wordBreak: 'break-word' } },
+                orphans.join('、'),
+              ),
+            )
+          : null,
+      )
+    }
+
+    /** 行上的「N 个关不掉」角标；该插件没有关不掉的工具时返回 null。 */
+    function StuckBadge(props) {
+      const names = Array.isArray(props.names) ? props.names : []
+      if (names.length === 0) return null
+      return h(
+        'span',
+        { style: S.badgeWarn, title: '这些工具关不掉，仍对模型可见：' + names.join('、') },
+        names.length + ' 个关不掉',
+      )
+    }
+
     /** 官方包：服务端按发布作用域判定，前端只用来上徽章。 */
     function isOfficial(row) {
       return Boolean(row) && row.origin === 'official'
@@ -764,6 +817,7 @@
           onClear: (commands) => enqueue(commands),
         }),
         h(WarningsNotice, { warnings: data.warnings }),
+        h(OwnershipNotices, { stuck: data.stuck, orphanTools: data.orphanTools }),
 
         h(
           'div',
@@ -1144,6 +1198,7 @@
                                 '未生效',
                               )
                             : null,
+                          h(StuckBadge, { names: row.stuckTools }),
                         ),
                         h('div', { style: S.rowDesc, title: metaOf(row) }, metaOf(row)),
                       ),
@@ -1659,6 +1714,7 @@
                             '提示词占用未知',
                           )
                         : null,
+                      h(StuckBadge, { names: row.stuckTools }),
                     ),
                     h('div', { style: S.rowMeta }, metaOf(row)),
                   ),
@@ -1837,7 +1893,7 @@
       /** 合并后的 chip 弹层：外壳按 tab 渲染它，本域不再自己注册 overlay。 */
       chipModal: ChipModal,
       chipHost: () => __chipHost,
-      __internals: { pendingKey, createQueue, frozenGroupNames, usePending, orderPacks, listWorkspaceCwds, TABS, GroupsPage, PackSettings, WorkspacePage, PendingBar, CHIP_CSS },
+      __internals: { pendingKey, createQueue, frozenGroupNames, usePending, orderPacks, listWorkspaceCwds, TABS, GroupsPage, PackSettings, WorkspacePage, PendingBar, CHIP_CSS, OwnershipNotices, StuckBadge },
       // `remote` 与 `remote.session` 都是独立服务名：只声明 `remote` 拿不到 session。
       // 声明是「服务在不在 ctx 上」的唯一开关；取用仍要 try/catch（ctx.get 对取不到的
       // 已声明服务会抛错）。缺了这两个，工作区页读不到任何目录。

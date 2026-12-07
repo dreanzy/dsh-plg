@@ -60,6 +60,13 @@ interface Diagnostics {
   owned: string[]
   /** 当前真的挂上去的托管 server。 */
   mounted: string[]
+  /**
+   * 托管 server 最近一次挂载失败的原因，按 server 名索引。
+   *
+   * 只有 `eager` 模式会挂载，所以「不在 `mounted` 里」不能单独当失败判据——
+   * `dynamic` 的行本来就不挂。这份表才是失败的唯一证据，挂载成功即删。
+   */
+  mountErrors: Record<string, string>
 }
 
 function scanOf(context: PluginContext) {
@@ -107,6 +114,7 @@ export function apply(
     suppressed: [],
     owned: [],
     mounted: [],
+    mountErrors: {},
   }
 
   /** 上一次真正写盘的内容指纹，用来跳过没有变化的重复写。 */
@@ -193,6 +201,8 @@ export function apply(
    * 行完全同一套路径。挂载用 `ctx.plugin`，不写任何文件。
    */
   const mounts = new Map<string, MountHandle>()
+  /** 挂载失败原因，与 `mounts` 同步维护：成功挂上或不再需要挂载时删掉。 */
+  const mountErrors = new Map<string, string>()
   let mcpModule: unknown = null
 
   const syncMounts = async (): Promise<void> => {
@@ -200,7 +210,9 @@ export function apply(
     if (!isEnabled()) {
       for (const handle of mounts.values()) handle.dispose()
       mounts.clear()
+      mountErrors.clear()
       diag.mounted = []
+      diag.mountErrors = {}
       return
     }
     const owned: OwnedServers = (await readOwned()).value
@@ -214,11 +226,15 @@ export function apply(
       try {
         if (mode === 'eager' && existing === undefined) {
           mounts.set(serverName, mountMcpServer(context, mcpModule, serverName, def))
+          mountErrors.delete(serverName)
         } else if (mode !== 'eager' && existing !== undefined) {
           existing.dispose()
           mounts.delete(serverName)
+          mountErrors.delete(serverName)
         }
       } catch (error) {
+        // 失败原因留在 diag 里：面板要能说「这行没挂上，原因是这个」。
+        mountErrors.set(serverName, String(error))
         context.logger.warn(`${name}: 挂载托管 server 失败（${serverName}）：${String(error)}`)
       }
     }
@@ -226,9 +242,47 @@ export function apply(
       if (owned.servers[serverName] === undefined) {
         handle.dispose()
         mounts.delete(serverName)
+        mountErrors.delete(serverName)
       }
     }
     diag.mounted = [...mounts.keys()].sort((left, right) => left.localeCompare(right))
+    refreshMountErrors()
+  }
+
+  /**
+   * 从宿主的连接状态刷新「没连上」的托管 server。
+   *
+   * 挂载是异步的：`ctx.plugin` 不 await，`mcp-client` 的 apply 自己连接、自己重试。
+   * 所以「连上没有」只能读它公布的状态（`connectionStatusOf(fiber)`），不能靠 catch——
+   * catch 只覆盖同步错误（模块缺 apply 之类）。不读状态的话，一台起不来的 server
+   * 在面板上和正常的一模一样。
+   */
+  const refreshMountErrors = (): void => {
+    const face = mcpModule as
+      | { connectionStatusOf?: (fiber: unknown) => { current(): unknown } | undefined }
+      | null
+    const statusOf = face?.connectionStatusOf
+    // 拿不到状态接口（老宿主模块）时仍要把同步 catch 记下的失败导出去。
+    if (typeof statusOf === 'function') {
+      for (const [serverName, handle] of mounts) {
+        try {
+          const status = statusOf.call(mcpModule, handle.fiber)?.current() as
+            | { state?: string; lastError?: string }
+            | undefined
+          if (status === undefined) continue
+          // `connecting` 是正常过渡态；其余三种都意味着此刻没有可用连接。
+          const broken =
+            status.state === 'failed' ||
+            status.state === 'waiting-credentials' ||
+            status.state === 'reconnecting'
+          if (broken) mountErrors.set(serverName, String(status.lastError ?? status.state))
+          else mountErrors.delete(serverName)
+        } catch {
+          // 状态读不出来不影响挂载本身。
+        }
+      }
+    }
+    diag.mountErrors = Object.fromEntries([...mountErrors].sort(([left], [right]) => left.localeCompare(right)))
   }
 
   /**
@@ -421,6 +475,8 @@ export function apply(
           } catch {
             // 诊断失败不影响响应。
           }
+          // 连接状态是异步到达的：每次读诊断都重采一次，面板打开就能看到「连不上」。
+          refreshMountErrors()
           // 显式请求：无论内容是否变化都落一次盘（时间戳会刷新）。
           flushDiag({ force: true })
           return {

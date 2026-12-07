@@ -16,6 +16,13 @@ export interface McpClientModule {
 /** 一条已挂载的托管 server。 */
 export interface MountHandle {
   readonly serverName: string
+  /**
+   * `ctx.plugin()` 返回的 fiber。
+   *
+   * 挂载是异步的：`apply` 不 await，连接与重试都在宿主内部进行。所以「连上没有」
+   * 只能读它公布的状态（`connectionStatusOf(fiber)`），不能靠 catch。
+   */
+  readonly fiber: unknown
   readonly dispose: () => void
 }
 
@@ -73,6 +80,7 @@ export function mountMcpServer(
   })()
   return {
     serverName,
+    fiber: handle,
     dispose() {
       // 卸载失败只影响这一次，没有可回滚的状态；异步 rejection 同样要吞掉。
       if (hostDispose !== null) disposeQuietly(hostDispose)

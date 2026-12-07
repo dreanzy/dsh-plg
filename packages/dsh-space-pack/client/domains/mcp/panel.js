@@ -598,6 +598,32 @@
     ]
 
     /**
+     * 托管 server 没连上：eager 在启动时连接，失败会重试。
+     *
+     * 与残留键、告警同级，放在描述之下、分页之上——四域同一位置，切页不会让提示消失。
+     */
+    function MountErrorsNotice(props) {
+      const errors = props.errors || {}
+      const names = Object.keys(errors).sort()
+      if (names.length === 0) return null
+      return h(
+        'div',
+        { style: S.probeWarn },
+        names.length + ' 个托管 server 没连上（只有 eager 模式在启动时连接，按需模式在首次调用时才连）：',
+        names.map((serverName) =>
+          h(
+            'div',
+            {
+              key: serverName,
+              style: { marginTop: '2px', fontFamily: 'ui-monospace, monospace', wordBreak: 'break-word' },
+            },
+            serverName + ' — ' + errors[serverName],
+          ),
+        ),
+      )
+    }
+
+    /**
      * 设置 → MCP Pack。
      *
      * 四页：MCP 管全局默认（加载方式、工具规则、描述）与托管定义，分组管结构（行与
@@ -616,6 +642,19 @@
       const [tab, setTab] = useState(null)
       const [diag, setDiag] = useState(null)
       const [busy, setBusy] = useState(false)
+
+      /**
+       * 自检快照在「托管定义增删之后」要重读。
+       *
+       * 挂载失败发生在写入那一刻：只在挂载时读一次的话，用户新增一个必然失败的
+       * server 也看不到原因，得重开面板才知道。
+       */
+      const reloadDiag = useCallback(() => {
+        api.diag().then(
+          (value) => setDiag(value),
+          () => setDiag(null),
+        )
+      }, [])
 
       useEffect(() => {
         let alive = true
@@ -743,6 +782,7 @@
           entries: Array.isArray(data.stale) ? data.stale : [],
           onClear: (commands) => enqueue(commands),
         }),
+        h(MountErrorsNotice, { errors: diag && diag.mountErrors ? diag.mountErrors : {} }),
 
         h(
           'div',
@@ -793,7 +833,12 @@
           ? h(
               'div',
               null,
-              h(ServersBlock, { data: data, reload: view.reload, pending: pending }),
+              h(ServersBlock, {
+                data: data,
+                reload: view.reload,
+                pending: pending,
+                reloadDiag: reloadDiag,
+              }),
               h(RowsBoard, {
                 data: data,
                 base: base,
@@ -802,6 +847,7 @@
                 notify: notify,
                 rowDeps: rowDeps,
                 reload: view.reload,
+                reloadDiag: reloadDiag,
               }),
             )
           : null,
@@ -1267,6 +1313,8 @@
                 props.pending.resetPreview()
                 props.pending.refresh()
               }
+              // 定义删了，它的挂载失败记录也没了：自检快照要跟着刷新。
+              if (props.reloadDiag) props.reloadDiag()
             })
           },
           (error) => setRemoveError(String(error.message || error)),
@@ -1399,7 +1447,7 @@
       const source = rowSourceOf(row)
       // 「跟随」不是一种状态值，而是一个待求值的位置：告诉用户它此刻落到开还是关，
       // 否则三态里那个中间项等于什么也没说。落点按选中那张 pack 算。
-      const landing = landingOf(pack, defaultPackOf(packs), rowKey, gid)
+      const landing = landingOf(pack, defaultPackOf(packs), rowKey, gid, row.declaredDisabled === true)
       // 迁移可能把老的三个字段带进非 default 的 pack。MCP 页只读 default，看不到这些
       // 覆盖；这里只提示，绝不删数据。
       const overridden =
@@ -1528,6 +1576,8 @@
                 props.pending.resetPreview()
                 props.pending.refresh()
               }
+              // 挂载在写入那一刻就试过了：失败原因要立刻显示，不能等重开面板。
+              if (props.reloadDiag) props.reloadDiag()
             })
           },
           (cause) => {
@@ -1694,7 +1744,7 @@
           const key = rowKeyOf(row)
           const gid = groupIdOf(row)
           return RANK_ORDER[
-            packRankOf(packEnabledOf(sortPack, key), isDefault, landingOf(sortPack, sortDefault, key, gid))
+            packRankOf(packEnabledOf(sortPack, key), isDefault, landingOf(sortPack, sortDefault, key, gid, row.declaredDisabled === true))
           ]
         }
         return visible.sort((a, b) => {
@@ -1992,6 +2042,7 @@
                   isDefault: isDefault,
                   queue: queue,
                   pending: pending,
+                  reloadDiag: props.reloadDiag,
                 }),
               ),
         ),
@@ -2157,7 +2208,7 @@
       /** 合并后的 chip 弹层：外壳按 tab 渲染它，本域不再自己注册 overlay。 */
       chipModal: ChipModal,
       chipHost: () => __chipHost,
-      __internals: { pendingKey, createQueue, frozenGroupNames, usePending, orderPacks, listWorkspaceCwds, TABS, GroupsPage, PackSettings, WorkspacePage, SettingsPanel, PendingBar, CHIP_CSS },
+      __internals: { pendingKey, createQueue, frozenGroupNames, usePending, orderPacks, listWorkspaceCwds, TABS, GroupsPage, PackSettings, WorkspacePage, SettingsPanel, ServersBlock, PendingBar, CHIP_CSS, landingOf, MountErrorsNotice },
       // `remote` 与 `remote.session` 都是独立服务名：只声明 `remote` 拿不到 session。
       // 声明是「服务在不在 ctx 上」的唯一开关；取用仍要 try/catch（ctx.get 对取不到的
       // 已声明服务会抛错）。缺了这两个，工作区页会空着。

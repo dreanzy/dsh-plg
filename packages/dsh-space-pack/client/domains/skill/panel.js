@@ -490,6 +490,13 @@
           { style: { ...S.hint, marginTop: '4px' } },
           '一张 pack 是一套具名策略：工作区绑到哪个 pack，就按哪套开关生效；未绑定按默认。改动先攒着，点「保存」才写盘。',
         ),
+        // 提示放在分页按钮之前：与 model / plugin 两域同一位置，切换分页时不会
+        // 因为提示跟着某一页走而「消失」。
+        h(Warnings, { warnings: data.warnings }),
+        h(StaleKeys, {
+          entries: Array.isArray(data.stale) ? data.stale : [],
+          onClear: (commands) => enqueue(commands),
+        }),
         h(
           'div',
           { style: { ...S.bar, marginTop: '10px', marginBottom: '0' } },
@@ -510,11 +517,6 @@
           h(Segmented, { value: current, onChange: setTab, options: TABS }),
         ),
         state.error ? h('div', { style: { ...S.error, marginTop: '8px' } }, state.error) : null,
-        h(Warnings, { warnings: data.warnings }),
-        h(StaleKeys, {
-          entries: Array.isArray(data.stale) ? data.stale : [],
-          onClear: (commands) => enqueue(commands),
-        }),
         // 「显示官方技能」只影响列表：分组页要它才看得见官方技能，分包页要靠它
         // 才能给官方技能设开关。工作区页是绑定表，与列不列官方项无关，因此不显示。
         current === 'workspace'

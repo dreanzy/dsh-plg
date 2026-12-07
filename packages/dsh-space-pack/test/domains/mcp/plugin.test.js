@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { apply, name, inject } from '../../../lib/domains/mcp/index.js'
@@ -92,4 +92,49 @@ test('没有 systemPrompt 时不抛错，只 warn', () => {
 test('没有 connection 时不抛错', () => {
   const ctx = fakeCtx({ loader: fakeLoader([]), systemPrompt })
   assert.doesNotThrow(() => apply(ctx))
+})
+
+test('托管 server 挂载失败记进自检快照，不再只落一行日志', async () => {
+  // 改前：挂载抛错只 `logger.warn` 一行，面板上「当前生效」照常显示，用户以为配好了。
+  // 现在失败原因进 diag，面板据此在定义区上方摊出来。
+  const home = process.env['DSH_HOME']
+  const dir = join(home, 'packs', 'mcp')
+  await mkdir(dir, { recursive: true })
+  const serversFile = join(dir, 'servers.json')
+  const packsFile = join(dir, 'packs.json')
+  await writeFile(
+    serversFile,
+    JSON.stringify({ version: 1, servers: { srv: { transport: 'stdio', command: 'node' } } }),
+  )
+  // 只有 eager 才真挂：dynamic 行按需连接，不经过这条路径。
+  await writeFile(
+    packsFile,
+    JSON.stringify({ version: 1, packs: { default: { name: '默认', rows: { 'own:srv': { mode: 'eager' } } } } }),
+  )
+  try {
+    const loader = {
+      *entries() {},
+      internal: { async import() { return { apply() {} } } },
+    }
+    connection.__routes.length = 0
+    const ctx = fakeCtx({ loader, connection: connection() })
+    ctx.plugin = () => {
+      throw new Error('宿主拒绝挂载')
+    }
+    apply(ctx)
+    const spec = connection.__routes.find((route) => route.path === '/api/mcp-pack/diag')
+    assert.ok(spec, 'diag 路由没注册')
+    let seen = null
+    for (let attempt = 0; attempt < 120 && seen === null; attempt += 1) {
+      const response = await spec.fetch(new Request('http://x/api/mcp-pack/diag', { method: 'POST', body: '{}' }))
+      const payload = await response.json()
+      const errors = payload.value && payload.value.mountErrors
+      if (errors !== undefined && typeof errors.srv === 'string') seen = errors.srv
+      else await new Promise((resolve) => setTimeout(resolve, 25))
+    }
+    assert.match(String(seen), /宿主拒绝挂载/u)
+  } finally {
+    await rm(serversFile, { force: true })
+    await rm(packsFile, { force: true })
+  }
 })

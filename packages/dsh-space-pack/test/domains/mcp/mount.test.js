@@ -30,6 +30,15 @@ test('挂载把模块的 apply/inject 交给宿主并保留配置', () => {
   assert.equal(handle.serverName, 'srv')
 })
 
+test('handle 带宿主 fiber：连接状态只能从它读', () => {
+  // 挂载是异步的（`ctx.plugin` 不 await，mcp-client 的 apply 自己连接与重试），
+  // 所以「连上没有」必须读 fiber 上的状态；只留 serverName 就永远看不到失败。
+  const fiber = { dispose: () => {}, state: 2 }
+  const host = { plugin: () => fiber }
+  const handle = mountMcpServer(host, { apply: () => {} }, 'srv', httpDef)
+  assert.equal(handle.fiber, fiber)
+})
+
 test('dispose 转调宿主的 dispose', () => {
   let disposed = 0
   const host = { plugin: () => ({ dispose: () => { disposed += 1 } }) }

@@ -1672,16 +1672,20 @@ const RANK_ORDER = {
      * 这一行在选中 pack 里「跟随」时会落到哪。
      *
      * 与 `resolveRow` 的 `landing` 同一条规则，只是把「工作区绑定的 pack」换成
-     * 「选中的 pack」：先看这张 pack 的组记录，再走 default 层的行、组，最后内置缺省开。
+     * 「选中的 pack」：先看这张 pack 的组记录，再走 default 层的行、组，最后内置缺省。
+     *
+     * `declaredDisabled` 是用户在 `cordis.patch.yml` 里写的 `disabled: true`。它只影响
+     * 内置缺省——不传的话「跟随」会恒落到开，把宿主层关掉的行显示成「跟随（开）」，
+     * 正好是相反的值。
      */
-    function landingOf(pack, defaultPack, rowKey, gid) {
+    function landingOf(pack, defaultPack, rowKey, gid, declaredDisabled) {
       const byGroup = packGroupOf(pack, gid)
       if (byGroup !== null) return byGroup
       const byRow = packEnabledOf(defaultPack, rowKey)
       if (byRow !== null) return byRow
       const defaultGroup = packGroupOf(defaultPack, gid)
       if (defaultGroup !== null) return defaultGroup
-      return true
+      return declaredDisabled !== true
     }
 
     /**
@@ -2292,6 +2296,32 @@ const RANK_ORDER = {
     ]
 
     /**
+     * 托管 server 没连上：eager 在启动时连接，失败会重试。
+     *
+     * 与残留键、告警同级，放在描述之下、分页之上——四域同一位置，切页不会让提示消失。
+     */
+    function MountErrorsNotice(props) {
+      const errors = props.errors || {}
+      const names = Object.keys(errors).sort()
+      if (names.length === 0) return null
+      return h(
+        'div',
+        { style: S.probeWarn },
+        names.length + ' 个托管 server 没连上（只有 eager 模式在启动时连接，按需模式在首次调用时才连）：',
+        names.map((serverName) =>
+          h(
+            'div',
+            {
+              key: serverName,
+              style: { marginTop: '2px', fontFamily: 'ui-monospace, monospace', wordBreak: 'break-word' },
+            },
+            serverName + ' — ' + errors[serverName],
+          ),
+        ),
+      )
+    }
+
+    /**
      * 设置 → MCP Pack。
      *
      * 四页：MCP 管全局默认（加载方式、工具规则、描述）与托管定义，分组管结构（行与
@@ -2310,6 +2340,19 @@ const RANK_ORDER = {
       const [tab, setTab] = useState(null)
       const [diag, setDiag] = useState(null)
       const [busy, setBusy] = useState(false)
+
+      /**
+       * 自检快照在「托管定义增删之后」要重读。
+       *
+       * 挂载失败发生在写入那一刻：只在挂载时读一次的话，用户新增一个必然失败的
+       * server 也看不到原因，得重开面板才知道。
+       */
+      const reloadDiag = useCallback(() => {
+        api.diag().then(
+          (value) => setDiag(value),
+          () => setDiag(null),
+        )
+      }, [])
 
       useEffect(() => {
         let alive = true
@@ -2437,6 +2480,7 @@ const RANK_ORDER = {
           entries: Array.isArray(data.stale) ? data.stale : [],
           onClear: (commands) => enqueue(commands),
         }),
+        h(MountErrorsNotice, { errors: diag && diag.mountErrors ? diag.mountErrors : {} }),
 
         h(
           'div',
@@ -2487,7 +2531,12 @@ const RANK_ORDER = {
           ? h(
               'div',
               null,
-              h(ServersBlock, { data: data, reload: view.reload, pending: pending }),
+              h(ServersBlock, {
+                data: data,
+                reload: view.reload,
+                pending: pending,
+                reloadDiag: reloadDiag,
+              }),
               h(RowsBoard, {
                 data: data,
                 base: base,
@@ -2496,6 +2545,7 @@ const RANK_ORDER = {
                 notify: notify,
                 rowDeps: rowDeps,
                 reload: view.reload,
+                reloadDiag: reloadDiag,
               }),
             )
           : null,
@@ -2961,6 +3011,8 @@ const RANK_ORDER = {
                 props.pending.resetPreview()
                 props.pending.refresh()
               }
+              // 定义删了，它的挂载失败记录也没了：自检快照要跟着刷新。
+              if (props.reloadDiag) props.reloadDiag()
             })
           },
           (error) => setRemoveError(String(error.message || error)),
@@ -3093,7 +3145,7 @@ const RANK_ORDER = {
       const source = rowSourceOf(row)
       // 「跟随」不是一种状态值，而是一个待求值的位置：告诉用户它此刻落到开还是关，
       // 否则三态里那个中间项等于什么也没说。落点按选中那张 pack 算。
-      const landing = landingOf(pack, defaultPackOf(packs), rowKey, gid)
+      const landing = landingOf(pack, defaultPackOf(packs), rowKey, gid, row.declaredDisabled === true)
       // 迁移可能把老的三个字段带进非 default 的 pack。MCP 页只读 default，看不到这些
       // 覆盖；这里只提示，绝不删数据。
       const overridden =
@@ -3222,6 +3274,8 @@ const RANK_ORDER = {
                 props.pending.resetPreview()
                 props.pending.refresh()
               }
+              // 挂载在写入那一刻就试过了：失败原因要立刻显示，不能等重开面板。
+              if (props.reloadDiag) props.reloadDiag()
             })
           },
           (cause) => {
@@ -3388,7 +3442,7 @@ const RANK_ORDER = {
           const key = rowKeyOf(row)
           const gid = groupIdOf(row)
           return RANK_ORDER[
-            packRankOf(packEnabledOf(sortPack, key), isDefault, landingOf(sortPack, sortDefault, key, gid))
+            packRankOf(packEnabledOf(sortPack, key), isDefault, landingOf(sortPack, sortDefault, key, gid, row.declaredDisabled === true))
           ]
         }
         return visible.sort((a, b) => {
@@ -3686,6 +3740,7 @@ const RANK_ORDER = {
                   isDefault: isDefault,
                   queue: queue,
                   pending: pending,
+                  reloadDiag: props.reloadDiag,
                 }),
               ),
         ),
@@ -3851,7 +3906,7 @@ const RANK_ORDER = {
       /** 合并后的 chip 弹层：外壳按 tab 渲染它，本域不再自己注册 overlay。 */
       chipModal: ChipModal,
       chipHost: () => __chipHost,
-      __internals: { pendingKey, createQueue, frozenGroupNames, usePending, orderPacks, listWorkspaceCwds, TABS, GroupsPage, PackSettings, WorkspacePage, SettingsPanel, PendingBar, CHIP_CSS },
+      __internals: { pendingKey, createQueue, frozenGroupNames, usePending, orderPacks, listWorkspaceCwds, TABS, GroupsPage, PackSettings, WorkspacePage, SettingsPanel, ServersBlock, PendingBar, CHIP_CSS, landingOf, MountErrorsNotice },
       // `remote` 与 `remote.session` 都是独立服务名：只声明 `remote` 拿不到 session。
       // 声明是「服务在不在 ctx 上」的唯一开关；取用仍要 try/catch（ctx.get 对取不到的
       // 已声明服务会抛错）。缺了这两个，工作区页会空着。
@@ -5799,6 +5854,73 @@ const RANK_ORDER = {
       return null
     }
 
+    /**
+     * 目录是否已经给出权威答案。
+     *
+     * 只有 `ready` 时「目录里找不到」才等于「这条路由不可用」。`idle` / `loading` /
+     * `error` / `unavailable` 时目录本身不完整，任何 miss 都不能当结论——否则目录还没
+     * 回来就把每条已填路由都标红，用户会以为磁盘上的配置坏了。
+     */
+    function catalogSettled(catalog) {
+      return Boolean(catalog) && catalog.phase === 'ready'
+    }
+
+    /**
+     * 这个 provider 的目录这次没读到。
+     *
+     * 宿主把读失败的 provider 从 `groups` 里摘掉、单独列进 `failures`（见官方
+     * `buildModelCatalog`）。此时它下面的路由是「未知」，不是「不在目录」。
+     */
+    function providerUnsettled(catalog, provider) {
+      const failures = catalog && Array.isArray(catalog.failures) ? catalog.failures : []
+      return failures.some((failure) => failure && failure.id === provider)
+    }
+
+    /**
+     * 全部「已保存、但当前目录里查不到」的路由。
+     *
+     * 只在目录就绪时成立（见 `catalogSettled`）。返回扁平清单：顶部汇总与名册行角标
+     * 共用这一份数据，分组留给渲染层。
+     */
+    function missingRoutesOf(data, catalog) {
+      if (!catalogSettled(catalog)) return []
+      const out = []
+      const missing = (route) => {
+        if (!isRecord(route)) return false
+        const provider = route.provider
+        const model = route.model
+        if (typeof provider !== 'string' || provider === '') return false
+        if (typeof model !== 'string' || model === '') return false
+        if (providerUnsettled(catalog, provider)) return false
+        return findModel(catalog, provider, model) === null
+      }
+      const add = (packId, packName, where, route) => {
+        out.push({
+          packId: packId,
+          packName: packName,
+          where: where,
+          route: String(route.provider) + '/' + String(route.model),
+        })
+      }
+      for (const entry of packListOf(data)) {
+        const pack = entry.pack
+        if (isRecord(pack.session) && missing(pack.session)) add(entry.id, entry.name, '会话路由', pack.session)
+        const tiers = isRecord(pack.tiers) ? pack.tiers : {}
+        for (const tierId of TIER_IDS) {
+          const tier = tiers[tierId]
+          if (!isRecord(tier)) continue
+          const label =
+            tierId + ' ' + (typeof tier.name === 'string' && tier.name !== '' ? tier.name : TIER_NAMES[tierId])
+          if (missing(tier.primary)) add(entry.id, entry.name, label, tier.primary)
+          const fallbacks = Array.isArray(tier.fallbacks) ? tier.fallbacks : []
+          fallbacks.forEach((route, index) => {
+            if (missing(route)) add(entry.id, entry.name, label + ' · 备选 ' + String(index + 1), route)
+          })
+        }
+      }
+      return out
+    }
+
     /** 目录里的第一条可用路由。新档位与「指定会话路由」都从它起步。 */
     function firstRoute(catalog) {
       const groups = catalog && Array.isArray(catalog.groups) ? catalog.groups : []
@@ -6108,14 +6230,26 @@ const RANK_ORDER = {
      * 这样刷新页面时不会出现「每个渲染各发一次 modelCatalog」。
      */
     function createCatalog(host) {
-      let snapshot = { phase: 'idle', groups: [], error: null }
+      let snapshot = { phase: 'idle', groups: [], error: null, failures: [] }
       const listeners = new Set()
 
       const emit = () => {
         for (const listener of listeners) listener()
       }
-      const set = (phase, groups, error) => {
-        snapshot = { phase: phase, groups: groups || [], error: error || null }
+      /**
+       * `failures` 是「某个 provider 的目录没读到」。
+       *
+       * 宿主把读失败的 provider 从 `groups` 里摘出去、单独列进 `failures`（见官方
+       * `buildModelCatalog`）。不记这一份的话，那些 provider 下的路由会被当成
+       * 「目录里查不到」——正是要避免的误标。
+       */
+      const set = (phase, groups, error, failures) => {
+        snapshot = {
+          phase: phase,
+          groups: groups || [],
+          error: error || null,
+          failures: Array.isArray(failures) ? failures : [],
+        }
         emit()
       }
       const read = () => snapshot
@@ -6133,17 +6267,17 @@ const RANK_ORDER = {
       const load = () => {
         const session = host.remote && host.remote.session
         if (!session || typeof session.modelCatalog !== 'function') {
-          set('unavailable', [], '宿主没有提供模型目录（remote.session.modelCatalog 不存在），模型下拉为空')
+          set('unavailable', [], '宿主没有提供模型目录（remote.session.modelCatalog 不存在），模型下拉为空', [])
           return
         }
         const id = ++loadSeq
-        set('loading', snapshot.groups, null)
+        set('loading', snapshot.groups, null, snapshot.failures)
         let pending
         try {
           pending = session.modelCatalog()
         } catch (error) {
           if (id !== loadSeq) return
-          set('error', [], '读取模型目录失败：' + String(error))
+          set('error', [], '读取模型目录失败：' + String(error), [])
           return
         }
         Promise.resolve(pending).then(
@@ -6151,15 +6285,15 @@ const RANK_ORDER = {
             if (id !== loadSeq) return
             if (!response || response.ok !== true) {
               const message = response && response.error && response.error.message ? response.error.message : '未知原因'
-              set('error', [], '读取模型目录失败：' + message)
+              set('error', [], '读取模型目录失败：' + message, [])
               return
             }
             const value = response.value || {}
-            set('ready', Array.isArray(value.groups) ? value.groups : [], null)
+            set('ready', Array.isArray(value.groups) ? value.groups : [], null, value.failures)
           },
           (failure) => {
             if (id !== loadSeq) return
-            set('error', [], '读取模型目录失败：' + String(failure && failure.message ? failure.message : failure))
+            set('error', [], '读取模型目录失败：' + String(failure && failure.message ? failure.message : failure), [])
           },
         )
       }
@@ -6508,6 +6642,61 @@ const RANK_ORDER = {
 
     /** 每条命令命中哪一格状态。同键后写覆盖，队列里永远只有最后一次取值。 */
 
+    // ---------- 不可用路由汇总 ----------
+
+    /**
+     * 顶部汇总：所有「已保存、但目录里查不到」的路由。
+     *
+     * 行内红标只有展开那一张 pack 才看得见，名册折叠时用户不知道坏在哪张。与残留键的
+     * 提示同形：一条黄条 + 折叠明细，默认只给条数。
+     *
+     * 目录没就绪时整条不渲染：`missingRoutesOf` 已经返回空，这里再挡一次，免得把
+     * 「还没读到」渲染成「有 N 条坏了」。
+     */
+    function MissingRoutes(props) {
+      const [open, setOpen] = useState(false)
+      const entries = Array.isArray(props.entries) ? props.entries : []
+      if (!props.settled || entries.length === 0) return null
+      const collapsed = entries.length > 6
+      const shown = open || !collapsed ? entries : entries.slice(0, 6)
+      return h(
+        'div',
+        { style: { ...S.probeWarn, marginTop: '8px' } },
+        h('div', null, entries.length + ' 条路由不在模型目录里。保存后仍会写入，执行时按「当前不可用」处理：'),
+        h(
+          'div',
+          { style: { marginTop: '6px' } },
+          shown.map((entry, index) =>
+            h(
+              'div',
+              {
+                key: String(index) + ':' + entry.packId + ':' + entry.where,
+                style: { display: 'flex', alignItems: 'baseline', gap: '6px', marginTop: '2px' },
+              },
+              h('span', { style: S.badge }, entry.packName),
+              h('span', { style: { ...S.hint, flex: '0 0 auto' } }, entry.where),
+              h(
+                'span',
+                { style: { fontFamily: 'ui-monospace, monospace', wordBreak: 'break-word', flex: '1 1 auto' } },
+                entry.route,
+              ),
+            ),
+          ),
+        ),
+        collapsed
+          ? h(
+              'div',
+              { style: { marginTop: '6px' } },
+              h(
+                Button,
+                { variant: 'quiet', onClick: () => setOpen(!open) },
+                open ? '收起' : '展开全部 ' + entries.length + ' 条',
+              ),
+            )
+          : null,
+      )
+    }
+
     // ---------- 路由编辑 ----------
 
     /**
@@ -6529,8 +6718,13 @@ const RANK_ORDER = {
       const entry = models.find((candidate) => candidate.id === value.model)
       // 只有「填了但目录里没有」才标灰。空路由是新建中的正常状态，
       // 一进来就标红「当前不可用」会让用户以为磁盘上已经有一条坏配置。
+      //
+      // 目录没就绪时同样不判：那时 groups 是空的，每条已填路由都会 miss。区分见
+      // `catalogSettled`——「还没读到」不是「不可用」。
       const filled = value.provider !== '' && value.model !== ''
       const known = filled && Boolean(group && entry)
+      const settled = catalogSettled(catalog)
+      const missing = filled && settled && !known && !providerUnsettled(catalog, value.provider)
       const efforts = entry && entry.reasoning && Array.isArray(entry.reasoning.efforts) ? entry.reasoning.efforts : []
       const effort = typeof value.reasoningEffort === 'string' ? value.reasoningEffort : ''
 
@@ -6552,7 +6746,10 @@ const RANK_ORDER = {
       }
       const currentKey = value.provider !== '' && value.model !== '' ? value.provider + SEP + value.model : ''
       if (currentKey !== '' && !known) {
-        routeOptions.unshift({ value: currentKey, label: value.provider + ' · ' + value.model + '（不在目录中）' })
+        routeOptions.unshift({
+          value: currentKey,
+          label: value.provider + ' · ' + value.model + (settled ? '（不在目录中）' : '（目录未就绪）'),
+        })
       }
 
       const chooseRoute = (key) => {
@@ -6581,7 +6778,7 @@ const RANK_ORDER = {
       // 容器一旦 opacity < 1，会把整个合成层做半透明，下拉菜单也不例外：
       // 菜单背后的表单文字透出来，就成了一眼看不清的两层字。子元素无法把
       // 父级 opacity 补回来，所以这里把透明度下发给 ModelPicker，由它只装饰触发器。
-      const dim = filled && !known
+      const dim = missing
 
       return h(
         'div',
@@ -6622,8 +6819,10 @@ const RANK_ORDER = {
                   {
                     type: 'button',
                     disabled: disabled || efforts.length === 0,
-                    title:
-                      efforts.length === 0
+                    // 目录没就绪时 efforts 必然为空，不能说成「该模型不公布」。
+                    title: !settled
+                      ? '模型目录未就绪，暂时无法确定该模型公布的思考等级'
+                      : efforts.length === 0
                         ? '该模型不公布思考等级'
                         : '当前跟随模型默认；点一下指定强度',
                     style: {
@@ -6635,7 +6834,7 @@ const RANK_ORDER = {
                     onClick: () =>
                       onChange({ ...value, reasoningEffort: pickEffort(catalog, value.provider, value.model) }),
                   },
-                  h('span', { style: S.pickerLabel }, efforts.length === 0 ? '无' : '默认'),
+                  h('span', { style: S.pickerLabel }, !settled ? '—' : efforts.length === 0 ? '无' : '默认'),
                 ),
           ),
           effort !== ''
@@ -6651,7 +6850,7 @@ const RANK_ORDER = {
                 '↺',
               )
             : null,
-          filled && !known
+          missing
             ? h(
                 Tag,
                 { danger: true, title: '目录里找不到这条路由；保存后仍会写入，执行时按「当前不可用」处理' },
@@ -7160,6 +7359,8 @@ const RANK_ORDER = {
       const bindings = props.bindings
       const expanded = props.expanded
       const isPending = props.isPending
+      /** 这张 pack 有几条路由不在目录里；目录没就绪时为空表。 */
+      const missingCounts = props.missingCounts || {}
       const onCreate = props.onCreate
       const onRename = props.onRename
       const onDuplicate = props.onDuplicate
@@ -7271,6 +7472,13 @@ const RANK_ORDER = {
                     entry.name,
                   ),
               h('span', { style: S.badge }, String(configured(entry)) + ' 处配置'),
+              missingCounts[entry.id] > 0
+                ? h(
+                    Tag,
+                    { danger: true, title: '这张 pack 有 ' + String(missingCounts[entry.id]) + ' 条路由不在模型目录里' },
+                    String(missingCounts[entry.id]) + ' 条不可用',
+                  )
+                : null,
               dirty ? h(Tag, { title: '这张 pack 有未保存的改动' }, '待保存') : null,
               // 复制对 default 也开放：以默认为底改一套正是这个功能最典型的用法。
               // 还没保存的 pack 不给入口——磁盘上没有实体，复制出来的是试算视图里的幻影。
@@ -7477,6 +7685,18 @@ const RANK_ORDER = {
       const packs = useMemo(() => packListOf(data, frozenOrder), [data, frozenOrder])
       const bindings = useMemo(() => bindingsOf(data), [data])
       const support = (data && data.support) || {}
+      /**
+       * 已保存、但目录里查不到的路由。
+       *
+       * 目录没就绪时是空数组——「还没读到」不等于「没有坏路由」，渲染侧靠
+       * `catalogSettled` 再挡一次，两者不混。
+       */
+      const missingRoutes = useMemo(() => missingRoutesOf(data, catalog), [data, catalog])
+      const missingByPack = useMemo(() => {
+        const counts = {}
+        for (const item of missingRoutes) counts[item.packId] = (counts[item.packId] || 0) + 1
+        return counts
+      }, [missingRoutes])
 
       /**
        * 绑定列表：会话来的目录与绑定表里多出来的目录合并，按归一化键去重，
@@ -7654,6 +7874,7 @@ const RANK_ORDER = {
         warnings.length > 0
           ? h('div', { style: S.probeWarn }, '配置有告警：' + warnings.slice(0, 4).join('；') + (warnings.length > 4 ? ' …' : ''))
           : null,
+        h(MissingRoutes, { entries: missingRoutes, settled: catalogSettled(catalog) }),
 
         // 「当前页」只由分页按钮切；「默认页」只由这个下拉写。两者混成一个状态时，
         // 临时看一眼分包会顺手改掉用户的默认页。默认页是当场生效的偏好，不进队列。
@@ -7692,6 +7913,7 @@ const RANK_ORDER = {
               onDelete: deletePack,
               catalog: catalog,
               support: support,
+              missingCounts: missingByPack,
             })
           : null,
 
@@ -7718,6 +7940,15 @@ const RANK_ORDER = {
 
         catalog.phase === 'error' || catalog.phase === 'unavailable' ? h('div', { style: S.probeWarn }, catalog.error) : null,
         catalog.phase === 'loading' ? h('div', { style: S.hint }, '正在读取模型目录…') : null,
+        catalog.phase === 'ready' && Array.isArray(catalog.failures) && catalog.failures.length > 0
+          ? h(
+              'div',
+              { style: S.hint },
+              '部分模型提供方目录未加载（' +
+                catalog.failures.map((failure) => failure.name || failure.id).join('、') +
+                '），这些 provider 下的路由暂不判定是否可用。',
+            )
+          : null,
 
         /*
          * 底部停靠区：提示在上、待保存条在下，两行一起贴住底边。
@@ -8264,7 +8495,7 @@ const RANK_ORDER = {
       /** 合并后的 chip 弹层：外壳按 tab 渲染它，本域不再自己注册 overlay。 */
       chipModal: ChipModal,
       chipHost: () => __chipHost,
-      __internals: { pendingKey, createQueue, frozenRank, packListOf, usePending, listWorkspaces, TABS, PackRoster, WorkspaceBoard, SettingsPanel, ChipModal, CHIP_CSS },
+      __internals: { pendingKey, createQueue, frozenRank, packListOf, usePending, listWorkspaces, TABS, PackRoster, WorkspaceBoard, SettingsPanel, ChipModal, CHIP_CSS, catalogSettled, providerUnsettled, missingRoutesOf, MissingRoutes },
       // 依赖声明照抄官方 settings-subagent：remote.session 是独立服务名，
       // 只声明 remote 拿不到它（ctx.remote.session 会是空的，模型目录读不到）。
       // 声明里少一个 → 插件停在 pending → 整个设置分区连入口都不出现。
@@ -10167,6 +10398,59 @@ const RANK_ORDER = {
       return row && typeof row.pkg === 'string' ? row.pkg : ''
     }
 
+    /**
+     * 「开关没达到预期」的两类提示：关不掉的工具、认不出归属的工具。
+     *
+     * 前者是安全侧：用户关了插件，工具仍对模型可见（宿主把同名工具注册在该会话自己的
+     * 作用域里，掩码只作用于继承来的全局工具）。后者是认知侧：任何插件开关都管不到，
+     * 用户会以为关掉某个插件就省下了它们。
+     */
+    function OwnershipNotices(props) {
+      const stuck = Array.isArray(props.stuck) ? props.stuck : []
+      const orphans = Array.isArray(props.orphanTools) ? props.orphanTools : []
+      if (stuck.length === 0 && orphans.length === 0) return null
+      return h(
+        'div',
+        null,
+        stuck.length > 0
+          ? h(
+              'div',
+              { style: S.probeWarn },
+              stuck.length +
+                ' 个工具关不掉：宿主把同名工具注册在该会话自己的作用域里，掩码只作用于继承来的全局工具，它们此刻仍对模型可见。',
+              h(
+                'div',
+                { style: { ...S.hint, marginTop: '4px', wordBreak: 'break-word' } },
+                stuck.join('、'),
+              ),
+            )
+          : null,
+        orphans.length > 0
+          ? h(
+              'div',
+              { style: { ...S.probeWarn, marginTop: stuck.length > 0 ? '6px' : '0' } },
+              orphans.length + ' 个工具认不出归属，任何插件开关都管不到它们：',
+              h(
+                'div',
+                { style: { ...S.hint, marginTop: '4px', wordBreak: 'break-word' } },
+                orphans.join('、'),
+              ),
+            )
+          : null,
+      )
+    }
+
+    /** 行上的「N 个关不掉」角标；该插件没有关不掉的工具时返回 null。 */
+    function StuckBadge(props) {
+      const names = Array.isArray(props.names) ? props.names : []
+      if (names.length === 0) return null
+      return h(
+        'span',
+        { style: S.badgeWarn, title: '这些工具关不掉，仍对模型可见：' + names.join('、') },
+        names.length + ' 个关不掉',
+      )
+    }
+
     /** 官方包：服务端按发布作用域判定，前端只用来上徽章。 */
     function isOfficial(row) {
       return Boolean(row) && row.origin === 'official'
@@ -10751,6 +11035,7 @@ const RANK_ORDER = {
           onClear: (commands) => enqueue(commands),
         }),
         h(WarningsNotice, { warnings: data.warnings }),
+        h(OwnershipNotices, { stuck: data.stuck, orphanTools: data.orphanTools }),
 
         h(
           'div',
@@ -11131,6 +11416,7 @@ const RANK_ORDER = {
                                 '未生效',
                               )
                             : null,
+                          h(StuckBadge, { names: row.stuckTools }),
                         ),
                         h('div', { style: S.rowDesc, title: metaOf(row) }, metaOf(row)),
                       ),
@@ -11646,6 +11932,7 @@ const RANK_ORDER = {
                             '提示词占用未知',
                           )
                         : null,
+                      h(StuckBadge, { names: row.stuckTools }),
                     ),
                     h('div', { style: S.rowMeta }, metaOf(row)),
                   ),
@@ -11824,7 +12111,7 @@ const RANK_ORDER = {
       /** 合并后的 chip 弹层：外壳按 tab 渲染它，本域不再自己注册 overlay。 */
       chipModal: ChipModal,
       chipHost: () => __chipHost,
-      __internals: { pendingKey, createQueue, frozenGroupNames, usePending, orderPacks, listWorkspaceCwds, TABS, GroupsPage, PackSettings, WorkspacePage, PendingBar, CHIP_CSS },
+      __internals: { pendingKey, createQueue, frozenGroupNames, usePending, orderPacks, listWorkspaceCwds, TABS, GroupsPage, PackSettings, WorkspacePage, PendingBar, CHIP_CSS, OwnershipNotices, StuckBadge },
       // `remote` 与 `remote.session` 都是独立服务名：只声明 `remote` 拿不到 session。
       // 声明是「服务在不在 ctx 上」的唯一开关；取用仍要 try/catch（ctx.get 对取不到的
       // 已声明服务会抛错）。缺了这两个，工作区页读不到任何目录。
@@ -14008,6 +14295,13 @@ const RANK_ORDER = {
           { style: { ...S.hint, marginTop: '4px' } },
           '一张 pack 是一套具名策略：工作区绑到哪个 pack，就按哪套开关生效；未绑定按默认。改动先攒着，点「保存」才写盘。',
         ),
+        // 提示放在分页按钮之前：与 model / plugin 两域同一位置，切换分页时不会
+        // 因为提示跟着某一页走而「消失」。
+        h(Warnings, { warnings: data.warnings }),
+        h(StaleKeys, {
+          entries: Array.isArray(data.stale) ? data.stale : [],
+          onClear: (commands) => enqueue(commands),
+        }),
         h(
           'div',
           { style: { ...S.bar, marginTop: '10px', marginBottom: '0' } },
@@ -14028,11 +14322,6 @@ const RANK_ORDER = {
           h(Segmented, { value: current, onChange: setTab, options: TABS }),
         ),
         state.error ? h('div', { style: { ...S.error, marginTop: '8px' } }, state.error) : null,
-        h(Warnings, { warnings: data.warnings }),
-        h(StaleKeys, {
-          entries: Array.isArray(data.stale) ? data.stale : [],
-          onClear: (commands) => enqueue(commands),
-        }),
         // 「显示官方技能」只影响列表：分组页要它才看得见官方技能，分包页要靠它
         // 才能给官方技能设开关。工作区页是绑定表，与列不列官方项无关，因此不显示。
         current === 'workspace'

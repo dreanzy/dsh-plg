@@ -84,6 +84,13 @@ export interface PluginRow {
   /** 做出决定的 pack id；落到内置缺省时是 `default`。 */
   readonly decidedBy: string
   readonly decidedVia: 'item' | 'group' | 'builtin'
+  /**
+   * 归属到该插件、但复验仍关不掉的工具名。
+   *
+   * 关不掉的根因是宿主把同名工具注册在该 agent 自己的作用域里，掩码只作用于继承来的
+   * 全局工具。用户以为已经关掉，实际工具仍对模型可见——所以必须标在行上。
+   */
+  readonly stuckTools: readonly string[]
 }
 
 /** 一个 pack 的面板投影。 */
@@ -142,6 +149,20 @@ export interface PluginView {
   readonly diff: readonly EffectiveDiff[]
   /** 每个分组的排序档位。 */
   readonly groupRanks: Readonly<Record<string, Rank>>
+  /**
+   * 已施加限制但复验仍可见的工具名（各 agent 的并集、排序）。
+   *
+   * 这是运行期事实，与工作区无关，所以两种视图都带。改前只有工作区视图有，而面板读的是
+   * 全局视图，于是这个字段从来没被渲染过。
+   */
+  readonly stuck: readonly string[]
+  /**
+   * 认不出归属的工具名。
+   *
+   * 它们照常可见、照常可用，只是任何插件开关都管不到——不提示的话，用户会以为关掉
+   * 某个插件就省下了这些工具。
+   */
+  readonly orphanTools: readonly string[]
 }
 
 export interface WorkspaceView extends PluginView {
@@ -153,8 +174,6 @@ export interface WorkspaceView extends PluginView {
   readonly packName: string
   /** 该工作区是否有活的 Agent（没有时清单只有全局视图）。 */
   readonly live: boolean
-  /** 已施加限制但复验仍可见的名字。 */
-  readonly stuck: readonly string[]
 }
 
 /** 路由需要从 hooks 拿到的东西。 */
@@ -351,6 +370,8 @@ function buildPluginView(input: BuildInput): PluginView {
 
   const names = tryNames(tools, scope)
   const volumes = tryVolumes(tools, scope)
+  // 关不掉的名字是运行期事实，与目录是否就绪无关；按集合查，避免每行重扫一遍。
+  const stuckSet = new Set(deps.stuck())
 
   const warnings = [...loaded.warnings]
   if (names === null && tools !== null) {
@@ -414,6 +435,7 @@ function buildPluginView(input: BuildInput): PluginView {
       rank: answer.rank,
       decidedBy: answer.decidedBy,
       decidedVia: answer.decidedVia,
+      stuckTools: contributed.filter((name) => stuckSet.has(name)),
     })
   }
 
@@ -472,6 +494,8 @@ function buildPluginView(input: BuildInput): PluginView {
     pending,
     diff: answer.diff,
     groupRanks: answer.groupRanks,
+    stuck: [...stuckSet].sort((left, right) => left.localeCompare(right)),
+    orphanTools: [...(catalog?.orphanTools ?? [])].sort((left, right) => left.localeCompare(right)),
   }
 }
 
@@ -565,7 +589,6 @@ async function buildWorkspaceView(
       packId: loaded.packId,
       packName: loaded.pack?.name ?? defaultPack.name,
       live,
-      stuck: deps.stuck(),
     },
   }
 }

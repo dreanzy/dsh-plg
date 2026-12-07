@@ -216,3 +216,77 @@ test('渲染面板组件（含 effect 回调）时不引用未声明的标识符
   }
   assert.deepEqual(problems, [])
 })
+
+/** 目录快照：与 `useCatalog` 的 store 同形。 */
+function catalogOf(phase, groups) {
+  return { phase: phase, groups: groups || [], error: null }
+}
+
+const ONE_MODEL = catalogOf('ready', [{ id: 'p', name: 'P', models: [{ id: 'm', name: 'M' }] }])
+
+test('目录没就绪时不算「不在目录」', () => {
+  const { catalogSettled, missingRoutesOf } = loadClient(CLIENT).__internals.model
+  assert.equal(catalogSettled(ONE_MODEL), true)
+  for (const phase of ['idle', 'loading', 'error', 'unavailable']) {
+    assert.equal(catalogSettled(catalogOf(phase, [])), false, phase + ' 不该被当成已就绪')
+  }
+  assert.equal(catalogSettled(undefined), false)
+  // 目录缺席时 groups 为空，但这不是「每条路由都坏了」。
+  const data = rosterOf({ default: { name: '默认', session: { provider: 'p', model: 'gone' } } })
+  assert.equal(missingRoutesOf(data, catalogOf('error', [])).length, 0)
+  assert.equal(missingRoutesOf(data, undefined).length, 0)
+})
+
+test('就绪目录下，会话路由与备选里的 miss 全部列出', () => {
+  const { missingRoutesOf } = loadClient(CLIENT).__internals.model
+  const data = rosterOf({
+    default: { name: '默认' },
+    p1: {
+      name: '前端',
+      session: { provider: 'p', model: 'gone' },
+      tiers: {
+        // 首选可用、备选不可用：只有备选该被列出。
+        tier1: { name: 'Scout', primary: { provider: 'p', model: 'm' }, fallbacks: [{ provider: 'p', model: 'gone2' }] },
+      },
+    },
+  })
+  const found = missingRoutesOf(data, ONE_MODEL)
+  // 用字符串比：vm 沙箱里的数组原型与宿主不是同一个，deepEqual 会误判。
+  assert.equal(
+    found.map((item) => item.packId + '|' + item.where + '|' + item.route).join(','),
+    'p1|会话路由|p/gone,p1|tier1 Scout · 备选 1|p/gone2',
+  )
+  assert.equal(found[0].packName, '前端')
+})
+
+test('空路由不列为不可用', () => {
+  const { missingRoutesOf } = loadClient(CLIENT).__internals.model
+  const data = rosterOf({
+    default: {
+      name: '默认',
+      session: { provider: '', model: '' },
+      tiers: { tier1: { name: 'Scout', primary: { provider: '', model: '' } } },
+    },
+  })
+  assert.equal(missingRoutesOf(data, ONE_MODEL).length, 0)
+})
+
+test('provider 目录没读到时不判 miss，其余 provider 照判', () => {
+  const { providerUnsettled, missingRoutesOf } = loadClient(CLIENT).__internals.model
+  // 宿主把读失败的 provider 从 groups 里摘掉、单独列进 failures。
+  const catalog = {
+    phase: 'ready',
+    groups: [{ id: 'p', name: 'P', models: [{ id: 'm', name: 'M' }] }],
+    error: null,
+    failures: [{ id: 'q', name: 'Q', message: 'boom' }],
+  }
+  assert.equal(providerUnsettled(catalog, 'q'), true)
+  assert.equal(providerUnsettled(catalog, 'p'), false)
+  const data = rosterOf({
+    default: { name: '默认', session: { provider: 'q', model: 'anything' } },
+    p1: { name: '前端', session: { provider: 'p', model: 'gone' } },
+  })
+  const found = missingRoutesOf(data, catalog)
+  // q 下的路由是「未知」，p 下确实查不到的那条照常列出。
+  assert.equal(found.map((item) => item.packId + '|' + item.route).join(','), 'p1|p/gone')
+})
