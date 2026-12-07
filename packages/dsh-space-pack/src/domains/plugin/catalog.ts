@@ -849,6 +849,15 @@ async function collectCandidates(deadline: number): Promise<CandidateScan> {
 }
 
 /**
+ * 扫描逻辑版本。
+ *
+ * 指纹只由「扫到了哪些包」决定，扫描规则本身不在里面。改了发现规则（比如新增 npm
+ * 全局前缀兜底）而旧缓存的 key 恰好还匹配时，缓存会一直命中，新规则永远不跑——
+ * 表现就是「代码改了、重启了、面板一点没变」。改规则时把这里 +1。
+ */
+const SCANNER_VERSION = 2
+
+/**
  * 指纹：每个候选包 `name@version@入口 mtime@lib 最大 mtime@文件数@总字节数`，
  * 排序后取 sha256 前 16 位。
  *
@@ -857,27 +866,28 @@ async function collectCandidates(deadline: number): Promise<CandidateScan> {
  * 文件数挡第一种，字节数挡第二种的大部分。
  */
 export function fingerprint(candidates: readonly PackageCandidate[]): string {
-  const lines = candidates.map((candidate) => {
+  const lines = ['scanner@' + String(SCANNER_VERSION)]
+  for (const candidate of candidates) {
     let newest = 0
     let bytes = 0
     for (const file of candidate.lib) {
       if (file.mtime > newest) newest = file.mtime
       bytes += file.size
     }
-    return (
+    lines.push(
       candidate.name +
-      '@' +
-      candidate.version +
-      '@' +
-      (candidate.entry?.mtime ?? 0) +
-      '@' +
-      newest +
-      '@' +
-      String(candidate.lib.length) +
-      '@' +
-      String(bytes)
+        '@' +
+        candidate.version +
+        '@' +
+        (candidate.entry?.mtime ?? 0) +
+        '@' +
+        newest +
+        '@' +
+        String(candidate.lib.length) +
+        '@' +
+        String(bytes),
     )
-  })
+  }
   lines.sort()
   return createHash('sha256').update(lines.join('\n')).digest('hex').slice(0, 16)
 }
