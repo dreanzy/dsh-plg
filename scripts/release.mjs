@@ -33,11 +33,19 @@ const PLACEHOLDER = '0.0.0-stage'
  * 实际已经发出去了。
  */
 const REGISTRY = (process.env['npm_config_registry'] ?? 'https://registry.npmjs.org').replace(/\/+$/u, '')
-const POLL_INTERVAL_MS = 5000
+/**
+ * 轮询间隔。决定的是「最后一跳」的检测延迟：平均多等半个间隔。
+ *
+ * 原值 5 秒，5 分钟的预算内只能查 60 次；改动后 2 秒、同样预算 150 次。
+ * 缩短间隔必须靠次数补回来——只缩间隔不补次数，等于顺手把最坏等待也砍了。
+ */
+const POLL_INTERVAL_MS = 2000
 /**
  * 等待上线的时间上限。staged publishing 的审核不是毫秒级的事：实测
  * mcp-pack 与 skill-pack 都在 60 秒后才出现在 registry 上，npm 侧的
  * staged 队列偶尔要十几分钟。默认给 5 分钟，够用又不至于让人干等。
+ *
+ * 这是总时长而不是次数：单次 fetch 慢的时候，次数上限拦不住总时长失控。
  */
 const POLL_TIMEOUT_MS = (() => {
   const raw = Number(process.env['DSH_PUBLISH_TIMEOUT_MS'] ?? 300000)
@@ -86,12 +94,13 @@ function readManifest(dir) {
 
 /** registry 上这个包的全部版本，取不到时返回空数组。 */
 async function publishedVersions(name) {
-  const url = `${REGISTRY}/${name.replace('/', '%2F')}`
-  // 显式超时：没有 signal 时 fetch 依赖 undici 的 300 秒默认值，网络抖动会让
-  // 整个脚本卡住五分钟再抛一个无头无尾的堆栈。
-  const response = await fetch(url, { signal: AbortSignal.timeout(15000) })
+  const base = `${REGISTRY}/${name.replace('/', '%2F')}`
+  // 必须打穿缓存。registry 文档的缓存头是 `public, max-age=300`，CDN 命中时回的
+  // 是最多 5 分钟前的旧列表——那样再密的轮询也只是反复读同一份缓存，「重试」不
+  // 成立。带时间戳的 query 实测落到 origin（MISS），响应体仍是正常文档。
+  const response = await fetch(`${base}?t=${Date.now()}`, { signal: AbortSignal.timeout(5000) })
   if (response.status === 404) return []
-  if (!response.ok) throw new Error(`registry 返回 ${response.status}：${url}`)
+  if (!response.ok) throw new Error(`registry 返回 ${response.status}：${base}`)
   const body = await response.json()
   return Object.keys(body.versions ?? {})
 }
