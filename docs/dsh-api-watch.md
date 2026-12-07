@@ -282,6 +282,16 @@
 - 判据：`packages/dsh-tui-web-gate/test/open-web.test.js` 断言有 `getOrigin`/`authenticatedUrl` 时返回带 `?token=` 的 URL；同时 grep 宿主 `dsh-host-webserver/src/index.ts` 的 `getOrigin` 与 `dsh-client-connection/src/rpc-host.ts` 的 `authenticatedUrl` 仍在
 - 退役：上游提供「打开本进程 Web GUI」的公开命令或服务端点后，改为调用它并删除本条
 
+### tern-ctl-browser-open
+
+- 包：外部（Tern，`docs.stencil.so/tern`，非 `@deepseek-ai/*`）
+- 依赖面：`TERM_PROGRAM=tern` 判定宿主；`tern ctl browser open <URL>` 在 pane 内免端点、由 daemon 转给「显示该 pane 的窗口」，答复一行 JSON `{"ok":true}` / `{"ok":false,"error":"…"}`。转发目标是 daemon 挑的（焦点窗口显示该会话时优先，否则最近连接的），`ctl` 没有窗口参数，`--control` 端点只监听 `127.0.0.1`，所以插件侧无法指定窗口
+- 位置：`packages/dsh-tui-web-gate/src/index.ts`（`inTern`、`browserBlockCommand`、`parseBlockReply`）
+- 起始版本：Tern 0.9.x（2026-12 文档）
+- 为什么：`tern ctl` 与 `browser` 命令族是控制端点，面向脚本与自动化，无兼容承诺。改名或改答复形状不会报错，只会让 `/open-web` 静默退回系统浏览器——用户看到的是"Tern 里没打开"，看不出是上游变了
+- 判据：比对 [browser 脚本命令页](https://docs.stencil.so/tern/scripts/browser.html) 仍有 `browser open`，[handshake 页](https://docs.stencil.so/tern/protocol/handshake.html) 仍写 `TERM_PROGRAM=tern`；`packages/dsh-tui-web-gate/test/open-web.test.js` 断言 argv 与答复解析
+- 退役：Tern 给出「在 pane 内开浏览器块」的正式程序接口（协议、SDK 或 CLI 的稳定命令）后，改用它并删除本条
+
 ### dsh-tui-peer-freeze
 
 - 包：`@deepseek-harness-tui/dsh-tui` → `@deepseek-ai/dsh-agent` 等 40+ 个
