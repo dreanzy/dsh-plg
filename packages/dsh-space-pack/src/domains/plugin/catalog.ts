@@ -549,25 +549,36 @@ function officialRoot(): { kind: 'archive' | 'dir'; path: string } | null {
 
 
 /**
- * npm 全局安装形态下官方包的位置。
+ * npm 全局安装形态下官方包所在的 scope（`@deepseek-ai` 目录）。
  *
- * 桌面版把官方包打进 `app.asar/dsh/node_modules/@deepseek-ai/<包>`；用 `npm i -g`
- * 装 dsh 时没有 asar，它们躺在 `<npm 前缀>/node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai`。
- * 只认 asar 的版本在 npm 安装下会一个官方包都扫不到——面板上表现为「没识别到任何
- * 官方插件」，而策略文件里那些开关全变成残留键。
+ * 桌面版把官方包打进 `app.asar/dsh/node_modules/@deepseek-ai/<包>`；npm 全局安装时
+ * 它们躺在 dsh 包自己依赖的 node_modules 下。只认 asar 的版本在 npm 安装下一个官方包
+ * 都扫不到——面板上表现为「没识别到任何官方插件」，而策略文件里那些开关全变成残留键。
  *
- * 定位靠进程入口（`process.argv` 里含 `@deepseek-ai/dsh` 的那条）反推，不猜前缀：
- * `process.execPath` 是 node 本体，与 dsh 装在哪无关。
+ * 定位从 `process.argv` 里那条**含 node_modules 的路径**向上取根，再试两种布局：
+ *
+ * 1. `<root>/@deepseek-ai/dsh/node_modules/@deepseek-ai` —— 官方包是 dsh 的依赖。
+ * 2. `<root>/@deepseek-ai` —— 官方包与宿主平级。
+ *
+ * 不能只匹配 `@deepseek-ai/dsh` 这个入口名：TUI 形态（`/open-web` 就是它起的 Web 服务）
+ * 的进程入口是 `@deepseek-harness-tui/dsh-tui`，名字里根本没有 dsh，于是永远推不出来。
+ * 也不能猜前缀（`process.execPath` 是 node 本体，与 dsh 装在哪无关）。
  */
 function npmOfficialScope(): string | null {
   for (const hint of process.argv) {
     if (typeof hint !== 'string' || hint === '') continue
-    const match = /(.*?)[\\/]@deepseek-ai[\\/]dsh(?:[\\/]|$)/u.exec(hint)
-    if (match === null) continue
-    const dshDir = match[1] + '/' + '@deepseek-ai/dsh'
-    const scope = join(dshDir, 'node_modules', '@deepseek-ai')
-    const info = statSync(scope, { throwIfNoEntry: false })
-    if (info !== undefined && info.isDirectory()) return scope
+    const normalized = hint.replace(/\\/g, '/')
+    const at = normalized.lastIndexOf('/node_modules/')
+    if (at < 0) continue
+    const root = normalized.slice(0, at + '/node_modules'.length)
+    const candidates = [
+      join(root, '@deepseek-ai', 'dsh', 'node_modules', '@deepseek-ai'),
+      join(root, '@deepseek-ai'),
+    ]
+    for (const scope of candidates) {
+      const info = statSync(scope, { throwIfNoEntry: false })
+      if (info !== undefined && info.isDirectory()) return scope
+    }
   }
   return null
 }

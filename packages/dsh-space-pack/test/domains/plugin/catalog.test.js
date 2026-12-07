@@ -630,11 +630,41 @@ test('npm 全局安装：官方包从进程入口反推，不依赖 app.asar', a
   }
 })
 
+test('TUI 形态：入口不叫 dsh 时也能从 node_modules 根推出官方包', async () => {
+  // `/open-web` 是 dsh-tui 起的 Web 服务，进程入口是 @deepseek-harness-tui/dsh-tui。
+  // 只匹配 @deepseek-ai/dsh 的写法在这里永远推不出来，面板于是每次都说「没识别到官方插件」。
+  const home = await freshHome('tui-official')
+  const profile = join(home, 'profile')
+  await makeProfile(profile, {})
+  process.env['DSH_PROFILE_DIR'] = profile
+
+  const dshDir = join(home, 'npm', 'node_modules', '@deepseek-ai', 'dsh')
+  await mkdir(join(dshDir, 'bin'), { recursive: true })
+  await writePackage(dshDir, '@deepseek-ai/demo-official', {
+    version: '2.3.4',
+    files: { 'lib/index.js': tool('official_tool') },
+  })
+
+  const tuiEntry = join(home, 'npm', 'node_modules', '@deepseek-harness-tui', 'dsh-tui', 'bin', 'dsh-tui.js')
+  const saved = process.argv
+  process.argv = [process.execPath, tuiEntry]
+  try {
+    const catalog = await defaultCatalogFeed.load({ force: true })
+    const found = catalog.plugins.find((plugin) => plugin.pkg === '@deepseek-ai/demo-official')
+    assert.notEqual(found, undefined, 'TUI 入口也要能推出官方包目录')
+    assert.deepEqual(found.tools, ['official_tool'])
+  } finally {
+    process.argv = saved
+  }
+})
+
 test('宿主本体不作为插件候选', async () => {
   const home = await freshHome('host-pkg')
   const profile = join(home, 'profile')
   await makeProfile(profile, {
     '@deepseek-ai/dsh': { version: '0.2.2', files: { 'lib/index.js': '' } },
+    // TUI 本体也是宿主：`/open-web` 起的 Web 服务就跑在它里面。
+    '@deepseek-harness-tui/dsh-tui': { version: '0.5.0', files: { 'lib/index.js': '' } },
     'fake-real': { version: '1.0.0', files: { 'lib/index.js': tool('real_tool') } },
   })
   process.env['DSH_PROFILE_DIR'] = profile
@@ -644,6 +674,11 @@ test('宿主本体不作为插件候选', async () => {
     catalog.plugins.some((plugin) => plugin.pkg === '@deepseek-ai/dsh'),
     false,
     '宿主本体不该进名册',
+  )
+  assert.equal(
+    catalog.plugins.some((plugin) => plugin.pkg === '@deepseek-harness-tui/dsh-tui'),
+    false,
+    'TUI 本体同样不该进名册',
   )
   assert.ok(catalog.plugins.some((plugin) => plugin.pkg === 'fake-real'))
 })

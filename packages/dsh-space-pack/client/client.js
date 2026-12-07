@@ -10988,7 +10988,7 @@ const RANK_ORDER = {
 
       const support = data.support || {}
       // 用服务端给的过滤前计数：拿当前可见行数判断的话，关掉「显示官方插件」
-      // 会把自己的选择误报成「扫描没定位到 app.asar」。
+      // 会把自己的选择误报成「扫描没定位到官方包目录」。
       const officialTotal = typeof data.officialTotal === 'number' ? data.officialTotal : null
       const noOfficial = data.pending !== true && officialTotal === 0
 
@@ -11024,7 +11024,7 @@ const RANK_ORDER = {
           ? h(
               'div',
               { style: S.probeWarn },
-              '没识别到任何官方插件，归属扫描可能未定位到 app.asar；此时官方插件不会出现在列表里。',
+              '没识别到任何官方插件：既没找到 app.asar（桌面端），也没在宿主包的 node_modules 下找到官方包。此时官方插件不会出现在列表里，相关开关会显示成残留键。',
             )
           : null,
         data.pending === true

@@ -161,11 +161,17 @@ export interface Catalog {
 /**
  * 宿主本体，不是插件。
  *
- * `@deepseek-ai/dsh` 是 CLI 自己：它不贡献 bundle 与 entry，对它的开关没有任何作用，
- * 所以既不进名册，也不以残留键的形式占一行。
+ * 两个都在这里：
+ *
+ * - `@deepseek-ai/dsh` 是 CLI 自己：它不贡献 bundle 与 entry，对它的开关没有任何作用。
+ * - `@deepseek-harness-tui/dsh-tui` 是 TUI 本体：`/open-web` 起的 Web 服务就跑在它
+ *   里面，同样不是可开关的插件。把它留在名册外，也免了它作为残留键占一行。
  *
  * 桌面壳 `@deepseek-ai/dsh-desktop-host` **不在此列**：它是否真的装着取决于环境，
  * 没有的时候留在残留键里让用户自己清理更直观——多拦一个名字，反而让「我这儿到底有没有」
  * 变成代码里的猜测。
  */
-export const HOST_PACKAGES: ReadonlySet<string> = new Set(['@deepseek-ai/dsh'])
+export const HOST_PACKAGES: ReadonlySet<string> = new Set([
+  '@deepseek-ai/dsh',
+  '@deepseek-harness-tui/dsh-tui',
+])
