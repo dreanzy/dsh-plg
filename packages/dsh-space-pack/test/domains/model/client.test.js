@@ -197,6 +197,43 @@ test('工作区清单按路径排序，当前目录按会话解析', async () =>
   assert.equal((await listWorkspaces(host, 'missing')).currentCwd, 'C:/Users/Ann')
 })
 
+test('已删除的工作区不再出现在清单里，当前目录仍照实解析', async () => {
+  // 删工作区只删注册，Session 与它的 cwd 都还在；清单要按注册表过滤。
+  // currentCwd 不过滤：当前会话确实在那个目录里，用户可能正想把它绑回去。
+  const { listWorkspaces } = loadClient(CLIENT).__internals.model
+  const host = {
+    remote: {
+      session: {
+        list: async () => ({
+          ok: true,
+          value: {
+            items: [
+              { sessionId: 's1', cwd: 'C:\\Users\\Daniel', updatedAt: 300 },
+              { sessionId: 's2', cwd: 'D:/work/Alpha', updatedAt: 100 },
+            ],
+          },
+        }),
+      },
+    },
+    workspaces: {
+      list: {
+        getSnapshot: () => ({
+          items: [{ workspaceId: 'w1', path: 'D:/work/Alpha', title: 'Alpha' }],
+          archivedSessionIds: [],
+          pinnedSessionIds: [],
+          state: 'idle',
+          phase: 'ready',
+          error: null,
+        }),
+        subscribe: () => () => undefined,
+      },
+    },
+  }
+  const listing = await listWorkspaces(host, 's1')
+  assert.equal(listing.cwds.join(','), 'D:/work/Alpha')
+  assert.equal(listing.currentCwd, 'C:\\Users\\Daniel')
+})
+
 
 test('渲染面板组件（含 effect 回调）时不引用未声明的标识符', () => {
   // 切分或抽取源码时漏掉一个顶层声明，只有真正渲染才会暴露：`node --check` 不报，

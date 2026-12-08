@@ -699,11 +699,16 @@
         currentCwd = latest === null ? null : latest.cwd
       }
       // 不在这里截断：工作区页要能管理全部绑定，截断只属于模型位缓存那一处。
+      // 但已删的工作区要滤掉：删注册不删 Session，它的 cwd 每次都会从会话列表冒出来
+      // （理由见共享层的 `registeredWorkspacePaths`）。currentCwd 不过滤——当前会话
+      // 就在那个目录里，用户可能正想把它绑回去。
+      const registered = await registeredWorkspacePaths(host)
       const cwds = []
       const seen = {}
       for (const item of roots) {
         const key = normalizeCwd(item.cwd)
         if (key === null || seen[key] === true) continue
+        if (registered !== null && !registered.has(key)) continue
         seen[key] = true
         cwds.push(item.cwd)
       }

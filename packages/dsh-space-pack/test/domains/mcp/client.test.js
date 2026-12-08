@@ -164,6 +164,77 @@ test('工作区清单截断按最近使用取舍，展示仍按路径', async ()
   assert.equal(cwds.includes('C:/w/00'), false)
 })
 
+/** `workspaces` 服务的假快照源。删除工作区只删注册，会话还留着，所以两边的差集才是判据。 */
+function workspaceSource(paths, phase = 'ready') {
+  const snapshot = {
+    items: paths.map((path, index) => ({ workspaceId: 'w' + index, path, title: path })),
+    archivedSessionIds: [],
+    pinnedSessionIds: [],
+    state: phase === 'error' ? 'error' : phase === 'pending' ? 'loading' : 'idle',
+    phase: phase === 'pending' ? 'pending' : 'ready',
+    error: null,
+  }
+  return { getSnapshot: () => snapshot, subscribe: () => () => undefined }
+}
+
+test('已删除的工作区不再出现在清单里', async () => {
+  // 上游删工作区只删注册：目录与 Session 都留着，会话 header 的 cwd 仍进 session.list。
+  // 只看会话列表，工作区页就会一直列着已删的目录。
+  const { listWorkspaceCwds } = loadClient(CLIENT).__internals.mcp
+  const host = {
+    remote: {
+      session: {
+        list: async () => ({
+          ok: true,
+          value: {
+            items: [
+              { sessionId: 's1', cwd: 'C:\\Users\\Daniel', updatedAt: 300 },
+              { sessionId: 's2', cwd: 'C:\\Users\\Daniel\\.dsh', updatedAt: 200 },
+              { sessionId: 's3', cwd: 'D:/work/Alpha', updatedAt: 100 },
+            ],
+          },
+        }),
+      },
+    },
+    workspaces: { list: workspaceSource(['D:/work/Alpha']) },
+  }
+  assert.equal((await listWorkspaceCwds(host)).join(','), 'D:/work/Alpha')
+})
+
+test('取不到 workspaces 服务时按旧行为列全部目录，不清空整页', async () => {
+  const { listWorkspaceCwds } = loadClient(CLIENT).__internals.mcp
+  const items = [{ sessionId: 's1', cwd: 'D:/work/Alpha', updatedAt: 100 }]
+  const host = { remote: { session: { list: async () => ({ ok: true, value: { items } }) } } }
+  assert.equal((await listWorkspaceCwds(host)).join(','), 'D:/work/Alpha')
+  // 服务在、但快照报错时同样降级：宁可多列，也不把绑定过的目录一次性抹掉。
+  const broken = { ...host, workspaces: { list: workspaceSource(['D:/other'], 'error') } }
+  assert.equal((await listWorkspaceCwds(broken)).join(','), 'D:/work/Alpha')
+})
+
+test('快照还没到时就等它到，不拿空快照把清单清空', async () => {
+  const { listWorkspaceCwds } = loadClient(CLIENT).__internals.mcp
+  const items = [
+    { sessionId: 's1', cwd: 'C:/Users/Ann', updatedAt: 200 },
+    { sessionId: 's2', cwd: 'D:/work/Alpha', updatedAt: 100 },
+  ]
+  let snapshot = workspaceSource([], 'pending').getSnapshot()
+  const listeners = new Set()
+  const source = {
+    getSnapshot: () => snapshot,
+    subscribe: (listener) => {
+      listeners.add(listener)
+      // 模拟 follow 流随后吐 baseline。
+      setTimeout(() => {
+        snapshot = workspaceSource(['D:/work/Alpha']).getSnapshot()
+        for (const one of listeners) one()
+      }, 0)
+      return () => listeners.delete(listener)
+    },
+  }
+  const host = { remote: { session: { list: async () => ({ ok: true, value: { items } }) } }, workspaces: { list: source } }
+  assert.equal((await listWorkspaceCwds(host)).join(','), 'D:/work/Alpha')
+})
+
 
 test('渲染面板组件（含 effect 回调）时不引用未声明的标识符', () => {
   // 切分或抽取源码时漏掉一个顶层声明，只有真正渲染才会暴露：`node --check` 不报，

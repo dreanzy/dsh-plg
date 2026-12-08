@@ -26,6 +26,14 @@ const RANK_ORDER = {
     /** 工作区清单上限：会话一多，绑定表会变成一堵墙。 */
     const MAX_WORKSPACES = 30
     /**
+     * 等 `workspaces` 快照到达的上限。
+     *
+     * 面板打开时宿主的 follow 流可能还没吐 baseline（`phase: 'pending'`）。等不到就
+     * 按旧行为列全部目录：多列一个已删工作区是可撤销的观感问题，把整页绑定的目录
+     * 清空会让用户以为配置丢了。
+     */
+    const WORKSPACE_SNAPSHOT_WAIT_MS = 1500
+    /**
      * chip 的容器查询断点与两态交互样式。
      *
      * 宿主输入框底栏 `.row` 声明了 `container-type: inline-size`，并用
@@ -1142,7 +1150,33 @@ const RANK_ORDER = {
           // 取不到就保持 null。
         }
       }
-      return { ctx: ctx, remote: remote }
+      return { ctx: ctx, remote: remote, workspaces: workspacesServiceOf(ctx) }
+    }
+
+    /**
+     * 取宿主的 `workspaces` 服务（`dsh-api-workspace-controller` 注册的那个）。
+     *
+     * 不进 `inject`：声明了它，没有这个服务的宿主就永远不调用 `apply`，整个面板跟着
+     * 消失。Cordis 的 `ctx.get` 明说不要求 inject（「Read a service from the store
+     * without the inject requirement」），取不到返回 undefined。因此这里是可选能力，
+     * 降级方向是「按旧行为多列几个目录」，不是「清空整页」。
+     */
+    function workspacesServiceOf(ctx) {
+      let service = null
+      try {
+        service = (ctx && ctx.workspaces) || null
+      } catch {
+        service = null
+      }
+      if (service === null || !service.list) {
+        try {
+          const found = typeof ctx.get === 'function' ? ctx.get('workspaces') : undefined
+          if (found) service = found
+        } catch {
+          // 取不到就当宿主没有这个服务。
+        }
+      }
+      return service && service.list ? service : null
     }
 
     /**
@@ -1281,11 +1315,87 @@ const RANK_ORDER = {
     }
 
     /**
-     * 已知工作区：从会话列表里取 cwd，排除子代理会话，按路径去重排序。
+     * 仍注册的工作区路径（归一化后）；`null` 表示拿不到权威来源。
+     *
+     * 权威来源是宿主的 `workspaces` 服务。删除工作区只删注册，目录与 Session 都留着
+     * （上游 `dsh-api-workspace-controller` 的 `delete` 注释原文：Delete one
+     * Workspace registration without deleting its directory or Sessions），所以会话列表
+     * 里仍然带着它的 cwd。只看会话列表，工作区页就会把已删的工作区一直列着。
+     *
+     * 返回 `null` 表示拿不到权威来源，调用方据此退回「不过滤」：宿主没有这个服务、
+     * 快照报错、或等不到首帧（见 WORKSPACE_SNAPSHOT_WAIT_MS）。报错不跟着等——
+     * 那种情况不会再来一封「好了」，等满超时只会让面板白白卡住。
+     */
+    async function registeredWorkspacePaths(host) {
+      const service = host && host.workspaces ? host.workspaces : workspacesServiceOf(host && host.ctx)
+      const source = service && service.list ? service.list : null
+      if (source === null) return null
+      const immediate = workspaceSnapshotOf(source)
+      if (!immediate.pending) return immediate.paths
+      if (typeof source.subscribe !== 'function' || typeof setTimeout !== 'function') return null
+      return await new Promise((resolve) => {
+        let settled = false
+        let unsubscribe = () => {}
+        let timer = null
+        const finish = (value) => {
+          if (settled) return
+          settled = true
+          try {
+            unsubscribe()
+          } catch {
+            // 退订失败不影响结论。
+          }
+          if (timer !== null) clearTimeout(timer)
+          resolve(value)
+        }
+        timer = setTimeout(() => finish(null), WORKSPACE_SNAPSHOT_WAIT_MS)
+        try {
+          const off = source.subscribe(() => {
+            const next = workspaceSnapshotOf(source)
+            if (!next.pending) finish(next.paths)
+          })
+          if (typeof off === 'function') unsubscribe = off
+        } catch {
+          finish(null)
+          return
+        }
+        // subscribe 可能同步把快照推到就绪；也可能在订阅前就已经到了。
+        const after = workspaceSnapshotOf(source)
+        if (!after.pending) finish(after.paths)
+      })
+    }
+
+    /**
+     * 一份快照的读法：`{ pending: true }` 表示还没到、值得等；
+     * 否则 `{ pending: false, paths }`，`paths` 为 `null` 说明这个来源没法用。
+     */
+    function workspaceSnapshotOf(source) {
+      let snapshot = null
+      try {
+        snapshot = typeof source.getSnapshot === 'function' ? source.getSnapshot() : null
+      } catch {
+        return { pending: false, paths: null }
+      }
+      if (!snapshot || snapshot.state === 'error') return { pending: false, paths: null }
+      if (snapshot.state !== 'idle' || snapshot.phase !== 'ready') return { pending: true, paths: null }
+      const paths = new Set()
+      for (const item of Array.isArray(snapshot.items) ? snapshot.items : []) {
+        const key = normalizeCwd(item && item.path)
+        if (key !== null) paths.add(key)
+      }
+      return { pending: false, paths: paths }
+    }
+
+    /**
+     * 已知工作区：从会话列表里取 cwd，排除子代理会话，只留仍注册的工作区，按路径去重排序。
      *
      * 截断仍按最近使用取舍：先按 `updatedAt` 倒序取前 MAX_WORKSPACES 条，
      * 展示序只由路径决定。取不到会话时返回空列表——面板仍能编辑 pack，
      * 只是工作区清单读不到，其它页照常。
+     *
+     * 「仍注册」这一步不能省：删掉一个工作区之后，它的 Session 仍在磁盘上，
+     * 于是它的 cwd 每次都会作为一行冒出来（见 `registeredWorkspacePaths`）。
+     * 过滤放在截断之前——留下来的名额该给还在用的目录。
      */
     async function listWorkspaceCwds(host) {
       const session = host && host.remote ? host.remote.session : null
@@ -1297,6 +1407,7 @@ const RANK_ORDER = {
         return []
       }
       if (!result || result.ok !== true) return []
+      const registered = await registeredWorkspacePaths(host)
       const items = result.value && Array.isArray(result.value.items) ? result.value.items : []
       const roots = items.filter(
         (item) => item && typeof item.cwd === 'string' && item.cwd !== '' && item.origin !== 'subagent',
@@ -1307,6 +1418,7 @@ const RANK_ORDER = {
       for (const item of roots) {
         const key = normalizeCwd(item.cwd)
         if (key === null || seen[key] === true) continue
+        if (registered !== null && !registered.has(key)) continue
         seen[key] = true
         cwds.push(item.cwd)
         if (cwds.length >= MAX_WORKSPACES) break

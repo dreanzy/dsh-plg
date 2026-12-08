@@ -119,6 +119,16 @@
 - 判据：确认 `dsh-session/src/types.ts` 的 `SessionHeader.cwd` 仍是 `readonly`，且 `dsh-workspace/src/entity.ts` 的 `attachSession` 仍按 `header.cwd === workspace.path` 校验
 - 退役：宿主提供官方的「会话所属工作区」只读接口，或明确文档化 `header.cwd` 可变
 
+### client-workspaces-snapshot
+
+- 包：`@deepseek-ai/dsh-api-workspace-controller`（浏览器侧注册的服务名是 `workspaces`）
+- 复刻对象：`WorkspaceSnapshot` 的形状与生命周期 —— `list.getSnapshot()` 返回 `{ items: [{ path, ... }], state, phase, error }`，`state === 'idle' && phase === 'ready'` 才算就绪，`state === 'error'` 不会再来一封「好了」。另加两条上游契约：删工作区只删注册，`delete` 的注释原文 `Delete one Workspace registration without deleting its directory or Sessions`；`ctx.get(name)` 不要求 `inject`（`@deepseek-ai/cordis` 的 `reflect.ts`：Read a service from the store without the inject requirement）
+- 位置：`scripts/client-shared/panel-base.js`（`workspacesServiceOf` / `workspaceSnapshotOf` / `registeredWorkspacePaths`），model 域的 `listWorkspaces` 复用同一份
+- 起始版本：0.2.2-rc.5
+- 为什么：浏览器半边是单文件、不能引服务端模块，也没有类型包可引，只能按字段名现读形状。名字或取值一改，读到的就是 `undefined`，过滤静默关掉——表现正是修好之前的样子（已删工作区又冒出来），不报错。之所以不 `inject` 它：声明了它，没有这个服务的宿主上 `apply` 永不调用，整个面板跟着消失，比多列几个目录严重得多
+- 判据：比对 `dsh-api-workspace-controller/lib/types/client/model.d.ts` 的 `WorkspaceSnapshot` 仍有 `items` / `state` / `phase`，`items[]` 仍有 `path`，`phase` 取值仍是 `'pending' | 'ready'`；比对 `dsh-cordis` 的 `ctx.get` 仍标注不要求 inject
+- 退役：宿主在 `@deepseek-ai/dsh-api-workspace-controller/client` 导出可运行时校验的快照读取物，或提供「按已注册工作区过滤会话 cwd」的现成接口
+
 ### lsp-session-header-fields
 
 - 包：`@deepseek-ai/dsh-agent`
