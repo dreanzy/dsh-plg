@@ -120,15 +120,17 @@ test('四档默认名是Scout / Quick / Deep / Heavy', () => {
   }
 })
 
-test('内置编排段含判据、切轨道、并行、检查点与收尾验收', () => {
-  assert.match(BUILTIN_PROMPT.delegation, /Delegate only when both hold/)
+test('内置编排段含自检、收益判据、切轨道、检查点与收尾验收', () => {
+  assert.match(BUILTIN_PROMPT.delegation, /Before reading any file, decide once whether to offload/)
+  assert.match(BUILTIN_PROMPT.delegation, /Offload to keep the main thread clean/)
   assert.match(BUILTIN_PROMPT.delegation, /Plan before delegating/)
-  assert.match(BUILTIN_PROMPT.delegation, /keep working while they run/)
   assert.match(BUILTIN_PROMPT.delegation, /a checkpoint path/)
-  assert.match(BUILTIN_PROMPT.delegation, /must stand alone/)
+  assert.match(BUILTIN_PROMPT.delegation, /must stand alone both ways/)
   assert.match(BUILTIN_PROMPT.delegation, /a missed scope or an out-of-bounds change is a defect/)
   assert.match(BUILTIN_PROMPT.delegation, /survives two fixes you verified yourself escalates to tier4/)
   assert.match(BUILTIN_PROMPT.delegation, /state in the prompt what you already tried and ruled out/)
+  // ADR-0012：许可条件式判据（「仅当两条都成立」）让模型默认不派，已被收益式判据取代。
+  assert.doesNotMatch(BUILTIN_PROMPT.delegation, /only when both hold/)
 })
 
 test('四档判据按判断力分级，不按文件数或阅读量', () => {

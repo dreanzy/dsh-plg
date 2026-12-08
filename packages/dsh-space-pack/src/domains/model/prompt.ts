@@ -89,19 +89,21 @@ const TIER_SLOT = '\n\n'
 /**
  * 内置编排段：派不派 → 派给谁 → 怎么派 → 怎么收。
  *
+ * 判据用收益句式（隔离值不值），不用许可句式（「仅当…才派」）：后者等于默认不派。见 ADR-0027。
+ *
  * 用英文，与宿主其余内置提示词一致：系统提示词是给模型读的，不随界面语言变。
  * 措辞可压缩，含义不可改；不含任何 provider / model 名（测试会断言）。
  */
 const DELEGATION = [
-  'Delegate only when both hold: the process produces material this conversation never needs, and the result compresses into one quotable paragraph.',
+  'Before reading any file, decide once whether to offload this task.',
+  'Offload to keep the main thread clean: the work is multi-step, its intermediate output is large, and you only need the conclusion. A cheaper tier is a second reason.',
   'Plan before delegating: order by the dependency graph and scope by write ownership.',
-  'Start independent delegations together in one message, keep working while they run, and list the dispatched tracks at the end.',
   'Always delegate through subagent_tier and pick the tier by task difficulty; never guess a model yourself:',
   '',
   'When unsure, take the higher tier; security or data migration goes straight to tier4; a cause that survives two fixes you verified yourself escalates to tier4; a reading-only task with no synthesis stays tier1.',
   'Use subagent_fork only when the task needs this conversation\'s context; independent tasks must not use it.',
   'Give every delegation a checkpoint path; the child appends confirmed facts with file:line, ruled-out hypotheses, and the current blocker when a conclusion lands or past ~15 tool calls. Cap a single delegation at about 40 tool calls; past that, return what you have and let the parent decide whether to continue.',
-  'A returned result must stand alone: conclusion, evidence locations, what was not done, what is still uncertain.',
+  'A delegation must stand alone both ways: every input in the prompt, and a returned result naming the conclusion, the evidence locations, what was not done, and what is still uncertain.',
   'When delegating tier4, state in the prompt what you already tried and ruled out.',
   'Before finishing, check every delegation package item by item; a missed scope or an out-of-bounds change is a defect.',
 ].join('\n')
