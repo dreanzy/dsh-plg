@@ -14,6 +14,8 @@
 - [dsh-tui-opencode-usage](./packages/dsh-tui-opencode-usage/GLOSSARY.md): 在 dsh-tui 底栏常显 opencode-go 订阅用量的终端插件领域词汇（底栏字段、字段槽、用量窗口、峰谷档）
 - [dsh-tui-web-gate](./packages/dsh-tui-web-gate/GLOSSARY.md): 在 dsh-tui 里按需打开本进程 Web GUI 的领域词汇（Web GUI 门、本进程 Web GUI、登录 URL、按需打开、宿主终端、宿主浏览器块、浏览器块通道、终端内打开、失败退化）
 
+- [dsh-attachment-gc](./packages/dsh-attachment-gc/GLOSSARY.md): 把无人引用的附件对象搬进 `~/.dsh-cleanup` 并按天数回收的领域词汇（孤儿附件、引用、仅提及、清理天数、删除天数、提醒天数、清理批次、安全垫）
+
 ## Relationships
 
 - 域级术语依赖全局术语定义的外部契约（bundle、entry、patch、profile），不重新定义。

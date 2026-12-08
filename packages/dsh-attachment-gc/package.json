@@ -1,0 +1,69 @@
+{
+  "name": "@dreanzy/dsh-attachment-gc",
+  "version": "0.1.0",
+  "private": true,
+  "description": "把无人引用的孤儿附件搬进 ~/.dsh-cleanup 并按天数回收，/agc 命令驱动，GUI 与 TUI 双面提醒。",
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "attachment",
+    "cleanup",
+    "command"
+  ],
+  "license": "MIT",
+  "author": "dreanzy <dreanzy@outlook.com>",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/dreanzy/dsh-plg.git",
+    "directory": "packages/dsh-attachment-gc"
+  },
+  "bugs": {
+    "url": "https://github.com/dreanzy/dsh-plg/issues"
+  },
+  "type": "module",
+  "main": "./lib/index.js",
+  "exports": {
+    ".": {
+      "types": "./lib/index.d.ts",
+      "import": "./lib/index.js"
+    },
+    "./client": "./client/client.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib",
+    "client/client.js",
+    "cordis.patch.yml"
+  ],
+  "sideEffects": false,
+  "engines": {
+    "node": ">=22"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-connection",
+        "@deepseek-ai/dsh-client-ui-layout"
+      ]
+    }
+  },
+  "dependencies": {
+    "@deepseek-ai/dsh-atomic-write": "^0.2.0-rc.2 || ^0.2.1-0 || ^0.2.2-rc.0",
+    "@deepseek-ai/dsh-home-paths": "^0.2.0-rc.2 || ^0.2.1-0 || ^0.2.2-rc.0"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "build:client": "node ../../scripts/build-client.mjs dsh-attachment-gc",
+    "test": "tsc -p tsconfig.json && node ../../scripts/build-client.mjs dsh-attachment-gc && node --test --test-isolation=none test/",
+    "prepare": "tsc -p tsconfig.json"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.0.0"
+  }
+}

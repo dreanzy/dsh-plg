@@ -1,0 +1,7 @@
+# 孤儿附件清理：/agc 现读现搬，启动时按提醒天数提示一次。
+# 不碰宿主的 attachment-local 包，只把自己的清理记录与设置放在 ~/.dsh-cleanup。
+- insert:
+    - id: attachment-gc
+      name: '@dreanzy/dsh-attachment-gc'
+      inject: [commands]
+      config: {}
