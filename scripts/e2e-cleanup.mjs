@@ -4,12 +4,12 @@
  *
  * 单测覆盖了判定、搬移与命令解析，但测不到装配后的三件事：
  * 1. 包被装进 profile 后，`apply` 在真实 cordis 上不抛。
- * 2. `/api/attachment-gc/reminder` 这条路由真的注册到了宿主 `connection.fetch`。
+ * 2. `/api/attachment-cleanup/reminder` 这条路由真的注册到了宿主 `connection.fetch`。
  * 3. 客户端入口进了 `__DSH_BOOT__`（manifest 的 `dsh.client` 生效）。
  *
  * 自己建 profile、装包、起服务、打路由、清理。不碰 `~/.dsh` 与 `~/.dsh-cleanup`。
  *
- * 用法：node scripts/e2e-agc.mjs
+ * 用法：node scripts/e2e-cleanup.mjs
  */
 
 import { spawn } from 'node:child_process'
@@ -19,11 +19,11 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
-const BASE = join(ROOT, '.tmp', 'e2e-agc')
+const BASE = join(ROOT, '.tmp', 'e2e-ac')
 const HOME = join(BASE, 'home')
 const CLEANUP = join(BASE, 'cleanup')
 const WORKSPACE = join(BASE, 'workspace')
-const PROFILE = 'agc-verify'
+const PROFILE = 'ac-verify'
 /** 3300 被主 e2e 占着；3139–3238 与 3307–3406 是 Windows 保留段。 */
 const PORT = 3301
 
@@ -145,7 +145,7 @@ async function main() {
   const created = await run('dsh', [PROFILE, '--from-default-profile', 'web', '--dump-config'])
   if (created.code !== 0) throw new Error('建 profile 失败：' + created.stderr.slice(-800))
 
-  const installed = await run('dsh', ['plugin', '--profile', PROFILE, 'add', 'link:' + join(ROOT, 'packages', 'dsh-attachment-gc')])
+  const installed = await run('dsh', ['plugin', '--profile', PROFILE, 'add', 'link:' + join(ROOT, 'packages', 'dsh-attachment-cleanup')])
   if (installed.code !== 0) throw new Error('装包失败：' + installed.stderr.slice(-800))
 
   const serverLog = join(BASE, 'server.log')
@@ -183,22 +183,22 @@ async function main() {
     {
       const page = await fetch(`http://127.0.0.1:${PORT}/`, { headers: cookie === '' ? {} : { cookie } })
       const html = await page.text()
-      check('boot 图里有附件清理客户端', html.includes('dsh-attachment-gc'), html.length)
+      check('boot 图里有附件清理客户端', html.includes('dsh-attachment-cleanup'), html.length)
     }
 
     // 第一次问：从未清理过，必然到期。
-    const first = await post('/api/attachment-gc/reminder', {})
+    const first = await post('/api/attachment-cleanup/reminder', {})
     check('提醒路由 HTTP 200', first.status === 200, first.status)
     check('信封 ok', first.json.ok === true, JSON.stringify(first.json).slice(0, 200))
     const value = first.json.value ?? {}
     check('首次提醒 remind=true', value.remind === true, value.remind)
     check('默认清理天数 30', value.cleanDays === 30, value.cleanDays)
-    check('默认提醒天数 30', value.remindDays === 30, value.remindDays)
+    check('默认提醒开关开着', value.remindEnabled === true, value.remindEnabled)
     check('上次清理为 null', value.lastCleanupAt === null, value.lastCleanupAt)
     check('文案里有清理', typeof value.text === 'string' && value.text.includes('清理'), value.text)
 
     // 第二次问：同一天不再弹。
-    const second = await post('/api/attachment-gc/reminder', {})
+    const second = await post('/api/attachment-cleanup/reminder', {})
     check('同日第二次 remind=false', second.json.value?.remind === false, second.json.value?.remind)
 
     // 记账落在隔离的 DSH_CLEANUP_ROOT 里，且没有碰真实目录。
@@ -216,7 +216,7 @@ async function main() {
 
     // 命令确实注册进了宿主（通过会话无关的 commands 面：boot 图里的命令清单不查，
     // 直接验服务端没崩即可——命令 handler 由单测覆盖）。
-    check('服务端日志没有 attachment-gc 警告', !/attachment-gc:.*(失败|未注册)/u.test(await readFile(serverLog, 'utf8')), 'server.log')
+    check('服务端日志没有 attachment-cleanup 警告', !/attachment-cleanup:.*(失败|未注册)/u.test(await readFile(serverLog, 'utf8')), 'server.log')
   } finally {
     await killTree(server)
     try {

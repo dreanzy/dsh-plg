@@ -14,13 +14,15 @@ import { reminderOf } from './command.js'
 import { readSettings, writeSettings, type Paths } from './settings.js'
 
 /** 宿主按完整 pathname 匹配，`/api` 前缀不能省。 */
-export const ROUTE = '/api/attachment-gc/reminder'
+export const ROUTE = '/api/attachment-cleanup/reminder'
 
 export interface ReminderValue {
+  /** 这一次该不该弹：到期、开关开着、今天还没弹过。 */
   readonly remind: boolean
   readonly days: number | null
   readonly cleanDays: number
-  readonly remindDays: number
+  /** 提醒开关本身的状态，与「这次弹不弹」区分开。 */
+  readonly remindEnabled: boolean
   readonly lastCleanupAt: string | null
   readonly text: string
 }
@@ -56,7 +58,7 @@ export async function reminderValue(paths: Paths, now: Date): Promise<Envelope> 
       remind: needsPrompt,
       days: reminder.days,
       cleanDays: settings.cleanDays,
-      remindDays: settings.remindDays,
+      remindEnabled: settings.remind,
       lastCleanupAt: settings.lastCleanupAt,
       text: reminder.text,
     },

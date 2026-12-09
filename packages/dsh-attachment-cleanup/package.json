@@ -1,8 +1,8 @@
 {
-  "name": "@dreanzy/dsh-attachment-gc",
-  "version": "0.1.0",
+  "name": "@dreanzy/dsh-attachment-cleanup",
+  "version": "0.2.0",
   "private": true,
-  "description": "把无人引用的孤儿附件搬进 ~/.dsh-cleanup 并按天数回收，/agc 命令驱动，GUI 与 TUI 双面提醒。",
+  "description": "把无人引用的孤儿附件搬进 ~/.dsh-cleanup 并按天数回收，/att-cleanup 命令驱动，GUI 与 TUI 双面提醒。",
   "keywords": [
     "dsh",
     "dsh-plugin",
@@ -15,7 +15,7 @@
   "repository": {
     "type": "git",
     "url": "git+https://github.com/dreanzy/dsh-plg.git",
-    "directory": "packages/dsh-attachment-gc"
+    "directory": "packages/dsh-attachment-cleanup"
   },
   "bugs": {
     "url": "https://github.com/dreanzy/dsh-plg/issues"
@@ -58,8 +58,8 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "build:client": "node ../../scripts/build-client.mjs dsh-attachment-gc",
-    "test": "tsc -p tsconfig.json && node ../../scripts/build-client.mjs dsh-attachment-gc && node --test --test-isolation=none test/",
+    "build:client": "node ../../scripts/build-client.mjs dsh-attachment-cleanup",
+    "test": "tsc -p tsconfig.json && node ../../scripts/build-client.mjs dsh-attachment-cleanup && node --test --test-isolation=none test/",
     "prepare": "tsc -p tsconfig.json"
   },
   "devDependencies": {

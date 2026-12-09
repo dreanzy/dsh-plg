@@ -2,7 +2,7 @@
  * 孤儿附件清理的浏览器半边：右下角一张提醒卡片。
  *
  * 只做三件事：挂上 `shell.overlay` 的一个槽位、挂载后问一次服务端「今天要不要提醒」、
- * 要提醒就画一张可关闭的卡片。其余一概不管——`/agc` 命令与真正的清理都在服务端。
+ * 要提醒就画一张可关闭的卡片。其余一概不管——`/att-cleanup` 命令与真正的清理都在服务端。
  *
  * 拼接位置：本文件在 `window.__ModuleLoader__.load` 的 factory 末尾，共享层的
  * `S` / `T` / `Button` / `post` 都已在作用域里。
@@ -10,11 +10,11 @@
 
 /** 挂载点、槽位 id 与排序。宿主按 id 去重、按 order 排，三样都是对外契约。 */
 const TOAST_SLOT = 'shell.overlay'
-const TOAST_ID = 'attachment-gc-reminder'
+const TOAST_ID = 'attachment-cleanup-reminder'
 const TOAST_ORDER = 60
 
 /** 服务端契约：POST 空对象，结论一律在信封里（`{ ok, value }` / `{ ok: false, error }`）。 */
-const TOAST_PATH = '/api/attachment-gc/reminder'
+const TOAST_PATH = '/api/attachment-cleanup/reminder'
 
 /**
  * 服务端给的值 → 卡片要显示的东西；不该提醒时返回 null。
@@ -49,7 +49,7 @@ function ReminderCard(props) {
     h(
       'div',
       { style: S.toastFoot },
-      h('span', { key: 'hint', style: S.toastHint }, '输入 /agc 查看'),
+      h('span', { key: 'hint', style: S.toastHint }, '输入 /att-cleanup 查看'),
       h(Button, { variant: 'quiet', onClick: props.onDismiss, title: '关闭提醒' }, '知道了'),
     ),
     /*
@@ -61,7 +61,7 @@ function ReminderCard(props) {
       {
         type: 'button',
         key: 'close',
-        className: 'dsh-attachment-gc-chip',
+        className: 'dsh-attachment-cleanup-chip',
         // 尺寸内联、颜色留在类里：内联写 background / color 会压掉 CHIP_CSS 的 :hover（红线 7）。
         style: { ...S.chip, position: 'absolute', top: '6px', right: '6px', height: '22px', padding: '0 6px' },
         title: '关闭提醒',
@@ -110,7 +110,7 @@ function ReminderToast() {
 /** 只 `console.error`，绝不外抛：这里的失败不该把整个桌面端拖下去。 */
 function reportFailure(what, error) {
   try {
-    console.error('[attachment-gc] ' + what + '：', error)
+    console.error('[attachment-cleanup] ' + what + '：', error)
   } catch {
     // console 也不可用时无计可施。
   }

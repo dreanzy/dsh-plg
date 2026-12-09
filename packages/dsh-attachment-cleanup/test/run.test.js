@@ -12,7 +12,7 @@ const NOW = new Date(2026, 11, 8, 12, 0, 0)
 
 async function scratch() {
   await mkdir(join(ROOT, '.tmp'), { recursive: true })
-  const dir = await mkdtemp(join(ROOT, '.tmp', 'agc-run-'))
+  const dir = await mkdtemp(join(ROOT, '.tmp', 'ac-run-'))
   const home = join(dir, 'home')
   const root = join(dir, 'cleanup')
   await mkdir(home, { recursive: true })
@@ -99,7 +99,7 @@ test('renderStatus: 读到上次结果并显示', async () => {
   }
 })
 
-test('startCleanup: 结果顶到底栏，8 秒后再交回', async () => {
+test('startCleanup: 先出进度，再把结果顶到同一格', async () => {
   const env = await scratch()
   try {
     const calls = []
@@ -107,10 +107,14 @@ test('startCleanup: 结果顶到底栏，8 秒后再交回', async () => {
     startCleanup({ paths: env.paths, scope: () => scope, now: NOW })
     await waitForRun(env.paths)
     await new Promise((r) => setTimeout(r, 50))
-    const flash = calls.find((call) => typeof call.text === 'string' && call.text.startsWith('附件 '))
+    // 扫描一开始就该有 0%，不必等第一批文件读完
+    const first = calls[0]
+    assert.equal(first.key, 'attachment-cleanup')
+    assert.equal(first.text, '附件 扫描 0%')
+    // 结果顶在同一格上，10 秒后由 refreshStatus 交回
+    const flash = calls.find((call) => call.text === '附件 无孤儿')
     assert.ok(flash !== undefined, '应该往底栏写过一次结果')
-    assert.equal(flash.key, 'attachment-gc')
-    assert.equal(flash.text, '附件 无孤儿')
+    assert.equal(flash.key, 'attachment-cleanup')
     assert.equal(flash.options.tone, 'dim')
     assert.match(flash.options.detail, /用时/)
   } finally {

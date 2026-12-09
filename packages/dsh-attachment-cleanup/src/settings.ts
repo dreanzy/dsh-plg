@@ -1,7 +1,7 @@
 /**
  * 设置与路径：`~/.dsh-cleanup/settings.json`。
  *
- * 设置与清理批次目录放在同一处是刻意的——它们是同一件事的两面（三个天数、上次
+ * 设置与清理批次目录放在同一处是刻意的——它们是同一件事的两面（两个天数、提醒开关、上次
  * 清理日、上次提醒日），而这个目录本来就是插件唯一的写入目标。代价写进了 ADR-0028：
  * 删掉 `~/.dsh-cleanup` 等于把设置一起删掉，回到默认值。
  *
@@ -18,18 +18,18 @@ import { parseDay } from './days.js'
 /** 落盘格式版本；读到不认识的值按当前版本解析并 warning。 */
 export const SETTINGS_VERSION = 1
 
-/** 默认清理天数、销毁天数、提醒天数：30 / 30 / 30。 */
+/** 默认清理天数与销毁天数：30 / 30。提醒是开关，默认开。 */
 export const DEFAULT_DAYS = 30
 
-/** 自动清理已取消（见 ADR-0028），提醒默认开。 */
+/** 自动清理已取消（见 ADR-0028），提醒默认开（见 ADR-0029）。 */
 export interface Settings {
   readonly version: number
   /** 对象 mtime 距今天数严格大于它才算孤儿（`> 0` 即今天以外）。 */
   readonly cleanDays: number
   /** 清理批次目录的日期距今天数严格大于它才删。 */
   readonly destroyDays: number
-  /** 上次清理距今天数大于等于它时提醒；0 关闭提醒。 */
-  readonly remindDays: number
+  /** 提醒开关；间隔复用 `cleanDays`，不再单独配天数。 */
+  readonly remind: boolean
   /** 上次真正跑完清理的本地日期 `YYYY-MM-DD`；从未清理为 null。 */
   readonly lastCleanupAt: string | null
   /** 上次弹出过提醒的本地日期；同一天不重复弹。 */
@@ -40,7 +40,7 @@ export const DEFAULT_SETTINGS: Settings = {
   version: SETTINGS_VERSION,
   cleanDays: DEFAULT_DAYS,
   destroyDays: DEFAULT_DAYS,
-  remindDays: DEFAULT_DAYS,
+  remind: true,
   lastCleanupAt: null,
   lastPromptAt: null,
 }
@@ -83,6 +83,15 @@ function readDays(value: unknown, fallback: number, label: string, warnings: str
   return value
 }
 
+function readBoolean(value: unknown, fallback: boolean, label: string, warnings: string[]): boolean {
+  if (value === undefined) return fallback
+  if (typeof value !== 'boolean') {
+    warnings.push(`${label} 不是布尔值，按默认「${fallback ? '开' : '关'}」处理`)
+    return fallback
+  }
+  return value
+}
+
 function readDayOrNull(value: unknown, label: string, warnings: string[]): string | null {
   if (value === undefined || value === null) return null
   if (typeof value !== 'string' || parseDay(value) === null) {
@@ -112,7 +121,7 @@ export function parseSettings(text: string): { settings: Settings; warnings: str
       version: SETTINGS_VERSION,
       cleanDays: readDays(record['cleanDays'], DEFAULT_DAYS, '清理天数', warnings),
       destroyDays: readDays(record['destroyDays'], DEFAULT_DAYS, '销毁天数', warnings),
-      remindDays: readDays(record['remindDays'], DEFAULT_DAYS, '提醒天数', warnings),
+      remind: readBoolean(record['remind'], true, '提醒开关', warnings),
       lastCleanupAt: readDayOrNull(record['lastCleanupAt'], '上次清理日', warnings),
       lastPromptAt: readDayOrNull(record['lastPromptAt'], '上次提醒日', warnings),
     },
@@ -125,7 +134,7 @@ export function serializeSettings(settings: Settings): string {
     version: SETTINGS_VERSION,
     cleanDays: settings.cleanDays,
     destroyDays: settings.destroyDays,
-    remindDays: settings.remindDays,
+    remind: settings.remind,
     lastCleanupAt: settings.lastCleanupAt,
     lastPromptAt: settings.lastPromptAt,
   }, null, 2) + '\n'

@@ -1,5 +1,5 @@
 /**
- * `/agc` 的输入解析与渲染。
+ * `/att-cleanup` 的输入解析与渲染。
  *
  * 四种输入，没有旗标：无参看状态、`now` 清一次、`set` 改天数、其余打用法。
  * 解析与执行分开，测试才能只验字符串不进文件系统。
@@ -13,23 +13,29 @@ import { readSettings, writeSettings, type Paths, type Settings } from './settin
 /** 命令回执：UI 直接渲染 text。 */
 export type Outcome = { readonly kind: 'success'; readonly text: string } | { readonly kind: 'error'; readonly text: string }
 
+export type SetKey = 'clean' | 'destroy' | 'remind'
+
 export type Parsed =
   | { readonly op: 'status' }
   | { readonly op: 'run' }
-  | { readonly op: 'set'; readonly days: readonly number[] }
+  | { readonly op: 'set'; readonly key: SetKey; readonly value: number | boolean }
   | { readonly op: 'help' }
   | { readonly op: 'bad'; readonly message: string }
 
 /** 用法文本；坏输入与 `help` 共用。 */
 export const USAGE = [
   '用法：',
-  '/agc                    看设置、上次清理与清理目录',
-  '/agc now                清理一次：扫描 → 搬孤儿 → 删超期批次',
-  '/agc set 30             只改清理天数',
-  '/agc set 30 30 3        清理 / 销毁 / 提醒天数（提醒填 0 关闭）',
+  '/att-cleanup                     看设置、上次清理与清理目录',
+  '/att-cleanup now                 清理一次：扫描 → 搬孤儿 → 删超期批次',
+  '/att-cleanup set clean 7         清理天数：对象超过它才算孤儿',
+  '/att-cleanup set destroy 30      销毁天数：批次超过它才整批销毁',
+  '/att-cleanup set remind on|off   提醒开关（间隔 = 清理天数）',
 ].join('\n')
 
-/** 解析 `/agc` 后面的原始输入。 */
+/** 三个设置项的显示名。 */
+const KEY_LABEL: Record<SetKey, string> = { clean: '清理天数', destroy: '销毁天数', remind: '提醒开关' }
+
+/** 解析 `/att-cleanup` 后面的原始输入。 */
 export function parseInput(raw: string): Parsed {
   const parts = raw.trim().split(/\s+/u).filter((part) => part !== '')
   if (parts.length === 0) return { op: 'status' }
@@ -40,20 +46,27 @@ export function parseInput(raw: string): Parsed {
   if (head === 'status') {
     return parts.length === 1 ? { op: 'status' } : { op: 'bad', message: 'status 不接受参数' }
   }
-  if (head === 'set') {
-    const rest = parts.slice(1)
-    if (rest.length === 0) return { op: 'bad', message: 'set 至少给一个天数' }
-    if (rest.length > 3) return { op: 'bad', message: 'set 最多三个天数：清理 销毁 提醒' }
-    const days: number[] = []
-    for (const token of rest) {
-      if (!/^\d+$/u.test(token)) return { op: 'bad', message: `不是非负整数：${token}` }
-      const value = Number(token)
-      if (!Number.isSafeInteger(value)) return { op: 'bad', message: `数值过大：${token}` }
-      days.push(value)
-    }
-    return { op: 'set', days }
+  if (head !== 'set') return { op: 'help' }
+
+  const key = parts[1]?.toLowerCase()
+  if (key === undefined) return { op: 'bad', message: 'set 要给设置项：clean / destroy / remind' }
+  if (key !== 'clean' && key !== 'destroy' && key !== 'remind') {
+    return { op: 'bad', message: `未知设置项：${key}（只有 clean / destroy / remind）` }
   }
-  return { op: 'help' }
+  const token = parts[2]
+  if (token === undefined) return { op: 'bad', message: `set ${key} 要给值` }
+  if (parts.length > 3) return { op: 'bad', message: '一次只设一项' }
+
+  if (key === 'remind') {
+    const lower = token.toLowerCase()
+    if (lower === 'on' || lower === 'true' || lower === '1') return { op: 'set', key, value: true }
+    if (lower === 'off' || lower === 'false' || lower === '0') return { op: 'set', key, value: false }
+    return { op: 'bad', message: `remind 只接受 on / off，收到：${token}` }
+  }
+  if (!/^\d+$/u.test(token)) return { op: 'bad', message: `不是非负整数：${token}` }
+  const value = Number(token)
+  if (!Number.isSafeInteger(value)) return { op: 'bad', message: `数值过大：${token}` }
+  return { op: 'set', key, value }
 }
 
 function mb(bytes: number): string {
@@ -73,21 +86,33 @@ function ago(day: string | null, today: string): string {
 }
 
 function settingsLine(settings: Settings): string {
-  const remind = settings.remindDays === 0 ? '提醒关闭' : `提醒 ${String(settings.remindDays)} 天`
+  const remind = settings.remind ? '提醒 开' : '提醒 关'
   return `清理 ${String(settings.cleanDays)} 天 · 销毁 ${String(settings.destroyDays)} 天 · ${remind}`
 }
 
-/** 提醒判定：`remindDays === 0` 关闭；从未清理过视为已到期。 */
+/** 距上次清理多少天；没有记录返回 null。 */
+function daysSinceCleanup(settings: Settings, today: string): number | null {
+  return settings.lastCleanupAt === null ? null : dayDiff(today, settings.lastCleanupAt)
+}
+
+/**
+ * 提醒判定。间隔复用**清理天数**，不再单独配天数：
+ * - 开关关 → 不提醒，行里注明「提醒已关闭」
+ * - 清理天数 0 → 不提醒（0 天等于没有间隔可言）
+ * - 从未清理 → 视为已到期
+ */
 export function reminderOf(settings: Settings, today: string): { due: boolean; days: number | null; text: string } {
-  if (settings.remindDays === 0) return { due: false, days: null, text: '提醒已关闭' }
-  if (settings.lastCleanupAt === null) {
-    return { due: true, days: null, text: `附件清理：还没有清理记录（提醒阈值 ${String(settings.remindDays)} 天）` }
+  const days = daysSinceCleanup(settings, today)
+  const distance = days === null ? '还没有清理记录' : `${String(days)} 天未清理`
+  if (!settings.remind) return { due: false, days, text: `附件清理：${distance} · 提醒已关闭` }
+  if (settings.cleanDays === 0) return { due: false, days, text: '附件清理：提醒不生效（清理天数为 0）' }
+  if (days === null) {
+    return { due: true, days, text: `附件清理：还没有清理记录（阈值 ${String(settings.cleanDays)} 天）` }
   }
-  const days = dayDiff(today, settings.lastCleanupAt)
-  if (days >= settings.remindDays) {
-    return { due: true, days, text: `附件清理：已 ${String(days)} 天未清理（提醒阈值 ${String(settings.remindDays)} 天）` }
+  if (days >= settings.cleanDays) {
+    return { due: true, days, text: `附件清理：已 ${String(days)} 天未清理（阈值 ${String(settings.cleanDays)} 天）` }
   }
-  return { due: false, days, text: `附件清理：${String(days)} 天前清理过（提醒阈值 ${String(settings.remindDays)} 天）` }
+  return { due: false, days, text: `附件清理：${String(days)} 天未清理（阈值 ${String(settings.cleanDays)} 天）` }
 }
 
 /** 状态：只读设置与目录名，不扫描。`notes` 是装配期的诊断行（例如补全树注册结果）。 */
@@ -116,7 +141,7 @@ export async function renderStatus(paths: Paths, now: Date, notes: readonly stri
     const newest = batches[batches.length - 1] as { name: string; age: number }
     lines.push(`清理目录：${String(batches.length)} 个（最早 ${oldest.name}，最新 ${newest.name}）`)
     if (expired.length > 0) {
-      lines.push(`  其中超期 ${String(expired.length)} 个，下次 /agc now 会整批销毁`)
+      lines.push(`  其中超期 ${String(expired.length)} 个，下次 /att-cleanup now 会整批销毁`)
     }
   }
   if (stale.length > 0) {
@@ -180,21 +205,25 @@ export async function runCleanup(paths: Paths, settings: Settings, now: Date, si
   return { kind: 'success', text: renderApply(plan, settings, result) }
 }
 
-/** 改天数：按位置覆盖，写后立即回报当前值。 */
-export async function setDays(paths: Paths, current: Settings, days: readonly number[]): Promise<Outcome> {
-  const next: Settings = {
-    ...current,
-    cleanDays: days[0] ?? current.cleanDays,
-    destroyDays: days[1] ?? current.destroyDays,
-    remindDays: days[2] ?? current.remindDays,
-  }
+/** 改一项设置；写后立即回报当前值。 */
+export async function setOption(
+  paths: Paths,
+  current: Settings,
+  key: SetKey,
+  value: number | boolean,
+): Promise<Outcome> {
+  const patch: Partial<Settings> =
+    key === 'clean' ? { cleanDays: value as number }
+      : key === 'destroy' ? { destroyDays: value as number }
+        : { remind: value as boolean }
+  const next: Settings = { ...current, ...patch }
   try {
     await writeSettings(paths.settings, next)
   } catch (error) {
     return { kind: 'error', text: `写设置失败：${String(error)}` }
   }
-  const lines = [`已设置：${settingsLine(next)}`]
-  if (next.remindDays === 0) lines.push('提醒已关闭')
-  if (next.cleanDays === 0) lines.push('清理天数 0：今天以前的对象全部算超期')
+  const lines = [`已设置 ${KEY_LABEL[key]}`, settingsLine(next)]
+  if (!next.remind) lines.push('提醒已关闭')
+  if (next.cleanDays === 0) lines.push('清理天数 0：今天以前的对象全部算超期，提醒不生效')
   return { kind: 'success', text: lines.join('\n') }
 }

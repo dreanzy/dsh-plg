@@ -1,5 +1,5 @@
 /**
- * DST 的 `/agc` 子命令补全树。
+ * DST 的 `/att-cleanup` 子命令补全树。
  *
  * 两层：`now` / `set` / `status`，`set` 下挂常用清理天数。第二层只补**一个数**——
  * 「set 7 30 3」三个数靠手打，DST 的补全只能插入一个 token。
@@ -12,7 +12,7 @@
  *
  * 注册必须在活的激活上下文里做（DST 用 AsyncLocalStorage 认激活期），所以 apply
  * 期先试一次；拿不到就挂 inject 兜底，在依赖就绪的回调里再试。全都失败也不抛——
- * 原因留给 `/agc` 输出末尾那行，那是这条链路唯一的出口。
+ * 原因留给 `/att-cleanup` 输出末尾那行，那是这条链路唯一的出口。
  */
 
 import { readSettings, type Paths } from './settings.js'
@@ -34,7 +34,7 @@ interface TreeService {
   }): () => void
 }
 
-/** 注册结果：`status()` 给 `/agc` 回执看，是排查这条链路唯一的出口。 */
+/** 注册结果：`status()` 给 `/att-cleanup` 回执看，是排查这条链路唯一的出口。 */
 export interface TreeRegistration {
   /** 晚注册也能拿到：调用方在释放时求值，而不是此刻快照。 */
   dispose(): (() => void) | null
@@ -65,7 +65,7 @@ function methodsOf(value: object): string {
   return names.slice(0, 12).join(',')
 }
 
-/** 注册 `/agc` 的补全树；拿不到服务时不留候选，但把原因留在 `status()` 里。 */
+/** 注册 `/att-cleanup` 的补全树；拿不到服务时不留候选，但把原因留在 `status()` 里。 */
 export function registerCommandTrees(ctx: TreeScope, paths: Paths): TreeRegistration {
   let state = ''
   let dispose: (() => void) | null = null
@@ -73,21 +73,37 @@ export function registerCommandTrees(ctx: TreeScope, paths: Paths): TreeRegistra
   const children = (path: readonly string[]): readonly CompletionNode[] => {
     if (path.length <= 1) {
       const { settings } = readSettings(paths.settings)
-      const now = `清理 ${String(settings.cleanDays)} · 销毁 ${String(settings.destroyDays)} · 提醒 ${String(settings.remindDays)}`
+      const now = `清理 ${String(settings.cleanDays)} 天 · 销毁 ${String(settings.destroyDays)} 天 · 提醒 ${settings.remind ? '开' : '关'}`
       return [
         { name: 'now', description: '清理一次：扫描 → 搬孤儿 → 删超期批次' },
         { name: 'set', description: now },
-        { name: 'status', description: '看设置与上次清理（无参 /agc 同效）' },
+        { name: 'status', description: '看设置与上次清理（无参 /att-cleanup 同效）' },
+      ]
+    }
+    if ((path[1] as string) !== 'set') return []
+    const { settings } = readSettings(paths.settings)
+    if (path.length === 2) {
+      return [
+        { name: 'clean', description: `清理天数（当前 ${String(settings.cleanDays)}）` },
+        { name: 'destroy', description: `销毁天数（当前 ${String(settings.destroyDays)}）` },
+        { name: 'remind', description: `提醒开关（当前 ${settings.remind ? '开' : '关'}）` },
       ]
     }
     // 尾随空格时 DST 会把已选完的名字再送进来问下一层，这里必须回空，
     // 否则 Tab 会把同一个词再追加一遍（space-pack 实测）。
-    if (path.length !== 2) return []
-    if ((path[1] as string) !== 'set') return []
-    const { settings } = readSettings(paths.settings)
+    if (path.length !== 3) return []
+    const key = path[2] as string
+    if (key === 'remind') {
+      return [
+        { name: 'on', description: settings.remind ? '当前：开' : '打开提醒' },
+        { name: 'off', description: settings.remind ? '关闭提醒' : '当前：关' },
+      ]
+    }
+    if (key !== 'clean' && key !== 'destroy') return []
+    const current = key === 'clean' ? settings.cleanDays : settings.destroyDays
     return DAY_PRESETS.map((preset) => ({
       name: String(preset),
-      description: preset === settings.cleanDays ? '当前清理天数' : '清理天数',
+      description: preset === current ? '当前' : key === 'clean' ? '清理天数' : '销毁天数',
     }))
   }
 
@@ -122,7 +138,7 @@ export function registerCommandTrees(ctx: TreeScope, paths: Paths): TreeRegistra
         continue
       }
       try {
-        dispose = register.call(service, { root: 'agc', children })
+        dispose = register.call(service, { root: 'att-cleanup', children })
         // 成功时不说话：诊断只在被拒时出现，天天出现就是噪音。
         state = ''
         return

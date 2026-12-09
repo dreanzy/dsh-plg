@@ -1,12 +1,12 @@
 # 孤儿附件只搬移、三面提醒，不做自动清理
 
-生效版本 0.1.0（2026-12-08）。
+生效版本 0.1.0（2026-12-08）。**第 3、4 条已被 [ADR-0029](./0029-attachment-cleanup-rename-and-remind-switch.md) 修订**：提醒的三个面不变，但「提醒」从独立天数改成开关、间隔复用清理天数；包名与命令也一并改了。其余决定继续有效。**本文按 0.1.0 当时的名字记录（包 `@dreanzy/dsh-attachment-gc`、命令 `/agc`），改名与提醒模型的变更见 0029。**
 
 ## 背景
 
 DSH 的附件存储不回收：会话删掉后图片仍留在 `~/.dsh/attachments`。官方包 `@deepseek-ai/dsh-attachment-local` 没有 GC/prune，源码注释承认「已发布的内容寻址对象在未来的 retention policy 之前可能一直不可达」。本机 2026-12 实测：1848 个对象 / 482.7 MB，累计三轮手工清走 2520 个 / 1033 MB。
 
-清理口径与操作流程先在一个独立脚本（`.tmp/attachment-gc/gc-attachments.mjs`）里成型跑了三轮，术语与判据都在它身上校正过（strong/suspect 两级、跨块重叠、跨卷回落）。这个插件是那份口径的正式形态。
+清理口径与操作流程先在一个独立脚本（`.tmp/attachment-cleanup/gc-attachments.mjs`）里成型跑了三轮，术语与判据都在它身上校正过（strong/suspect 两级、跨块重叠、跨卷回落）。这个插件是那份口径的正式形态。
 
 ## 决定
 
@@ -51,7 +51,7 @@ DSH 的附件存储不回收：会话删掉后图片仍留在 `~/.dsh/attachment
 - 判定逻辑从脚本移植进 `src/scan.ts` + `src/collect.ts`，脚本本身删除；6.5 秒基线写进包 README 的性能注记。
 - 引用源读不全（`filesFail > 0`）时整次中止、零移动、不更新**上次清理日**——这是唯一能保证「孤儿判定可信」的闸门，因此没有 `--force`。
 - 清理与写设置共用 `~/.dsh-cleanup/.cleanup.lock`（`withFileLock`），抢锁 1 秒失败就跳过。
-- 术语表首次成文，见 [GLOSSARY.md](../../packages/dsh-attachment-gc/GLOSSARY.md)。
+- 术语表首次成文，见 [GLOSSARY.md](../../packages/dsh-attachment-cleanup/GLOSSARY.md)。
 
 ## 何时重新考虑
 

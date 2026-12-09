@@ -5,9 +5,9 @@
  * 那 7 秒里界面完全没有反馈，看起来像卡死。改成两段——
  * 1. handler 立即返回「已开始」；
  * 2. 后台把进度写进 dsh-tui 底栏（`附件 扫描 42%`），结束后写 `last-run.json`，
- *    `/agc` 的状态行读它显示上一轮结果。
+ *    `/att-cleanup` 的状态行读它显示上一轮结果。
  *
- * 代价是 `/agc now` 的回执里看不到数字，必须回头打 `/agc`——所以上次结果要落盘。
+ * 代价是 `/att-cleanup now` 的回执里看不到数字，必须回头打 `/att-cleanup`——所以上次结果要落盘。
  */
 
 import { join } from 'node:path'
@@ -17,7 +17,7 @@ import { dayOf } from './days.js'
 import { applyCleanup, planCleanup } from './collect.js'
 import { withLock } from './lock.js'
 import { readSettings, writeSettings, type Paths } from './settings.js'
-import { progressField, refreshStatus, writeField, type StatusScope, type Tone } from './status.js'
+import { clearProgress, progressField, refreshStatus, writeField, FIELD_KEY, type StatusScope, type Tone } from './status.js'
 
 /** 进度写底栏的最短间隔；扫描按文件回调，不节流会把 UI 通道打满。 */
 const PROGRESS_INTERVAL_MS = 300
@@ -28,12 +28,11 @@ const RESULT_FLASH_MS = 10_000
 let flashTimer: NodeJS.Timeout | null = null
 
 /**
- * 把结果临时顶到底栏。
+ * 把结果临时顶到**提示字段**上。
  *
  * 命令回执返回后就没有第二次说话的机会了，底栏是唯一还能变的地方；停几秒再交回给
- * `refreshStatus`，免得一个临时结果长期占着别的插件也要用的位置。
+ * `refreshStatus`，免得一个临时结果长期占着。
  */
-/** 一条临时顶到底栏的结果。 */
 interface Flash {
   readonly text: string
   readonly tone: Tone
@@ -42,7 +41,7 @@ interface Flash {
 
 function flashResult(scope: StatusScope, flash: Flash, after: () => void): void {
   if (flashTimer !== null) clearTimeout(flashTimer)
-  writeField(scope, flash.text, flash.tone, flash.detail)
+  writeField(scope, FIELD_KEY, flash.text, flash.tone, flash.detail)
   flashTimer = setTimeout(() => {
     flashTimer = null
     after()
@@ -146,6 +145,8 @@ export function startCleanup(options: CleanupRunnerOptions): StartResult {
     try {
       const locked = await withLock(paths, undefined, async () => {
         const { settings } = readSettings(paths.settings)
+        // 先把 0% 顶上去：walk 出文件总数还要一会儿，这段时间也该看见「在扫」。
+        progressField(options.scope(), 0, 1)
         const plan = await planCleanup(settings, {
           dshHome: paths.dshHome,
           cleanupRoot: paths.root,
@@ -217,7 +218,7 @@ export function startCleanup(options: CleanupRunnerOptions): StartResult {
         flash = {
           text: `附件 ${moved}${removed}`,
           tone: result.moved.length === 0 && result.removed.length === 0 ? 'dim' : 'success',
-          detail: `用时 ${((Date.now() - startedAt) / 1000).toFixed(1)} 秒；输入 /agc 看详情`,
+          detail: `用时 ${((Date.now() - startedAt) / 1000).toFixed(1)} 秒；输入 /att-cleanup 看详情`,
         }
       })
       if (locked === null) {
@@ -232,6 +233,8 @@ export function startCleanup(options: CleanupRunnerOptions): StartResult {
     } finally {
       running = false
       const scope = options.scope()
+      // 进度字段先撤，结果顶到提示字段上——两个字段各管各的，不互相覆盖。
+      clearProgress(scope)
       flashResult(scope, flash, () => {
         try {
           refreshStatus(scope, paths, dayOf(new Date()))
@@ -244,6 +247,6 @@ export function startCleanup(options: CleanupRunnerOptions): StartResult {
 
   return {
     kind: 'success',
-    text: '已开始清理：正在扫描引用，进度写进 TUI 底栏。跑完打 /agc 看结果。',
+    text: '已开始清理：正在扫描引用，进度写进 TUI 底栏。跑完打 /att-cleanup 看结果。',
   }
 }

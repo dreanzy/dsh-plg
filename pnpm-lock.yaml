@@ -166,7 +166,7 @@ importers:
 
   .: {}
 
-  packages/dsh-attachment-gc:
+  packages/dsh-attachment-cleanup:
     dependencies:
       '@deepseek-ai/dsh-atomic-write':
         specifier: ^0.2.0-rc.2 || ^0.2.1-0 || ^0.2.2-rc.0

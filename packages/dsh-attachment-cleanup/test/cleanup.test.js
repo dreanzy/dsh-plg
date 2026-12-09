@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { zstdCompressSync } from 'node:zlib'
 import { applyCleanup, listBatches, planCleanup } from '../lib/collect.js'
-import { runCleanup, renderStatus, setDays } from '../lib/command.js'
+import { runCleanup, renderStatus, setOption } from '../lib/command.js'
 import { DEFAULT_SETTINGS, readSettings, writeSettings } from '../lib/settings.js'
 
 const ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)), '..', '..', '..')
@@ -18,7 +18,7 @@ const ID_YOUNG = 'c'.repeat(64)
 
 async function scratch() {
   await mkdir(join(ROOT, '.tmp'), { recursive: true })
-  const dir = await mkdtemp(join(ROOT, '.tmp', 'agc-cleanup-'))
+  const dir = await mkdtemp(join(ROOT, '.tmp', 'ac-cleanup-'))
   return {
     dir,
     home: join(dir, 'home'),
@@ -223,18 +223,20 @@ test('runCleanup: 引用源读不全时中止且不动文件、不更新上次�
   }
 })
 
-test('setDays: 按位置覆盖，写几个改几个', async () => {
+test('setOption: 一次一项，写后立即生效', async () => {
   const env = await scratch()
   try {
     await mkdir(env.root, { recursive: true })
     const paths = { dshHome: env.home, root: env.root, settings: join(env.root, 'settings.json'), lock: join(env.root, '.cleanup.lock') }
-    await setDays(paths, DEFAULT_SETTINGS, [7])
+    await setOption(paths, DEFAULT_SETTINGS, 'clean', 7)
     assert.equal(readSettings(paths.settings).settings.cleanDays, 7)
     assert.equal(readSettings(paths.settings).settings.destroyDays, 30)
-    await setDays(paths, readSettings(paths.settings).settings, [7, 90, 0])
+    await setOption(paths, readSettings(paths.settings).settings, 'destroy', 90)
+    await setOption(paths, readSettings(paths.settings).settings, 'remind', false)
     const after = readSettings(paths.settings).settings
     assert.equal(after.destroyDays, 90)
-    assert.equal(after.remindDays, 0)
+    assert.equal(after.remind, false)
+    assert.equal(after.cleanDays, 7)
   } finally {
     await env.dispose()
   }
@@ -247,7 +249,7 @@ test('renderStatus: 不扫描也能给出批次与旧目录', async () => {
     const paths = { dshHome: env.home, root: env.root, settings: join(env.root, 'settings.json'), lock: join(env.root, '.cleanup.lock') }
     const outcome = await renderStatus(paths, NOW)
     assert.equal(outcome.kind, 'success')
-    assert.match(outcome.text, /清理 30 天 · 销毁 30 天 · 提醒 30 天/)
+    assert.match(outcome.text, /清理 30 天 · 销毁 30 天 · 提醒 开/)
     assert.match(outcome.text, /清理目录：2 个/)
     assert.match(outcome.text, /超期 1 个/)
     assert.match(outcome.text, /attachments/)

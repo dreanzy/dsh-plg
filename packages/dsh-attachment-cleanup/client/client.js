@@ -1,10 +1,10 @@
 /**
  * 由 scripts/build-client.mjs 生成，不要手改。
- * 源码：packages/dsh-attachment-gc/client/prelude.js + scripts/client-shared/panel-base.js
- *      + 协议层 + packages/dsh-attachment-gc/client/panel.js
+ * 源码：packages/dsh-attachment-cleanup/client/prelude.js + scripts/client-shared/panel-base.js
+ *      + 协议层 + packages/dsh-attachment-cleanup/client/panel.js
  */
 window.__ModuleLoader__.load({
-  id: '@dreanzy/dsh-attachment-gc',
+  id: '@dreanzy/dsh-attachment-cleanup',
   factory(require) {
 /**
  * 本包给共享层的取值（见 ADR-0017）。
@@ -63,7 +63,7 @@ const S_EXTRA = () => ({
       },
       /** 主文案让开右上角的关闭按钮，长文案自己折行。 */
       toastText: { paddingRight: '22px', wordBreak: 'break-word' },
-      /** 副文案：「输入 /agc 查看」。占住左侧可用宽度，把「知道了」挤到右端。 */
+      /** 副文案：「输入 /att-cleanup 查看」。占住左侧可用宽度，把「知道了」挤到右端。 */
       toastHint: { flex: '1 1 auto', minWidth: 0, color: T.dim, fontSize: '12px' },
       toastFoot: { display: 'flex', alignItems: 'center', gap: '8px', marginTop: '10px' },
 })
@@ -118,12 +118,12 @@ const RANK_ORDER = {
      * 对应控件——默认态用 ModelSelect trigger 的 hover，绑定态用 PlanChip 的。
      */
     const CHIP_CSS =
-      '.dsh-attachment-gc-chip { border: 1px solid var(--dsw-alias-border-l1, rgba(127,127,127,0.35)); background: transparent; color: var(--dsw-alias-label-secondary, GrayText); font-weight: 400 }' +
-      '.dsh-attachment-gc-chip[data-bound="true"] { border-color: transparent; background: var(--dsw-alias-state-business-tertiary); color: var(--dsw-alias-state-business-primary); font-weight: 500 }' +
-      '.dsh-attachment-gc-chip:hover { background: var(--dsw-alias-interactive-bg-hover) }' +
-      '.dsh-attachment-gc-chip[data-bound="true"]:hover { background: color-mix(in srgb, var(--dsw-alias-state-business-tertiary), var(--dsw-alias-state-business-primary) 6%) }' +
-      '.dsh-attachment-gc-chip:focus-visible { outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-alias-state-business-primary); outline-offset: 2px }' +
-      '@container (max-width: 640px) { .dsh-attachment-gc-chip-text { display: none } }'
+      '.dsh-attachment-cleanup-chip { border: 1px solid var(--dsw-alias-border-l1, rgba(127,127,127,0.35)); background: transparent; color: var(--dsw-alias-label-secondary, GrayText); font-weight: 400 }' +
+      '.dsh-attachment-cleanup-chip[data-bound="true"] { border-color: transparent; background: var(--dsw-alias-state-business-tertiary); color: var(--dsw-alias-state-business-primary); font-weight: 500 }' +
+      '.dsh-attachment-cleanup-chip:hover { background: var(--dsw-alias-interactive-bg-hover) }' +
+      '.dsh-attachment-cleanup-chip[data-bound="true"]:hover { background: color-mix(in srgb, var(--dsw-alias-state-business-tertiary), var(--dsw-alias-state-business-primary) 6%) }' +
+      '.dsh-attachment-cleanup-chip:focus-visible { outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-alias-state-business-primary); outline-offset: 2px }' +
+      '@container (max-width: 640px) { .dsh-attachment-cleanup-chip-text { display: none } }'
 
     /**
      * 面板按钮与待保存标记的样式。
@@ -147,34 +147,34 @@ const RANK_ORDER = {
       'color-mix(in srgb, var(--dsw-alias-state-business-tertiary, rgba(65,118,230,0.16)) 55%, transparent)'
 
     const PANEL_CSS =
-      '.dsh-attachment-gc-btn { transition: background 120ms ease, border-color 120ms ease, color 120ms ease }' +
-      '.dsh-attachment-gc-btn-secondary { border-color: var(--dsw-alias-border-l1, rgba(127,127,127,0.3)); background: transparent; color: var(--dsw-alias-label-primary, inherit) }' +
-      '.dsh-attachment-gc-btn-secondary:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover) }' +
+      '.dsh-attachment-cleanup-btn { transition: background 120ms ease, border-color 120ms ease, color 120ms ease }' +
+      '.dsh-attachment-cleanup-btn-secondary { border-color: var(--dsw-alias-border-l1, rgba(127,127,127,0.3)); background: transparent; color: var(--dsw-alias-label-primary, inherit) }' +
+      '.dsh-attachment-cleanup-btn-secondary:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover) }' +
       // 确认条上的次要按钮：无边框、浅灰底。照官方弹窗的「取消」——透明底 + 描边在浅色面板上
       // 会读成一条黑框，有底色才显得是按钮而不是一个框。
-      '.dsh-attachment-gc-btn-quiet { border-color: transparent; background: var(--dsw-alias-interactive-bg-hover, rgba(127,127,127,0.12)); color: var(--dsw-alias-label-primary, inherit) }' +
-      '.dsh-attachment-gc-btn-quiet:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover-solid, var(--dsw-alias-interactive-bg-hover)) }' +
+      '.dsh-attachment-cleanup-btn-quiet { border-color: transparent; background: var(--dsw-alias-interactive-bg-hover, rgba(127,127,127,0.12)); color: var(--dsw-alias-label-primary, inherit) }' +
+      '.dsh-attachment-cleanup-btn-quiet:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover-solid, var(--dsw-alias-interactive-bg-hover)) }' +
       // 主操作：实心。官方弹窗的「保存」就是这个范式（`button-primary-fill` + `label-primary-foreground`）。
-      '.dsh-attachment-gc-btn-primary { border-color: transparent; background: var(--dsw-alias-button-primary-fill, #1f2328); color: var(--dsw-alias-label-primary-foreground, #fff) }' +
-      '.dsh-attachment-gc-btn-primary:hover:not(:disabled) { background: var(--dsw-alias-button-primary-hover, #33383f) }' +
-      '.dsh-attachment-gc-btn-danger { border-color: transparent; background: transparent; color: var(--dsw-alias-state-error-primary, #c0392b) }' +
-      '.dsh-attachment-gc-btn-danger:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover-danger, rgba(192,57,43,0.12)) }' +
+      '.dsh-attachment-cleanup-btn-primary { border-color: transparent; background: var(--dsw-alias-button-primary-fill, #1f2328); color: var(--dsw-alias-label-primary-foreground, #fff) }' +
+      '.dsh-attachment-cleanup-btn-primary:hover:not(:disabled) { background: var(--dsw-alias-button-primary-hover, #33383f) }' +
+      '.dsh-attachment-cleanup-btn-danger { border-color: transparent; background: transparent; color: var(--dsw-alias-state-error-primary, #c0392b) }' +
+      '.dsh-attachment-cleanup-btn-danger:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover-danger, rgba(192,57,43,0.12)) }' +
       // 确认态照官方的 dangerButton：无边框，只换底色与字重。
       // 官方没有任何"加红描边"的危险按钮，那是我自己发明的，观感上像被框住的一块错误。
-      '.dsh-attachment-gc-btn-danger[data-armed="true"] { border-color: transparent; background: var(--dsw-alias-interactive-bg-hover-danger, rgba(192,57,43,0.14)); color: var(--dsw-alias-state-error-primary, #c0392b); font-weight: 500 }' +
-      '.dsh-attachment-gc-btn-danger[data-armed="true"]:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover-danger, rgba(192,57,43,0.22)) }' +
-      '.dsh-attachment-gc-btn:disabled { opacity: 0.4; cursor: default }' +
-      '.dsh-attachment-gc-btn:focus-visible { outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-alias-state-business-primary); outline-offset: 2px }' +
+      '.dsh-attachment-cleanup-btn-danger[data-armed="true"] { border-color: transparent; background: var(--dsw-alias-interactive-bg-hover-danger, rgba(192,57,43,0.14)); color: var(--dsw-alias-state-error-primary, #c0392b); font-weight: 500 }' +
+      '.dsh-attachment-cleanup-btn-danger[data-armed="true"]:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover-danger, rgba(192,57,43,0.22)) }' +
+      '.dsh-attachment-cleanup-btn:disabled { opacity: 0.4; cursor: default }' +
+      '.dsh-attachment-cleanup-btn:focus-visible { outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-alias-state-business-primary); outline-offset: 2px }' +
       /*
        * 可点行的底色与 hover 全走类。
        *
        * 这几行的底色原本是内联写的（当前项灰底 / 待保存浅蓝），内联会压掉 `:hover`
        * ——红线 7 那条坑。改成 `data-state` 交给 CSS，两种状态与 hover 才能共存。
        */
-      '.dsh-attachment-gc-row { transition: background 120ms ease; cursor: pointer }' +
-      '.dsh-attachment-gc-row:hover { background: var(--dsw-alias-interactive-bg-hover, rgba(127,127,127,0.08)) }' +
-      '.dsh-attachment-gc-row[data-state="current"] { background: rgba(127,127,127,0.16) }' +
-      '.dsh-attachment-gc-row[data-state="pending"] { background: ' + PENDING_BG + ' }'
+      '.dsh-attachment-cleanup-row { transition: background 120ms ease; cursor: pointer }' +
+      '.dsh-attachment-cleanup-row:hover { background: var(--dsw-alias-interactive-bg-hover, rgba(127,127,127,0.08)) }' +
+      '.dsh-attachment-cleanup-row[data-state="current"] { background: rgba(127,127,127,0.16) }' +
+      '.dsh-attachment-cleanup-row[data-state="pending"] { background: ' + PENDING_BG + ' }'
 
     const T = {
       text: 'var(--dsw-alias-label-primary, CanvasText)',
@@ -782,7 +782,7 @@ const RANK_ORDER = {
      */
     function Button(props) {
       const variant = props.variant || (props.danger === true ? 'danger' : 'secondary')
-      const className = 'dsh-attachment-gc-btn dsh-attachment-gc-btn-' + variant
+      const className = 'dsh-attachment-cleanup-btn dsh-attachment-cleanup-btn-' + variant
       return h(
         'button',
         {
@@ -1508,9 +1508,9 @@ const RANK_ORDER = {
  */
 
     const PATHS = {
-      global: '/api/attachment-gc/global',
-      workspace: '/api/attachment-gc/workspace',
-      apply: '/api/attachment-gc/apply',
+      global: '/api/attachment-cleanup/global',
+      workspace: '/api/attachment-cleanup/workspace',
+      apply: '/api/attachment-cleanup/apply',
     }
 
     async function post(path, body) {
@@ -1677,7 +1677,7 @@ const RANK_ORDER = {
  * 孤儿附件清理的浏览器半边：右下角一张提醒卡片。
  *
  * 只做三件事：挂上 `shell.overlay` 的一个槽位、挂载后问一次服务端「今天要不要提醒」、
- * 要提醒就画一张可关闭的卡片。其余一概不管——`/agc` 命令与真正的清理都在服务端。
+ * 要提醒就画一张可关闭的卡片。其余一概不管——`/att-cleanup` 命令与真正的清理都在服务端。
  *
  * 拼接位置：本文件在 `window.__ModuleLoader__.load` 的 factory 末尾，共享层的
  * `S` / `T` / `Button` / `post` 都已在作用域里。
@@ -1685,11 +1685,11 @@ const RANK_ORDER = {
 
 /** 挂载点、槽位 id 与排序。宿主按 id 去重、按 order 排，三样都是对外契约。 */
 const TOAST_SLOT = 'shell.overlay'
-const TOAST_ID = 'attachment-gc-reminder'
+const TOAST_ID = 'attachment-cleanup-reminder'
 const TOAST_ORDER = 60
 
 /** 服务端契约：POST 空对象，结论一律在信封里（`{ ok, value }` / `{ ok: false, error }`）。 */
-const TOAST_PATH = '/api/attachment-gc/reminder'
+const TOAST_PATH = '/api/attachment-cleanup/reminder'
 
 /**
  * 服务端给的值 → 卡片要显示的东西；不该提醒时返回 null。
@@ -1724,7 +1724,7 @@ function ReminderCard(props) {
     h(
       'div',
       { style: S.toastFoot },
-      h('span', { key: 'hint', style: S.toastHint }, '输入 /agc 查看'),
+      h('span', { key: 'hint', style: S.toastHint }, '输入 /att-cleanup 查看'),
       h(Button, { variant: 'quiet', onClick: props.onDismiss, title: '关闭提醒' }, '知道了'),
     ),
     /*
@@ -1736,7 +1736,7 @@ function ReminderCard(props) {
       {
         type: 'button',
         key: 'close',
-        className: 'dsh-attachment-gc-chip',
+        className: 'dsh-attachment-cleanup-chip',
         // 尺寸内联、颜色留在类里：内联写 background / color 会压掉 CHIP_CSS 的 :hover（红线 7）。
         style: { ...S.chip, position: 'absolute', top: '6px', right: '6px', height: '22px', padding: '0 6px' },
         title: '关闭提醒',
@@ -1785,7 +1785,7 @@ function ReminderToast() {
 /** 只 `console.error`，绝不外抛：这里的失败不该把整个桌面端拖下去。 */
 function reportFailure(what, error) {
   try {
-    console.error('[attachment-gc] ' + what + '：', error)
+    console.error('[attachment-cleanup] ' + what + '：', error)
   } catch {
     // console 也不可用时无计可施。
   }

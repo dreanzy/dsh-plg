@@ -118,14 +118,14 @@ const REMINDER_VALUE = {
   remind: true,
   days: 45,
   cleanDays: 30,
-  remindDays: 30,
+  remindEnabled: true,
   lastCleanupAt: '2026-10-24',
   text: '附件清理：已 45 天未清理（阈值 30 天）',
 }
 
 test('client.js 通过宿主的加载器注册一次，factory 交出 apply 与 inject', () => {
   assert.equal(captured.length, 1)
-  assert.equal(captured[0].id, '@dreanzy/dsh-attachment-gc')
+  assert.equal(captured[0].id, '@dreanzy/dsh-attachment-cleanup')
   assert.equal(typeof captured[0].factory, 'function')
   assert.equal(typeof mod.apply, 'function')
   // 只声明真正要用的客户端服务：`slots` 来自 dsh-client-ui-layout。
@@ -141,7 +141,7 @@ test('apply 注册 shell.overlay，两次 apply 拿到同一个组件引用', ()
   assert.equal(first.seen.length, 1)
   assert.equal(second.seen.length, 1)
   assert.equal(first.seen[0].spec.name, 'shell.overlay')
-  assert.equal(first.seen[0].spec.id, 'attachment-gc-reminder')
+  assert.equal(first.seen[0].spec.id, 'attachment-cleanup-reminder')
   assert.equal(first.seen[0].spec.order, 60)
   assert.equal(typeof first.seen[0].component, 'function')
   // 组件必须是稳定标识符：内联箭头每次 apply 都是新类型，React 会整棵卸载重挂。
@@ -188,18 +188,18 @@ test('槽位注册失败只 console.error，绝不外抛', () => {
     )
   })
   assert.equal(lines.length, 2, lines.join(' | '))
-  for (const line of lines) assert.match(line, /^\[attachment-gc\] /)
+  for (const line of lines) assert.match(line, /^\[attachment-cleanup\] /)
 })
 
 test('请求形状：POST 那一条路由，体是空对象，一次挂载只发一次', async () => {
   const { calls } = await mount({ ok: true, value: REMINDER_VALUE })
   assert.equal(calls.length, 1)
-  assert.equal(calls[0].url, '/api/attachment-gc/reminder')
+  assert.equal(calls[0].url, '/api/attachment-cleanup/reminder')
   assert.equal(calls[0].init.method, 'POST')
   assert.equal(calls[0].init.body, '{}')
 })
 
-test('remind 为 true 时卡片显示主文案与 /agc 副文案，两个关闭入口都能关', () => {
+test('remind 为 true 时卡片显示主文案与 /att-cleanup 副文案，两个关闭入口都能关', () => {
   const reminder = mod.__internals.reminderOf(REMINDER_VALUE)
   assert.deepEqual(reminder, { text: REMINDER_VALUE.text })
 
@@ -216,7 +216,7 @@ test('remind 为 true 时卡片显示主文案与 /agc 副文案，两个关闭�
     if (node.type === 'style') sheets = String(node.props.children)
   })
   assert.ok(texts.includes(REMINDER_VALUE.text), '主文案必须是服务端给的那一句：' + texts.join(' | '))
-  assert.ok(texts.includes('输入 /agc 查看'), '副文案要提示 /agc')
+  assert.ok(texts.includes('输入 /att-cleanup 查看'), '副文案要提示 /att-cleanup')
   assert.ok(texts.includes('知道了'))
 
   const close = buttons.find((node) => node.props['aria-label'] === '关闭提醒')
@@ -233,9 +233,9 @@ test('remind 为 true 时卡片显示主文案与 /agc 副文案，两个关闭�
   assert.equal(tree.props.style.zIndex, 9999)
   // 红线 13：样式表要在本挂载点自己注入一次，否则按钮落回浏览器默认样式。
   // 类名也得与共享层的前缀对得上，否则类选择器一条都不命中。
-  assert.equal(close.props.className, 'dsh-attachment-gc-chip')
-  assert.match(sheets, /\.dsh-attachment-gc-chip\b/u)
-  assert.match(sheets, /\.dsh-attachment-gc-btn\b/u)
+  assert.equal(close.props.className, 'dsh-attachment-cleanup-chip')
+  assert.match(sheets, /\.dsh-attachment-cleanup-chip\b/u)
+  assert.match(sheets, /\.dsh-attachment-cleanup-btn\b/u)
 })
 
 test('remind 不为 true、文案为空、值不是对象时都不提醒', () => {

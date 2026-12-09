@@ -1,7 +1,7 @@
 /**
  * 引用扫描：把 `sessions` / `storages` / `cache` 三处的全部文本过一遍，收集附件 id。
  *
- * 两级判据（口径来自 `.tmp/attachment-gc/gc-attachments.mjs`，已经过三轮实战校正）：
+ * 两级判据（口径来自 `.tmp/attachment-cleanup/gc-attachments.mjs`，已经过三轮实战校正）：
  * - strong：`"attachmentId":"sha256:<64hex>"` —— 真实引用，绝不动。
  * - suspect：正文里任何 `sha256:<64hex>` 提及（会话里打印过的路径、工具输出）—— 也不动。
  * 孤儿 = 两者都不命中。

@@ -1,0 +1,7 @@
+# 孤儿附件清理：/att-cleanup 现读现搬，提醒到期时提示一次（间隔 = 清理天数）。
+# 不碰宿主的 attachment-local 包，只把自己的清理记录与设置放在 ~/.dsh-cleanup。
+- insert:
+    - id: attachment-cleanup
+      name: '@dreanzy/dsh-attachment-cleanup'
+      inject: [commands]
+      config: {}

@@ -49,7 +49,7 @@ function fakeCtx(overrides = {}) {
 }
 
 test('apply: 名字与命令常量落在宿主规则内', () => {
-  assert.equal(name, 'attachment-gc')
+  assert.equal(name, 'attachment-cleanup')
   assert.match(COMMAND, /^[a-z][a-z0-9_-]*$/u)
 })
 
@@ -58,7 +58,7 @@ test('apply: 只有命令服务时也装配成功，且命令形状正确', () =
   assert.doesNotThrow(() => apply(ctx))
   assert.equal(ctx.seen.registered.length, 1)
   const definition = ctx.seen.registered[0]
-  assert.equal(definition.name, 'agc')
+  assert.equal(definition.name, 'att-cleanup')
   assert.equal(typeof definition.handler, 'function')
   assert.match(definition.input.hint, /set/)
 })
@@ -87,7 +87,7 @@ test('apply: fetch.register 抛错被吃掉，装配继续', () => {
 
 test('handleCommand: 坏输入给用法，状态可读，首次 set 能建目录', async () => {
   await mkdir(join(ROOT, '.tmp'), { recursive: true })
-  const dir = await mkdtemp(join(ROOT, '.tmp', 'agc-apply-'))
+  const dir = await mkdtemp(join(ROOT, '.tmp', 'ac-apply-'))
   try {
     const paths = {
       dshHome: join(dir, 'home'),
@@ -107,9 +107,10 @@ test('handleCommand: 坏输入给用法，状态可读，首次 set 能建目录
     assert.match(status.text, /清理 30 天/)
 
     // 清理根还不存在时 set 也要成功（withLock 自己建父目录）
-    const set = await handleCommand(paths, 'set 7 30 3', undefined, new Date(2026, 11, 8))
+    const set = await handleCommand(paths, 'set clean 7', undefined, new Date(2026, 11, 8))
     assert.equal(set.kind, 'success')
-    assert.match(set.text, /已设置：清理 7 天/)
+    assert.match(set.text, /已设置 清理天数/)
+    assert.match(set.text, /清理 7 天/)
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
