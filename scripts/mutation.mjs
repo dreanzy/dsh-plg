@@ -8,13 +8,17 @@
  *
  * 用法：
  *   node scripts/mutation.mjs              跑全部
- *   node scripts/mutation.mjs client       只跑客户端那组
- *   node scripts/mutation.mjs server       只跑服务端那组
+ *   node scripts/mutation.mjs client       只跑客户端那组（实测 4 秒）
+ *   node scripts/mutation.mjs server       只跑服务端那组（实测 145 秒）
  *   node scripts/mutation.mjs server --no-e2e
- *                                          服务端但不跑 e2e（约 2 分钟，可当日常检查）
+ *                                          服务端不含 e2e（实测 117 秒，可当日常检查）
  *
- * 每条变异默认都跑它那一组的全部层。有一条只由 e2e 守护（下面标了 `requiresE2e`），
- * `--no-e2e` 时跳过它并明确打印——静默跳过会让「全抓」变成一个假结论。
+ * space-pack 的变异只跑「本域 + core」两段：原来每条都跑 8 段，一轮要起 136 个测试
+ * 进程，40 分钟还没完。e2e 层只对 `requiresE2e` 的变异跑——它要起隔离 profile 与 web
+ * 服务，四分钟起，每条都陪跑就是两小时；真要补 e2e 时给那条变异标上即可。`--no-e2e`
+ * 时那条变异记成跳过并明确打印，静默跳过会让「全抓」变成一个假结论。
+ *
+ * 每层有 180 秒硬超时；超时记 error，不算「抓住」——卡住的一层与真的抓到，结论相反。
  *
  * 每个变异：改文件 → 跑指定层 → 恢复。**恢复在 finally 里**，中途失败也不会留下
  * 改坏的文件。服务端变异要先 `tsc`，因为 e2e 与单测跑的是 `lib/` 产物。
@@ -34,17 +38,31 @@ import { fileURLToPath } from 'node:url'
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 const TSC = 'node_modules/.pnpm/typescript@5.9.3/node_modules/typescript/bin/tsc'
 
+/** 每层的硬超时。超时不能当「抓住」——那会把卡住的一层变成假绿。 */
+const LAYER_TIMEOUT_MS = 180_000
+/** 超时专用码：与 0、与普通失败都不同，`runGroup` 据此记 error。 */
+const TIMEOUT = -1
+
 /**
- * 跑一条命令，返回退出码。
+ * 跑一条命令，返回退出码；超时返回 {@link TIMEOUT}。
  *
  * `stdio: 'ignore'`：沙箱禁止程序打开命名管道，`pipe` 会直接 EPERM
  * （见 AGENTS.md「沙箱限制与绕开」）。这里只需要退出码，不需要输出。
  */
-function run(command, args, cwd) {
+function run(command, args, cwd, timeoutMs = LAYER_TIMEOUT_MS) {
   return new Promise((resolve) => {
     const child = spawn(command, args, { cwd, stdio: 'ignore', shell: process.platform === 'win32' })
-    child.on('error', () => resolve(1))
-    child.on('close', (code) => resolve(code ?? 1))
+    let timedOut = false
+    const timer = setTimeout(() => {
+      timedOut = true
+      child.kill()
+    }, timeoutMs)
+    const settle = (code) => {
+      clearTimeout(timer)
+      resolve(timedOut ? TIMEOUT : (code ?? 1))
+    }
+    child.on('error', () => settle(1))
+    child.on('close', (code) => settle(code))
   })
 }
 
@@ -84,14 +102,35 @@ const SPACE_SEGMENTS = [
   'test/domains/plugin/',
 ]
 
+/**
+ * 一条变异该跑哪几段。
+ *
+ * 原来每条变异都跑全部 8 段，一轮 17 条变异就要起 136 个测试进程外加 34 次 tsc，
+ * 实测 40 分钟还没跑完。改哪个域只需要那个域的段，再补 `test/core/`——求值链的
+ * 公共语义在 core，域测试会间接依赖它。对不上号的（新增的源文件、非 space-pack
+ * 的包）退回全跑：多跑只是慢，少跑会让「没抓住」变成假结论。
+ */
+function segmentsFor(mutation) {
+  const file = mutation.file
+  const domain = /^packages\/dsh-space-pack\/src\/domains\/([^/]+)\//u.exec(file)
+  if (domain !== null) return ['test/domains/' + domain[1] + '/', 'test/core/']
+  if (file.startsWith('packages/dsh-space-pack/src/core/')) return ['test/core/']
+  const stem = /^packages\/dsh-space-pack\/src\/(.+)\.ts$/u.exec(file)
+  if (stem !== null) {
+    const guess = 'test/' + stem[1] + '.test.js'
+    if (SPACE_SEGMENTS.includes(guess)) return [guess, 'test/core/']
+  }
+  return SPACE_SEGMENTS
+}
+
 const SERVER_LAYERS = [
   {
     name: '单测',
-    run: async (pkg) => {
+    run: async (pkg, mutation) => {
       if (pkg !== 'dsh-space-pack') {
         return run('node', ['--test', '--test-isolation=none', 'test/'], join(ROOT, 'packages', pkg))
       }
-      for (const segment of SPACE_SEGMENTS) {
+      for (const segment of segmentsFor(mutation)) {
         const code = await run('node', ['--test', '--test-isolation=none', segment], join(ROOT, 'packages', pkg))
         if (code !== 0) return code
       }
@@ -374,51 +413,83 @@ function applyMutation(source, mutation) {
 /**
  * 跑一组变异。
  *
- * 恢复用 `finally`：变异中途抛错（编译失败、测试超时）也必须把文件写回去，
+ * 恢复用 `finally`：变异中途抛错（编译失败、超时中断）也必须把文件写回去，
  * 否则下一次跑会基于改坏的源码，报一堆看不懂的错。
+ *
+ * 服务端「恢复后重建」留到组末一次：每条变异注入时都会先重建，组内不会读到变异版
+ * 的 `lib/`，省下的是「每条都重建两遍」的另一半。客户端产物仍在每条之后立即重建，
+ * 因为源码已恢复、产物若停在变异版，后面每条都会读错。
  */
 async function runGroup(mutations, layers, build) {
   const results = []
-  for (const mutation of mutations) {
-    // 只由 e2e 守护的变异在这一层没有观察者：记成跳过，不计入「漏网」。
-    if (mutation.requiresE2e === true && !layers.some((layer) => layer.name === 'e2e')) {
-      results.push({ name: mutation.name, skipped: '只由 e2e 守护' })
-      continue
-    }
-    const path = join(ROOT, mutation.file)
-    const original = readFileSync(path, 'utf8')
-    const mutated = applyMutation(original, mutation)
-    if (mutated === null) {
-      results.push({ name: mutation.name, error: '锚点未命中（代码改过，变异没注入）' })
-      continue
-    }
-    const pkg = mutation.file.split('/')[1]
-    const caught = {}
-    try {
-      writeAtomic(path, mutated)
-      if (build === 'server') {
-        const built = await run('node', [TSC, '-p', 'packages/' + pkg + '/tsconfig.json'], ROOT)
-        if (built !== 0) {
-          results.push({ name: mutation.name, error: '编译失败' })
-          continue
-        }
-      } else if (build === 'client') {
-        // 客户端变异改的是源码，测试读的是产物：不重建等于什么都没改。
-        const built = await run('node', ['scripts/build-client.mjs'], ROOT)
-        if (built !== 0) {
-          results.push({ name: mutation.name, error: '客户端构建失败' })
-          continue
-        }
+  const builtPkgs = new Set()
+  try {
+    for (const mutation of mutations) {
+      // 只由 e2e 守护的变异在这一层没有观察者：记成跳过，不计入「漏网」。
+      if (mutation.requiresE2e === true && !layers.some((layer) => layer.name === 'e2e')) {
+        results.push({ name: mutation.name, skipped: '只由 e2e 守护' })
+        continue
       }
-      const activeLayers = mutation.only === undefined ? layers : layers.filter((layer) => mutation.only.includes(layer.name))
-      for (const layer of activeLayers) {
-        caught[layer.name] = (await layer.run(pkg)) !== 0
+      const path = join(ROOT, mutation.file)
+      const original = readFileSync(path, 'utf8')
+      const mutated = applyMutation(original, mutation)
+      if (mutated === null) {
+        results.push({ name: mutation.name, error: '锚点未命中（代码改过，变异没注入）' })
+        continue
       }
-      results.push({ name: mutation.name, expect: mutation.expect ?? 'caught', caught })
-    } finally {
-      writeAtomic(path, original)
-      if (build === 'server') await run('node', [TSC, '-p', 'packages/' + pkg + '/tsconfig.json'], ROOT)
-      else if (build === 'client') await run('node', ['scripts/build-client.mjs'], ROOT)
+      const pkg = mutation.file.split('/')[1]
+      const caught = {}
+      try {
+        writeAtomic(path, mutated)
+        if (build === 'server') {
+          builtPkgs.add(pkg)
+          const built = await run('node', [TSC, '-p', 'packages/' + pkg + '/tsconfig.json'], ROOT)
+          if (built !== 0) {
+            results.push({ name: mutation.name, error: '编译失败' })
+            continue
+          }
+        } else if (build === 'client') {
+          // 客户端变异改的是源码，测试读的是产物：不重建等于什么都没改。
+          const built = await run('node', ['scripts/build-client.mjs'], ROOT)
+          if (built !== 0) {
+            results.push({ name: mutation.name, error: '客户端构建失败' })
+            continue
+          }
+        }
+        const activeLayers =
+          mutation.only !== undefined
+            ? layers.filter((layer) => mutation.only.includes(layer.name))
+            : // e2e 一层要起隔离 profile、装包、开服务，四分钟起。23 条变异每条都陪它
+              // 跑一遍就是两小时，而真正只由 e2e 守护的变异用 `requiresE2e` 声明。
+              // 默认跳过它：某条变异确实只有 e2e 能抓，会以「没有一层抓住」报红，
+              // 那时给它补 `requiresE2e: true` 即可——报红不会变成假绿。
+              layers.filter((layer) => layer.name !== 'e2e' || mutation.requiresE2e === true)
+        let timedOut = null
+        for (const layer of activeLayers) {
+          const code = await layer.run(pkg, mutation)
+          // 超时不能记成「抓住」：卡住的一层与真的抓到，结论正好相反。
+          if (code === TIMEOUT) {
+            timedOut = layer.name
+            break
+          }
+          caught[layer.name] = code !== 0
+        }
+        if (timedOut === null) {
+          results.push({ name: mutation.name, expect: mutation.expect ?? 'caught', caught })
+        } else {
+          results.push({
+            name: mutation.name,
+            error: timedOut + ' 超过 ' + String(LAYER_TIMEOUT_MS / 1000) + ' 秒未结束，不算抓住',
+          })
+        }
+      } finally {
+        writeAtomic(path, original)
+        if (build === 'client') await run('node', ['scripts/build-client.mjs'], ROOT)
+      }
+    }
+  } finally {
+    if (build === 'server') {
+      for (const pkg of builtPkgs) await run('node', [TSC, '-p', 'packages/' + pkg + '/tsconfig.json'], ROOT)
     }
   }
   return results
