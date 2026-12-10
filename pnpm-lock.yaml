@@ -222,6 +222,15 @@ importers:
         specifier: ^5.0.0
         version: 5.9.3
 
+  packages/dsh-tui-session-cleanup:
+    devDependencies:
+      '@types/node':
+        specifier: ^22.0.0
+        version: 22.20.5
+      typescript:
+        specifier: ^5.0.0
+        version: 5.9.3
+
   packages/dsh-tui-web-gate:
     devDependencies:
       '@types/node':

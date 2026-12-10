@@ -371,6 +371,17 @@
 - 退役：存在更正式的"当前会话"读取面后，本条与 MRU、挂载账本两条一起删
 
 
+### tui-session-mounts-occupancy
+
+- 包：`@deepseek-harness-tui/dsh-tui`（同一份私有文件 `~/.dsh-tui/session-mounts.json`，**另一个读取面**）
+- 依赖面：`owners: [{ pid, startedAt, sessionIds }]` 里的**其他** owner——取 pid ≠ 本进程、且 `process.kill(pid, 0)` 仍成功的那些记录，其 `sessionIds` 即「被占用的会话」
+- 位置：`packages/dsh-tui-session-cleanup/src/guards.ts`
+- 起始版本：0.20.2
+- 为什么：删会话前必须知道「另一个 dst 终端是否正在写这份追加日志」。`deleteSessionCore` 只处理本进程的 live 会话，对别的进程按冷会话直接 `rm`，对方还拿着已删目录里的 fd 继续写。dst 没有公开的占用查询（`package.json` exports 里没有 `sessionMounts`，`readSessionOwners` 不可 import），只能手读这份私有 ledger
+- 判据：`session-mounts.json` 的顶层仍是 `{ version, owners: [...] }`，`owners[]` 仍带 `pid` 与 `sessionIds`；且 `pair two dst terminals` 时删除端能从文件里认出对方 pid 为活。形状变了的表现是「读不出 owner、全部判为空闲」——静默失效，不报错
+- 退役：dst 把占用查询作为公开 API 交出来（`channel` 上的 `occupancyOf`、或导出的 `readSessionOwners`）；那时改用 API 并删除本条
+- 备注：与 [`tui-session-mounts-and-last-used`](#tui-session-mounts-and-last-used) 是同一文件的两个用途，**不要合并**——那条的退役条件是「公开当前会话」，本条是「公开占用查询」，两者先后到达时只该删其中一条
+
 ## blocked
 
 当前无条目。

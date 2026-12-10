@@ -16,6 +16,8 @@
 
 - [dsh-attachment-cleanup](./packages/dsh-attachment-cleanup/GLOSSARY.md): 把无人引用的附件对象搬进 `~/.dsh-cleanup` 并按天数回收的领域词汇（孤儿附件、引用、仅提及、清理天数、销毁天数、提醒开关、清理批次、安全垫）
 
+- [dsh-tui-session-cleanup](./packages/dsh-tui-session-cleanup/GLOSSARY.md): 在 dsh-tui 里删除会话的领域词汇（删除、归档、待删态、受保护会话、被占用的会话、运行中的会话、工作区范围、清理命令）
+
 ## Relationships
 
 - 域级术语依赖全局术语定义的外部契约（bundle、entry、patch、profile），不重新定义。
@@ -26,3 +28,4 @@
 - 「残留键」与「当前名册」由根术语表定义，四域共用同一套判定（策略里有、名册里没有），但名册来源各不相同：插件域用当前 profile 装了的包名（见 [ADR 0002](./packages/dsh-space-pack/docs/plugin/adr/0002-catalog-scope-is-current-profile.md)），技能域用宿主快照，MCP 域用 Loader 里的行，模型域无此概念。
 - 四域共用「按工作区裁剪模型可见性」这层语义，但被管理的对象不同（skill、插件的贡献、MCP 的行、模型路由）。共用的服务端骨架见 [ADR 0007](./docs/adr/0007-shared-core-package.md)；只共享词汇的旧结论见 [ADR 0002](./docs/adr/0002-keep-workspace-plugins-separate.md)。
 - 模型域复用同一套作用域词汇（工作区、层、跟随、覆盖、求值链），但被管理对象不是「模型可见的什么」，而是模型路由本身：会话路由经 `agent.model` 写进会话日志，档位路由经 `agentOptions` 交给子智能体派发。它因而不并入另外三个域，取舍与路线见 [ADR 0003](./docs/adr/0003-model-scheme-over-agent-preset.md)。
+- 「待删态」与根表的「删除的确认态」是同一意图的两种语域，各自定义、不互相替代：前者是键盘语域（`Ctrl+D` 进入，`esc`/别的键/超时退出），后者是点击语域（按钮进危险态，点别处/超时复原）。

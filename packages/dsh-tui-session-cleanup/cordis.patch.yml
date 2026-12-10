@@ -1,0 +1,12 @@
+# 会话清理：/session-cleanup 打开全屏 scene，删除动作借 archive-manager。
+#
+# 两个 inject 都是硬依赖：
+#   commands    —— 命令注册表，没有它这条命令不会出现在补全里
+#   tuiScenes   —— 全屏 scene 注册表，没有它命令打开了也没有界面
+# 删除能力（workspaceRegistry.deleteSession）不写进 inject：它是 archive-manager
+# 运行时装上去的，取不到时 scene 内红字说明，而不是让整个插件不激活。
+- insert:
+    - id: session-cleanup
+      name: '@dreanzy/dsh-tui-session-cleanup'
+      inject: [commands, tuiScenes]
+      config: {}
