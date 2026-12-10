@@ -55,7 +55,7 @@ const S_EXTRA = () => ({
       },
       /** 主文案让开右上角的关闭按钮，长文案自己折行。 */
       toastText: { paddingRight: '22px', wordBreak: 'break-word' },
-      /** 副文案：「输入 /att-cleanup 查看」。占住左侧可用宽度，把「知道了」挤到右端。 */
+      /** 副文案：「输入 /attachment-cleanup 查看」。占住左侧可用宽度，把「知道了」挤到右端。 */
       toastHint: { flex: '1 1 auto', minWidth: 0, color: T.dim, fontSize: '12px' },
       toastFoot: { display: 'flex', alignItems: 'center', gap: '8px', marginTop: '10px' },
 })

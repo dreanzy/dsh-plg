@@ -1,7 +1,7 @@
 /**
  * 孤儿附件清理插件的装配入口。
  *
- * 只做四件装配：注册 `/att-cleanup`、挂 DST 补全树、注册客户端提醒路由、启动后刷一次 TUI
+ * 只做四件装配：注册 `/attachment-cleanup`、挂 DST 补全树、注册客户端提醒路由、启动后刷一次 TUI
  * 底栏字段。判定与搬移在 `collect.ts`，命令解析在 `command.ts`——这里不写业务。
  *
  * 不碰 `@deepseek-ai/dsh-attachment-local`：那是 npm 包，加 GC 会与升级冲突，而且
@@ -22,8 +22,13 @@ export const name = 'attachment-cleanup'
 /** 命令注册表是唯一硬依赖；其余服务按需现取，取不到只降级。 */
 export const inject = ['commands']
 
-/** 命令名，须匹配宿主 `/^[a-z][a-z0-9_-]*$/u`。 */
-export const COMMAND = 'att-cleanup'
+/**
+ * 命令名，须匹配宿主 `/^[a-z][a-z0-9_-]*$/u`。
+ *
+ * 用完整拼写，不用缩写（ADR-0029）。它同时是 DST 补全树的 root：apply 把它传给
+ * `registerCommandTrees`，所以 Tab 候选跟着命令名走，不会有第二份硬编码。
+ */
+export const COMMAND = 'attachment-cleanup'
 /** 启动后等这么久再刷底栏，避开启动高峰。 */
 export const START_DELAY_MS = 3_000
 
@@ -50,7 +55,7 @@ function reason(error: unknown): string {
 /** 锁被别的实例占着时的统一回执；`set` 与 `now` 都可能撞上。 */
 const LOCK_BUSY = '另一个 DSH 实例正在清理或写设置，这次没动。稍后再试。'
 
-/** `/att-cleanup` 的全部行为。`start` 是装配层给的异步启动器（扫描要 7 秒，不能等）。 */
+/** `/attachment-cleanup` 的全部行为。`start` 是装配层给的异步启动器（扫描要 7 秒，不能等）。 */
 export async function handleCommand(
   paths: Paths,
   raw: string,
@@ -95,7 +100,7 @@ export function apply(ctx: unknown): void {
 
   /** 底栏服务的写入口：依赖就绪后由 inject 换成注入后的子 ctx。 */
   let statusScope = context as unknown as StatusScope
-  /** `/att-cleanup` 输出末尾的诊断行；空串表示一切正常，不占位。 */
+  /** `/attachment-cleanup` 输出末尾的诊断行；空串表示一切正常，不占位。 */
   let statusNote = ''
 
   /** 刷底栏字段：启动一次、每次清理后再刷。 */
@@ -109,7 +114,7 @@ export function apply(ctx: unknown): void {
 
   // 树必须在 apply 的同步激活上下文里注册（DST 用 AsyncLocalStorage 认激活期）。
   // 释放时再求值：服务可能随后才挂上，由兜底补注册。
-  const tree = registerCommandTrees(context, paths)
+  const tree = registerCommandTrees(context, paths, COMMAND)
   context.effect?.(() => () => {
     const stop = tree.dispose()
     if (stop !== null) stop()

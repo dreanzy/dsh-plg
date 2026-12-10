@@ -5,9 +5,9 @@
  * 那 7 秒里界面完全没有反馈，看起来像卡死。改成两段——
  * 1. handler 立即返回「已开始」；
  * 2. 后台把进度写进 dsh-tui 底栏（`附件 扫描 42%`），结束后写 `last-run.json`，
- *    `/att-cleanup` 的状态行读它显示上一轮结果。
+ *    `/attachment-cleanup` 的状态行读它显示上一轮结果。
  *
- * 代价是 `/att-cleanup now` 的回执里看不到数字，必须回头打 `/att-cleanup`——所以上次结果要落盘。
+ * 代价是 `/attachment-cleanup now` 的回执里看不到数字，必须回头打 `/attachment-cleanup`——所以上次结果要落盘。
  */
 
 import { join } from 'node:path'
@@ -218,7 +218,7 @@ export function startCleanup(options: CleanupRunnerOptions): StartResult {
         flash = {
           text: `附件 ${moved}${removed}`,
           tone: result.moved.length === 0 && result.removed.length === 0 ? 'dim' : 'success',
-          detail: `用时 ${((Date.now() - startedAt) / 1000).toFixed(1)} 秒；输入 /att-cleanup 看详情`,
+          detail: `用时 ${((Date.now() - startedAt) / 1000).toFixed(1)} 秒；输入 /attachment-cleanup 看详情`,
         }
       })
       if (locked === null) {
@@ -247,6 +247,6 @@ export function startCleanup(options: CleanupRunnerOptions): StartResult {
 
   return {
     kind: 'success',
-    text: '已开始清理：正在扫描引用，进度写进 TUI 底栏。跑完打 /att-cleanup 看结果。',
+    text: '已开始清理：正在扫描引用，进度写进 TUI 底栏。跑完打 /attachment-cleanup 看结果。',
   }
 }

@@ -1,8 +1,8 @@
 {
   "name": "@dreanzy/dsh-attachment-cleanup",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
-  "description": "把无人引用的孤儿附件搬进 ~/.dsh-cleanup 并按天数回收，/att-cleanup 命令驱动，GUI 与 TUI 双面提醒。",
+  "description": "把无人引用的孤儿附件搬进 ~/.dsh-cleanup 并按天数回收，/attachment-cleanup 命令驱动，GUI 与 TUI 双面提醒。",
   "keywords": [
     "dsh",
     "dsh-plugin",

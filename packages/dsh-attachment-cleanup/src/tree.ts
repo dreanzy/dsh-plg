@@ -1,5 +1,5 @@
 /**
- * DST 的 `/att-cleanup` 子命令补全树。
+ * DST 的 `/attachment-cleanup` 子命令补全树。
  *
  * 两层：`now` / `set` / `status`，`set` 下挂常用清理天数。第二层只补**一个数**——
  * 「set 7 30 3」三个数靠手打，DST 的补全只能插入一个 token。
@@ -12,7 +12,7 @@
  *
  * 注册必须在活的激活上下文里做（DST 用 AsyncLocalStorage 认激活期），所以 apply
  * 期先试一次；拿不到就挂 inject 兜底，在依赖就绪的回调里再试。全都失败也不抛——
- * 原因留给 `/att-cleanup` 输出末尾那行，那是这条链路唯一的出口。
+ * 原因留给 `/attachment-cleanup` 输出末尾那行，那是这条链路唯一的出口。
  */
 
 import { readSettings, type Paths } from './settings.js'
@@ -34,7 +34,7 @@ interface TreeService {
   }): () => void
 }
 
-/** 注册结果：`status()` 给 `/att-cleanup` 回执看，是排查这条链路唯一的出口。 */
+/** 注册结果：`status()` 给 `/attachment-cleanup` 回执看，是排查这条链路唯一的出口。 */
 export interface TreeRegistration {
   /** 晚注册也能拿到：调用方在释放时求值，而不是此刻快照。 */
   dispose(): (() => void) | null
@@ -65,8 +65,11 @@ function methodsOf(value: object): string {
   return names.slice(0, 12).join(',')
 }
 
-/** 注册 `/att-cleanup` 的补全树；拿不到服务时不留候选，但把原因留在 `status()` 里。 */
-export function registerCommandTrees(ctx: TreeScope, paths: Paths): TreeRegistration {
+/**
+ * 注册命令的补全树。`root` 必须与命令名逐字相同（DST 用它把树挂到命令上），
+ * 因此由装配层传入，不在这里再写一份。拿不到服务时不留候选，但把原因留在 `status()` 里。
+ */
+export function registerCommandTrees(ctx: TreeScope, paths: Paths, root: string): TreeRegistration {
   let state = ''
   let dispose: (() => void) | null = null
 
@@ -77,7 +80,7 @@ export function registerCommandTrees(ctx: TreeScope, paths: Paths): TreeRegistra
       return [
         { name: 'now', description: '清理一次：扫描 → 搬孤儿 → 删超期批次' },
         { name: 'set', description: now },
-        { name: 'status', description: '看设置与上次清理（无参 /att-cleanup 同效）' },
+        { name: 'status', description: '看设置与上次清理（无参 /attachment-cleanup 同效）' },
       ]
     }
     if ((path[1] as string) !== 'set') return []
@@ -138,7 +141,7 @@ export function registerCommandTrees(ctx: TreeScope, paths: Paths): TreeRegistra
         continue
       }
       try {
-        dispose = register.call(service, { root: 'att-cleanup', children })
+        dispose = register.call(service, { root, children })
         // 成功时不说话：诊断只在被拒时出现，天天出现就是噪音。
         state = ''
         return

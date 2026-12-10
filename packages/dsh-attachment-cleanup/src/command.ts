@@ -1,5 +1,5 @@
 /**
- * `/att-cleanup` 的输入解析与渲染。
+ * `/attachment-cleanup` 的输入解析与渲染。
  *
  * 四种输入，没有旗标：无参看状态、`now` 清一次、`set` 改天数、其余打用法。
  * 解析与执行分开，测试才能只验字符串不进文件系统。
@@ -25,17 +25,17 @@ export type Parsed =
 /** 用法文本；坏输入与 `help` 共用。 */
 export const USAGE = [
   '用法：',
-  '/att-cleanup                     看设置、上次清理与清理目录',
-  '/att-cleanup now                 清理一次：扫描 → 搬孤儿 → 删超期批次',
-  '/att-cleanup set clean 7         清理天数：对象超过它才算孤儿',
-  '/att-cleanup set destroy 30      销毁天数：批次超过它才整批销毁',
-  '/att-cleanup set remind on|off   提醒开关（间隔 = 清理天数）',
+  '/attachment-cleanup                     看设置、上次清理与清理目录',
+  '/attachment-cleanup now                 清理一次：扫描 → 搬孤儿 → 删超期批次',
+  '/attachment-cleanup set clean 7         清理天数：对象超过它才算孤儿',
+  '/attachment-cleanup set destroy 30      销毁天数：批次超过它才整批销毁',
+  '/attachment-cleanup set remind on|off   提醒开关（间隔 = 清理天数）',
 ].join('\n')
 
 /** 三个设置项的显示名。 */
 const KEY_LABEL: Record<SetKey, string> = { clean: '清理天数', destroy: '销毁天数', remind: '提醒开关' }
 
-/** 解析 `/att-cleanup` 后面的原始输入。 */
+/** 解析 `/attachment-cleanup` 后面的原始输入。 */
 export function parseInput(raw: string): Parsed {
   const parts = raw.trim().split(/\s+/u).filter((part) => part !== '')
   if (parts.length === 0) return { op: 'status' }
@@ -141,7 +141,7 @@ export async function renderStatus(paths: Paths, now: Date, notes: readonly stri
     const newest = batches[batches.length - 1] as { name: string; age: number }
     lines.push(`清理目录：${String(batches.length)} 个（最早 ${oldest.name}，最新 ${newest.name}）`)
     if (expired.length > 0) {
-      lines.push(`  其中超期 ${String(expired.length)} 个，下次 /att-cleanup now 会整批销毁`)
+      lines.push(`  其中超期 ${String(expired.length)} 个，下次 /attachment-cleanup now 会整批销毁`)
     }
   }
   if (stale.length > 0) {

@@ -199,7 +199,7 @@ test('请求形状：POST 那一条路由，体是空对象，一次挂载只发
   assert.equal(calls[0].init.body, '{}')
 })
 
-test('remind 为 true 时卡片显示主文案与 /att-cleanup 副文案，两个关闭入口都能关', () => {
+test('remind 为 true 时卡片显示主文案与 /attachment-cleanup 副文案，两个关闭入口都能关', () => {
   const reminder = mod.__internals.reminderOf(REMINDER_VALUE)
   assert.deepEqual(reminder, { text: REMINDER_VALUE.text })
 
@@ -216,7 +216,7 @@ test('remind 为 true 时卡片显示主文案与 /att-cleanup 副文案，两�
     if (node.type === 'style') sheets = String(node.props.children)
   })
   assert.ok(texts.includes(REMINDER_VALUE.text), '主文案必须是服务端给的那一句：' + texts.join(' | '))
-  assert.ok(texts.includes('输入 /att-cleanup 查看'), '副文案要提示 /att-cleanup')
+  assert.ok(texts.includes('输入 /attachment-cleanup 查看'), '副文案要提示 /attachment-cleanup')
   assert.ok(texts.includes('知道了'))
 
   const close = buttons.find((node) => node.props['aria-label'] === '关闭提醒')

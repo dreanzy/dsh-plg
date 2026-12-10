@@ -60,9 +60,13 @@ mtime 距今不到 1 小时的对象一律不搬，无论天数怎么设。它�
 _Avoid_: 缓冲期、冷却时间
 
 **进度字段（Progress field）**:
-`/att-cleanup now` 在后台扫描期间写进 TUI 底栏的那一格（`附件 扫描 42%`）。命令回执不等结果，所以它是这段时间里唯一会动的东西。
+`/attachment-cleanup now` 在后台扫描期间写进 TUI 底栏的那一格（`附件 扫描 42%`）。命令回执不等结果，所以它是这段时间里唯一会动的东西。
 _Avoid_: 进度条、loading、状态栏
 
 **上次结果（Last run）**:
-上一轮清理落在 `last-run.json` 里的摘要。`/att-cleanup` 的状态行读它，因为 `/att-cleanup now` 的回执里已经没有数字了。
+上一轮清理落在 `last-run.json` 里的摘要。`/attachment-cleanup` 的状态行读它，因为 `/attachment-cleanup now` 的回执里已经没有数字了。
 _Avoid_: 运行日志、历史记录
+
+**命令名（Command name）**:
+用户输入 `/attachment-cleanup` 触发本插件的那串文字。它、插件名、**底栏字段**的 key、提醒路由段用同一拼写，都不缩写；缩写换过两次（`ac` → `att-cleanup` → 本节），理由都是念不出来、认不出是哪个插件（ADR-0029）。本插件不为旧名注册第二个入口。
+_Avoid_: 命令简写、别名

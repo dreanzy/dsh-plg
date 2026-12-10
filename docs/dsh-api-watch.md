@@ -241,7 +241,7 @@
   2. `children` 是**同步**调用，读盘来不及——候选只能来自本地缓存，缓存空了补全就消失（不影响执行）。
   2.1 子项候选还要过 `isArgumentCompletionToken`（`commands.js`）：只接受 `[a-z0-9_.:@/-]`，其余字符的候选被它**静默丢掉**。所以本地把非法字符换成 `_` 再给候选，命令解析按别名兜底（`completionName` / `matchChoice`）。
   3. 注册走 `requirePluginCaller` + `activationFiber`，但校验的是 service 自己的 ctx，第三方插件在激活期调用能通过。2026-12-06 在真实 profile 实测：拿到 service、register、两层 `children`、`dispose` 后返回空，全部正常。
-  3.1 **取服务要试两条路，不能只信 `ctx.get`**。2026-12-08 在 dsh-tui 0.20.2 实测（插件加载顺序排在 dsh-tui bundle 之后）：`apply` 期 `ctx.get('tuiCommandTrees')` 返回 `undefined`；挂 `inject(['tuiCommandTrees'])` 之后，回调里 `ctx.get('tuiCommandTrees')` 返回的壳**没有 `register` 方法**，而同一回调拿到的 ctx 上 `ctx.tuiCommandTrees` 属性访问是真服务，`register` 成功、Tab 出候选。所以 `packages/dsh-attachment-cleanup/src/tree.ts` 先当场试一次，取不到就挂 inject 兜底，每条来源都试「属性访问」与 `get()` 两种形态，结果写进 `/att-cleanup` 输出末行。
+  3.1 **取服务要试两条路，不能只信 `ctx.get`**。2026-12-08 在 dsh-tui 0.20.2 实测（插件加载顺序排在 dsh-tui bundle 之后）：`apply` 期 `ctx.get('tuiCommandTrees')` 返回 `undefined`；挂 `inject(['tuiCommandTrees'])` 之后，回调里 `ctx.get('tuiCommandTrees')` 返回的壳**没有 `register` 方法**，而同一回调拿到的 ctx 上 `ctx.tuiCommandTrees` 属性访问是真服务，`register` 成功、Tab 出候选。所以 `packages/dsh-attachment-cleanup/src/tree.ts` 先当场试一次，取不到就挂 inject 兜底，每条来源都试「属性访问」与 `get()` 两种形态，结果写进 `/attachment-cleanup` 输出末行。
 - 位置：`packages/dsh-space-pack/src/core/bindCommand.ts`（`registerCommandTrees`）、`packages/dsh-attachment-cleanup/src/tree.ts`（带 inject 兜底与双路取值）
 - 起始版本：0.20.2
 - 为什么：DSH 官方的命令注册表只有 `name` / `description` / `input.hint`，没有参数枚举或子命令。`/sp <域> <pack>` 要能 Tab 出 pack 名，只能借 TUI 这个非官方服务；它一变，表现是补全消失而不是报错，最难发现。
@@ -262,7 +262,7 @@
 - 判据：从装机 `dsh-tui` 读 `lib/types/dsh-adapter/status.d.ts` 的 `TuiStatusRuntime.setField` 签名与 `TuiStatusFieldOptions` 字段集；从 `lib/types/dsh-adapter/status.js:25-35` 确认 `TEXT_CELLS === 200`、`MAX_FIELDS === 6`、`MAX_FIELDS_PER_OWNER === 2`、`FIELD_CELLS_DEFAULT === 16`、`FIELD_CELLS_MAX === 32`、`FIELD_DETAIL_CELLS === 160`；复跑 `DSH_TUI_HOME=<dsh-tui> node --test test/admission.test.js`（未设 `DSH_TUI_HOME` 时整条 skip，看到 skip 不等于通过）
 - 上游在哪查：npm `@deepseek-harness-tui/dsh-tui` 的 dist-tag，与 `api.github.com/repos/ccch1mneyyy/dsh-TUI/releases`；两者都只作「有新版本」的信号，形状仍以装机文件为准
 - 退役：宿主提供"同一激活多段字段"或段内着色的公开面，本插件不再需要拆两段时删除
-- 备注（2026-12-08）：**取服务要试两条路**。只把 `tuiStatus` 写进 `export const inject` 再 `ctx.tuiStatus.setField(...)` 的做法依赖「插件与 TUI 服务在同一棵树且依赖已声明」；用运行时 `ctx.inject(['tuiStatus'], cb)` 的场景下，`ctx.get('tuiStatus')` 可能只给一个没有 `setField` 的壳，而 `cb` 参数上的 `ctx.tuiStatus` 属性访问才是本体。`packages/dsh-attachment-cleanup` 先试属性访问、再试 `get()`，两条都失败也不抛，把原因交给 `/att-cleanup` 输出的末行。
+- 备注（2026-12-08）：**取服务要试两条路**。只把 `tuiStatus` 写进 `export const inject` 再 `ctx.tuiStatus.setField(...)` 的做法依赖「插件与 TUI 服务在同一棵树且依赖已声明」；用运行时 `ctx.inject(['tuiStatus'], cb)` 的场景下，`ctx.get('tuiStatus')` 可能只给一个没有 `setField` 的壳，而 `cb` 参数上的 `ctx.tuiStatus` 属性访问才是本体。`packages/dsh-attachment-cleanup` 先试属性访问、再试 `get()`，两条都失败也不抛，把原因交给 `/attachment-cleanup` 输出的末行。
 
 ### attachment-cleanup-client-overlay
 

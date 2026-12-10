@@ -58,7 +58,7 @@ test('apply: 只有命令服务时也装配成功，且命令形状正确', () =
   assert.doesNotThrow(() => apply(ctx))
   assert.equal(ctx.seen.registered.length, 1)
   const definition = ctx.seen.registered[0]
-  assert.equal(definition.name, 'att-cleanup')
+  assert.equal(definition.name, 'attachment-cleanup')
   assert.equal(typeof definition.handler, 'function')
   assert.match(definition.input.hint, /set/)
 })
@@ -69,11 +69,19 @@ test('apply: 命令服务缺席时只 warn，不抛', () => {
 })
 
 test('apply: 依赖到齐时树、路由、启动钩子各在册一次', () => {
+  const roots = []
   const ctx = fakeCtx({
     connection: { fetch: { register() { return () => {} } } },
-    tuiCommandTrees: { register() { return () => {} } },
+    tuiCommandTrees: {
+      register(spec) {
+        roots.push(spec.root)
+        return () => {}
+      },
+    },
   })
   assert.doesNotThrow(() => apply(ctx))
+  // 补全树的 root 必须与命令名逐字相同，否则 DST 挂不上、Tab 不出候选。
+  assert.deepEqual(roots, [COMMAND])
   // 命令走 `ctx.commands` 直接注册，不经过 inject；这三处是底栏、路由与启动钩子。
   assert.deepEqual([...ctx.seen.injected].sort(), ['connection', 'loader', 'tuiStatus'])
 })

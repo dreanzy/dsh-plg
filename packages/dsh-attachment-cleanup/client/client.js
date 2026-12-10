@@ -63,7 +63,7 @@ const S_EXTRA = () => ({
       },
       /** 主文案让开右上角的关闭按钮，长文案自己折行。 */
       toastText: { paddingRight: '22px', wordBreak: 'break-word' },
-      /** 副文案：「输入 /att-cleanup 查看」。占住左侧可用宽度，把「知道了」挤到右端。 */
+      /** 副文案：「输入 /attachment-cleanup 查看」。占住左侧可用宽度，把「知道了」挤到右端。 */
       toastHint: { flex: '1 1 auto', minWidth: 0, color: T.dim, fontSize: '12px' },
       toastFoot: { display: 'flex', alignItems: 'center', gap: '8px', marginTop: '10px' },
 })
@@ -1677,7 +1677,7 @@ const RANK_ORDER = {
  * 孤儿附件清理的浏览器半边：右下角一张提醒卡片。
  *
  * 只做三件事：挂上 `shell.overlay` 的一个槽位、挂载后问一次服务端「今天要不要提醒」、
- * 要提醒就画一张可关闭的卡片。其余一概不管——`/att-cleanup` 命令与真正的清理都在服务端。
+ * 要提醒就画一张可关闭的卡片。其余一概不管——`/attachment-cleanup` 命令与真正的清理都在服务端。
  *
  * 拼接位置：本文件在 `window.__ModuleLoader__.load` 的 factory 末尾，共享层的
  * `S` / `T` / `Button` / `post` 都已在作用域里。
@@ -1724,7 +1724,7 @@ function ReminderCard(props) {
     h(
       'div',
       { style: S.toastFoot },
-      h('span', { key: 'hint', style: S.toastHint }, '输入 /att-cleanup 查看'),
+      h('span', { key: 'hint', style: S.toastHint }, '输入 /attachment-cleanup 查看'),
       h(Button, { variant: 'quiet', onClick: props.onDismiss, title: '关闭提醒' }, '知道了'),
     ),
     /*

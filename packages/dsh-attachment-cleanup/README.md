@@ -8,14 +8,14 @@ DSH 的附件存储不回收：会话删掉后图片仍留在 `~/.dsh/attachment
 
 | 输入 | 行为 |
 | --- | --- |
-| `/att-cleanup` | 状态：两个天数、提醒开关、上次清理日、批次目录清单。不扫描，毫秒级 |
-| `/att-cleanup now` | **立即返回**，后台扫描 → 搬孤儿 → 删超期批次；进度写 TUI 底栏，跑完打 `/att-cleanup` 看结果 |
-| `/att-cleanup set clean 7` | 清理天数 |
-| `/att-cleanup set destroy 30` | 销毁天数 |
-| `/att-cleanup set remind on` | 提醒开关（`on` / `off`） |
-| `/att-cleanup status` | 与无参同效 |
+| `/attachment-cleanup` | 状态：两个天数、提醒开关、上次清理日、批次目录清单。不扫描，毫秒级 |
+| `/attachment-cleanup now` | **立即返回**，后台扫描 → 搬孤儿 → 删超期批次；进度写 TUI 底栏，跑完打 `/attachment-cleanup` 看结果 |
+| `/attachment-cleanup set clean 7` | 清理天数 |
+| `/attachment-cleanup set destroy 30` | 销毁天数 |
+| `/attachment-cleanup set remind on` | 提醒开关（`on` / `off`） |
+| `/attachment-cleanup status` | 与无参同效 |
 
-dsh-tui 里 `/att-cleanup` 后面有补全树：`now` / `set` / `status` → `set` 下挂 `clean` / `destroy` / `remind` → 再下一层是 `0/7/14/30/90`（`remind` 下是 `on`/`off`）。
+dsh-tui 里 `/attachment-cleanup` 后面有补全树：`now` / `set` / `status` → `set` 下挂 `clean` / `destroy` / `remind` → 再下一层是 `0/7/14/30/90`（`remind` 下是 `on`/`off`）。
 
 ## 两个天数 + 一个开关
 
@@ -53,22 +53,22 @@ dsh-tui 里 `/att-cleanup` 后面有补全树：`now` / `set` / `status` → `se
 ```
 ~/.dsh-cleanup/
 ├─ settings.json                      两个天数、提醒开关、上次清理日、上次提醒日
-├─ last-run.json                       上一轮清理的摘要（`/att-cleanup` 状态行读它）
+├─ last-run.json                       上一轮清理的摘要（`/attachment-cleanup` 状态行读它）
 ├─ .cleanup.lock                      清理与写设置的跨进程锁
 └─ 2026-12-08T16-40-00/               一个批次
    ├─ journal.json                    搬了什么、多少字节、判定口径
    └─ attachments/v1/objects/bb/<hex> 相对 $DSH_HOME 的路径原样保留
 ```
 
-## 为什么 `/att-cleanup now` 不等结果
+## 为什么 `/attachment-cleanup now` 不等结果
 
 全量扫描本机 7 秒上下，而命令回执要等 handler 返回——那 7 秒界面完全没有反馈，看起来像卡死。所以它立即回一句「已开始」，然后：
 
 1. 扫描进度写进 dsh-tui 底栏：`附件 扫描 42%`；
 2. 跑完把结果顶到底栏 **10 秒**：`附件 搬3个·销毁1`（没搬没销毁时是灰字 `附件 无孤儿`），随后恢复成日常状态——未到期就整格清空；
-3. 细节留在 `last-run.json`，想细看再打一次 `/att-cleanup`，状态行会写「上次清理：2026-12-08（搬了 3 个 / 1.2 MB，销毁 1 个批次，7.2 秒）」。
+3. 细节留在 `last-run.json`，想细看再打一次 `/attachment-cleanup`，状态行会写「上次清理：2026-12-08（搬了 3 个 / 1.2 MB，销毁 1 个批次，7.2 秒）」。
 
-名字不合 `YYYY-MM-DDTHH-mm-ss` 的目录（例如旧脚本留下的 `attachments/`）不是批次，**永不自动删**，`/att-cleanup` 会单独列出来。
+名字不合 `YYYY-MM-DDTHH-mm-ss` 的目录（例如旧脚本留下的 `attachments/`）不是批次，**永不自动删**，`/attachment-cleanup` 会单独列出来。
 
 恢复（把整批剪回活区）：
 
