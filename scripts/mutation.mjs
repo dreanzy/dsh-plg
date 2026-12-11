@@ -131,7 +131,15 @@ const SERVER_LAYERS = [
         return run('node', ['--test', '--test-isolation=none', 'test/'], join(ROOT, 'packages', pkg))
       }
       for (const segment of segmentsFor(mutation)) {
-        const code = await run('node', ['--test', '--test-isolation=none', segment], join(ROOT, 'packages', pkg))
+        // mcp 段带真实子进程 fixture（echo-server / http-server）：变异态下偶尔有用例
+        // 等不到 close 事件，没有用例级超时就会一直挂到这一层的 180 秒。20 秒把它变成
+        // 一条点名的失败，整轮不再被单条拖住。
+        const extra = segment === 'test/domains/mcp/' ? ['--test-timeout=20000'] : []
+        const code = await run(
+          'node',
+          ['--test', '--test-isolation=none', ...extra, segment],
+          join(ROOT, 'packages', pkg),
+        )
         if (code !== 0) return code
       }
       return 0
@@ -374,6 +382,30 @@ const SERVER = [
     file: 'packages/dsh-space-pack/src/core/roster.ts',
     from: ' * `default` 不参与名字序：它是求值链终点，不是一张普通 pack，混进名字序里用户找',
     to: ' * `default` 不参与名字序：它是求值链终点，不是一张普通 pack，混进名字序里用户得',
+  },
+  {
+    // 2026-12-11 用户报的：切换 pack 后立刻敲 `/sp`，候选还显示旧 pack，要等 5 秒 TTL
+    // 过期才变。删掉「绑定成功即写缓存」，就退回那个症状——这条变异守着 ADR-0031。
+    name: '绑定成功后不写补全缓存',
+    file: 'packages/dsh-space-pack/src/core/bindCommand.ts',
+    from: '  spec.trees?.current?.patch(cwd, domain.id, after)',
+    to: '  void after',
+  },
+  {
+    // 同一天的第二轮：只靠 session-switched 时，重启后第一次 `/sp` 候选为空
+    // （首个会话创建不经过切换）。删掉冷启动那次订阅就复现。
+    name: '冷启动不填补全缓存',
+    file: 'packages/dsh-space-pack/src/core/bindCommand.ts',
+    from: "    subscribe('agent/created', agentCreated)",
+    to: '    void agentCreated',
+  },
+  {
+    // 猜来的主挡住事件：重启恢复多个会话时 `list()[0]` 不是前台，而它先写了
+    // `cacheCwd`。判据必须是「被信号确认过」，不是「已经有主」。
+    name: '冷启动猜来的工作区挡住事件',
+    file: 'packages/dsh-space-pack/src/core/bindCommand.ts',
+    from: '    if (cwdConfirmed) return',
+    to: '    if (cacheCwd !== null) return',
   },
 ]
 
