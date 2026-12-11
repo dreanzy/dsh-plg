@@ -22,9 +22,10 @@ off|0%|12%|13%
 - 整段只有一个颜色（`setField` 没有字形属性，加不了粗）：**峰谷档独占颜色** —— `off` 绿、`on` 红；不参与峰谷计价的模型按用量阈值着色（<80% 暗、80–95% 黄、≥95% 红）。
 - **用量 ≥80% 的窗口在数字后打 `!`**，例如 `on|0%|13%|85%!`。标记是文本，不是加粗；换标记只改 `src/format.ts` 的 `HOT_MARK`。
 - **直接跟当前会话**：订阅 TUI 的 `tui/session-switched` 通知（fire-and-forget，带 `{ kind, sessionId, previousSessionId, cwd }`，不需要授权），切换即刻跟手。另外 `session/created`、`session/event`、`modelSelection` 变化也直接采纳回调里的会话。
-- **模型只来自当前会话本身**：Agent 的 live 路由优先，其次它的 `modelSelection` 投影。读不到就不显示——不拿默认模型顶替。因此启动瞬间（`sessions=0`）与刚建的空会话都不会先画一段别人的用量。
-- **兜底对账**每 3 秒一次：只用 `~/.dsh-tui/session-mounts.json`，且仅在本进程只挂着一个会话时把它当初始值；多个会话时不猜。
+- **模型只来自当前会话本身**：`modelSelection` 投影优先，Agent 的 live 路由只做兜底。读不到就不显示——不拿默认模型顶替。因此启动瞬间（`sessions=0`）与刚建的空会话都不会先画一段别人的用量。投影优先的来由见 [ADR 0032](../../docs/adr/0032-model-selection-projection-first.md)。
+- **兜底对账**每 3 秒一次：只用 `~/.dsh-tui/session-mounts.json`，且仅在本进程只挂着一个会话时把它当初始值；多个会话时不猜。同一会话在账本里出现两次（`model switch` 会让 registry 里同一个 SessionId 有两个 agent）按一个算。
 - 无 key、401、断网：**不显示占位**。有历史快照时继续显示上一次的值，详情末尾标「取数失败」。
+- **切换模型后多久生效**：切到 opencode-go **立刻取一次数**，不等下一次轮询；切走靠 3 秒对账消失。相邻两次字段写入之间出现 5 分钟以上空白，即为故障。
 - `rate-limited` 只进详情，不改底栏颜色。
 
 ## 取数

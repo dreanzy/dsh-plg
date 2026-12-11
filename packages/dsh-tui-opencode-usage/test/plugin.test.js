@@ -31,6 +31,8 @@ function setup(options = {}) {
   const state = {
     session,
     selection: options.selection ?? { provider: 'dsh-opencode-go', model: 'glm-5.4' },
+    noProjection: options.noProjection === true,
+    fetchFails: false,
     otherSelection: { provider: 'dsh-opencode-go', model: 'deepseek-v4.1-flash' },
     defaultSelection: { provider: 'dsh-opencode-go', model: 'glm-5.4' },
     sessions: options.sessions ?? [session],
@@ -52,11 +54,16 @@ function setup(options = {}) {
   homeDir = mkdtempSync(join(tmpdir(), 'opencode-usage-'))
   process.env.DSH_TUI_HOME = homeDir
   setMounted(...(options.mounted === undefined ? [] : [options.mounted]))
-  globalThis.fetch = async (url) => ({
-    ok: true,
-    status: 200,
-    json: async () => (String(url).includes('/models') ? modelsBody : usageBody),
-  })
+  const fetches = []
+  globalThis.fetch = async (url) => {
+    fetches.push(String(url))
+    if (state.fetchFails === true) return { ok: false, status: 500, json: async () => ({}) }
+    return {
+      ok: true,
+      status: 200,
+      json: async () => (String(url).includes('/models') ? modelsBody : usageBody),
+    }
+  }
   process.env.OPENCODE_API_KEY = 'oc_sk_test'
 
   const ctx = {
@@ -89,7 +96,7 @@ function setup(options = {}) {
     },
     sessionProjections: {
       snapshot(sessionArg) {
-        if (sessionArg?.id === 'root-9') return { values: {} }
+        if (sessionArg?.id === 'root-9' || state.noProjection === true) return { values: {} }
         const value = sessionArg?.id === 'root-2' ? state.otherSelection : (state.projectionSelection ?? state.selection)
         return { values: { modelSelection: { next: value, lastUsed: value } } }
       },
@@ -132,6 +139,7 @@ function setup(options = {}) {
       handlers.get('tui/session-switched')?.({ kind: 'resume', sessionId: id, previousSessionId: 'root-1' })
     },
     setMounted,
+    fetchCount: (needle) => fetches.filter((url) => url.includes(needle)).length,
     live: () => writes.filter((write) => write.text !== undefined),
   }
 }
@@ -231,29 +239,50 @@ test('同时挂着多个会话时不猜屏幕上是哪个', async (t) => {
   harness.release()
 })
 
-test('Agent 的 live 路由压过投影里的旧值', async (t) => {
+test('投影压过 Agent 的旧路由：切到 opencode-go 后不必等重启', async (t) => {
   t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: new Date('2026-12-07T02:00:00Z') })
-  const harness = setup({ mounted: 'root-1' })
+  const harness = setup({ mounted: 'root-1', selection: { provider: 'local-gpt-2', model: 'gpt-6.2-sol' } })
   await flush()
-  harness.reset()
-  // 投影还停在 opencode-go（没记录新选择），Agent 已经切到别家。
-  harness.state.agentSelection = { provider: 'local-gpt-2', model: 'gemini-4-hydrogen' }
+  assert.equal(harness.live().length, 0)
+  // 会话切到了 opencode-go：投影已记录，Agent 的 live 路由还报旧 provider。
+  harness.state.projectionSelection = { provider: 'dsh-opencode-go', model: 'glm-5.4' }
+  harness.state.agentSelection = { provider: 'local-gpt-2', model: 'gpt-6.2-sol' }
   t.mock.timers.tick(3000)
   await flush()
-  assert.deepEqual(harness.writes.map((write) => [write.key, write.text]), [['opencode-usage', undefined]])
+  assert.deepEqual(harness.live().map((write) => write.text).slice(-1), ['42%|13%|3%'])
   harness.release()
 })
 
-test('同一会话里切了模型，说话时就刷新', async (t) => {
+test('切到别的 provider 再切回来，用量重新出现', async (t) => {
   t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: new Date('2026-12-07T02:00:00Z') })
   const harness = setup({ mounted: 'root-1' })
   await flush()
   harness.reset()
-  // 切到别家：Agent 的 live 路由变了，投影还停在旧的 opencode-go。
-  harness.state.agentSelection = { provider: 'antigravity', model: 'gemini-4-hydrogen' }
-  harness.speak()
+  harness.change({ provider: 'deepseek', model: 'deepseek-v4.1-flash' })
   await flush()
-  assert.deepEqual(harness.writes.map((write) => [write.key, write.text]), [['opencode-usage', undefined]])
+  assert.equal(harness.live().length, 0)
+  harness.change({ provider: 'dsh-opencode-go', model: 'glm-5.4' })
+  await flush()
+  assert.deepEqual(harness.live().map((write) => write.text), ['42%|13%|3%'])
+  harness.release()
+})
+
+test('投影还没有记录时用 Agent 的路由兜底', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: new Date('2026-12-07T02:00:00Z') })
+  const harness = setup({ mounted: 'root-1', noProjection: true })
+  await flush()
+  assert.deepEqual(harness.live().map((write) => write.text), ['42%|13%|3%'])
+  harness.release()
+})
+
+test('挂载账本里同一会话出现两次仍当作一个挂载', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: new Date('2026-12-07T02:00:00Z') })
+  const harness = setup({ recentless: true })
+  // model switch 会让 registry 里同一个 SessionId 出现两个 agent，账本就记两遍。
+  harness.setMounted('root-1', 'root-1')
+  t.mock.timers.tick(3000)
+  await flush()
+  assert.deepEqual(harness.live().map((write) => write.text), ['42%|13%|3%'])
   harness.release()
 })
 
@@ -280,5 +309,33 @@ test('状态没变就不重复写', async (t) => {
   harness.change({ provider: 'dsh-opencode-go', model: 'glm-5.4' })
   await flush()
   assert.equal(harness.writes.length, 0)
+  harness.release()
+})
+
+test('切到 opencode-go 时立刻取一次数，不等轮询', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: new Date('2026-12-07T02:00:00Z') })
+  const harness = setup({ mounted: 'root-1', selection: { provider: 'local-gpt-2', model: 'gpt-6.2-sol' } })
+  await flush()
+  const before = harness.fetchCount('/usage')
+  harness.state.projectionSelection = { provider: 'dsh-opencode-go', model: 'glm-5.4' }
+  harness.state.agentSelection = { provider: 'local-gpt-2', model: 'gpt-6.2-sol' }
+  t.mock.timers.tick(3000)
+  await flush()
+  assert.equal(harness.fetchCount('/usage'), before + 1)
+  harness.release()
+})
+
+test('连续取数失败时每轮仍重写一次，缓存不与屏幕脱钩', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: new Date('2026-12-07T02:00:00Z') })
+  const harness = setup({ mounted: 'root-1' })
+  await flush()
+  harness.state.fetchFails = true
+  t.mock.timers.tick(60000)
+  await flush()
+  harness.reset()
+  // 第二次失败：快照与失败标记都没变，详情与上一次逐字相同。
+  t.mock.timers.tick(60000)
+  await flush()
+  assert.equal(harness.live().length, 1)
   harness.release()
 })

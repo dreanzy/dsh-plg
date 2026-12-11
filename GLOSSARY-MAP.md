@@ -11,7 +11,7 @@
 
 - [仓库全局](./GLOSSARY.md): DSH 装配语义、四个域共有的作用域词汇，以及仓库组织约定
 - [dsh-lsp-lens](./packages/dsh-lsp-lens/GLOSSARY.md): 把语言服务器诊断在改完代码后回灌给模型的领域词汇（回灌、脏文件、发现来源、待处理）
-- [dsh-tui-opencode-usage](./packages/dsh-tui-opencode-usage/GLOSSARY.md): 在 dsh-tui 底栏常显 opencode-go 订阅用量的终端插件领域词汇（底栏字段、字段槽、用量窗口、峰谷档）
+- [dsh-tui-opencode-usage](./packages/dsh-tui-opencode-usage/GLOSSARY.md): 在 dsh-tui 底栏常显 opencode-go 订阅用量的终端插件领域词汇（底栏字段、字段槽、用量窗口、峰谷档、重显、会话挂载）
 - [dsh-tui-web-gate](./packages/dsh-tui-web-gate/GLOSSARY.md): 在 dsh-tui 里按需打开本进程 Web GUI 的领域词汇（Web GUI 门、本进程 Web GUI、登录 URL、按需打开、宿主终端、宿主浏览器块、浏览器块通道、终端内打开、失败退化）
 
 - [dsh-attachment-cleanup](./packages/dsh-attachment-cleanup/GLOSSARY.md): 把无人引用的附件对象搬进 `~/.dsh-cleanup` 并按天数回收的领域词汇（孤儿附件、引用、仅提及、清理天数、销毁天数、提醒开关、清理批次、安全垫）

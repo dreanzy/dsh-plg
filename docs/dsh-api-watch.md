@@ -315,12 +315,12 @@
 
 ### tui-session-projection-model-selection
 
-- 包：`@deepseek-ai/dsh-session-projection` / `@deepseek-ai/dsh-agent` / `@deepseek-ai/dsh-agent-default-model` / `@deepseek-ai/dsh-session`（**不含 dsh-tui**：`sessionProjections` 是官方服务，在 `dsh-session-projection/src/index.ts:32` 声明）
-- 依赖面：用 `ctx.sessionProjections.snapshot(session, ['modelSelection'])` 与 `onChanged` 读 `{ provider, model }`；没有会话记录时退回 `ctx.agentDefaultModel.currentSelection()`；当前会话靠 `ctx.sessions.list()` 的进入顺序认定；子代理用 `session.header.parentSession` 区分
-- 位置：`packages/dsh-tui-opencode-usage/src/index.ts`（`fromProjection` / `fromAgents` / `fromDefaultModel` / `syncSession`）
+- 包：`@deepseek-ai/dsh-session-projection` / `@deepseek-ai/dsh-agent` / `@deepseek-ai/dsh-session`（**不含 dsh-tui**：`sessionProjections` 是官方服务，在 `dsh-session-projection/src/index.ts:32` 声明）
+- 依赖面：用 `ctx.sessionProjections.snapshot(session, ['modelSelection'])` 与 `onChanged` 读 `{ lastUsed, next }`；**投影优先，Agent 的 `model.current()` 只兜底**（见 [ADR 0032](./adr/0032-model-selection-projection-first.md)）；**不用**默认模型，读不到就不显示；当前会话靠 `ctx.sessions.list()` 的进入顺序与 `~/.dsh-tui/session-mounts.json` 认定；子代理用 `session.header.parentSession` 区分
+- 位置：`packages/dsh-tui-opencode-usage/src/index.ts`（`fromProjection` / `fromAgents` / `syncSession`）、`src/mounts.ts`
 - 起始版本：0.2.2-rc.5
-- 为什么：`dsh-tui` 的 16 个 `ctx.tui*` 里没有模型服务，插件只能借 DSH 核心的投影、Agent 路由与默认模型三处兜底。任何一处改名或改形状都只表现为"底栏不出现"，不报错；`OPENCODE_USAGE_DEBUG=<文件>` 是唯一探针
-- 判据：确认 `dsh-agent` 仍把 `modelSelection: { lastUsed, next }` 注册进 `SessionProjectionMap`；`dsh-agent-default-model` 的服务名仍是 `agentDefaultModel` 且暴露 `currentSelection()`；`dsh-session` 仍以 `sessions` 注册且 `list()` 返回进入顺序
+- 为什么：`dsh-tui` 的 16 个 `ctx.tui*` 里没有模型服务，插件只能借 DSH 核心的投影与 Agent 路由。投影一旦不再随切换更新，就会退化成 Agent 兜底，而 Agent 的 live 路由在切 provider 后可能滞后——表现是"切到 opencode-go 后底栏一直空白"，不报错；`OPENCODE_USAGE_DEBUG=<文件>` 是唯一探针
+- 判据：确认 `dsh-agent` 仍把 `modelSelection: { lastUsed, next }` 注册进 `SessionProjectionMap`，且切换模型会写 `model/selection` 事件；`dsh-agent` 的 Agent 仍暴露 `model.current()`；`dsh-session` 仍以 `sessions` 注册且 `list()` 返回进入顺序
 - 退役：`dsh-tui` 公开"当前会话的模型"读取面后，改用它并删除本条
 
 ### opencode-go-usage-endpoint

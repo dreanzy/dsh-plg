@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { findCredential, type UsageCredential } from './credentials.js'
 import { parsePeakCatalog, type PeakMultiplier } from './peak.js'
 import { parseMountedSessions } from './mounts.js'
-import { planFields } from './plan.js'
+import { isOpencodeGoProvider, planFields } from './plan.js'
 import { parseUsage, type UsageSnapshot } from './usage.js'
 
 /** Cordis 插件名。 */
@@ -95,6 +95,10 @@ export function apply(ctx: any): void {
   let catalog: Map<string, readonly PeakMultiplier[]> | undefined
   let failed = false
   let rendered: Rendered | undefined
+  /** 启动那一次采纳不算切换：`refreshUsage()` 本来就会跑，重复请求只会抢在目录之前。 */
+  let initializing = true
+  /** 取数在飞行中就不再发第二次，避免连续切换时旧响应覆盖新响应。 */
+  let fetching = false
 
   const write = (text: string | undefined, tone: Tone, detail: string | undefined): void => {
     try {
@@ -155,17 +159,21 @@ export function apply(ctx: any): void {
     toSelection(agentOf(session)?.model?.current?.())
 
   /**
-   * 会话自己的模型，**Agent 的 live 路由优先于投影**。
+   * 会话自己的模型，**`modelSelection` 投影优先于 Agent 的 live 路由**。
    *
-   * TUI 里切模型改的是 Agent 的 options，`model.current()` 立刻反映；而
-   * `modelSelection` 投影只在记录过选择/请求后才变，于是投影会拿旧值压住新值——
-   * 表现就是"切到别的 provider 后底栏还显示用量，退出重进才对"。
+   * 两个来源都会变，但可靠性相反：TUI 切模型会往事件流写 `model/selection`
+   * （实测与切换同一秒），投影随即正确；Agent 的 `model.current()` 切 provider 后
+   * 可能还报旧值。它一优先就把新值压住，表现是"从别的 provider 切到 opencode-go
+   * 后底栏一直空白，直到进程重启"——旧结论"Agent 优先"是按反方向的现象下的，
+   * 见 docs/adr/0032-model-selection-projection-first.md。
+   *
+   * Agent 只做兜底：投影还没有记录（新会话首条请求前）时才用它。
    *
    * **不含**默认模型兜底：默认模型只在"还没有会话、或会话还没建 Agent"时代表屏幕上的
    * 模型；一旦会话有 Agent，读不到模型就是"不知道"，不能拿默认值冒充。
    */
   const caret = (session: SessionLike | undefined): Selection | undefined =>
-    fromAgents(session) ?? fromProjection(session)
+    fromProjection(session) ?? fromAgents(session)
 
   const render = (): void => {
     const plan = planFields({
@@ -188,6 +196,13 @@ export function apply(ctx: any): void {
     rendered = next
   }
 
+  /** 切到判据内的 provider 就立刻取一次数，不等下一次轮询。切走不取：字段已不可见。 */
+  const refetchOnEnter = (next: Selection): void => {
+    if (initializing) return
+    if (!isOpencodeGoProvider(next.provider)) return
+    void refreshUsage()
+  }
+
   /** 直接采纳一次会话事件；事件本身带着 session，不绕 `list()`。 */
   const adoptFrom = (session: SessionLike | undefined): void => {
     const id = idOf(session)
@@ -206,12 +221,14 @@ export function apply(ctx: any): void {
       if (selection === undefined || next.provider !== selection.provider || next.model !== selection.model) {
         selection = next
         render()
+        refetchOnEnter(next)
       }
       return
     }
     sessionId = id
     selection = next
     render()
+    if (next !== undefined) refetchOnEnter(next)
   }
 
   /**
@@ -277,8 +294,10 @@ export function apply(ctx: any): void {
   const timers: ReturnType<typeof setInterval>[] = []
 
   const refreshUsage = async (): Promise<void> => {
+    if (fetching) return
     const credential = credentialOf()
     if (credential === undefined) return
+    fetching = true
     try {
       const response = await fetch(USAGE_URL, {
         headers: { authorization: 'Bearer ' + credential.key, accept: 'application/json' },
@@ -303,6 +322,8 @@ export function apply(ctx: any): void {
       failed = true
       warn('用量取数异常：' + String(error))
       render()
+    } finally {
+      fetching = false
     }
   }
 
@@ -374,11 +395,19 @@ export function apply(ctx: any): void {
 
   ctx.effect(() => {
     syncSession()
+    initializing = false
     // 启动与 /resume 都不一定留下事件，所以对账常驻（3 秒）；稳态下只做一次 list() 与比较。
     const seedTimer = setInterval(() => { if (!stopped) syncSession() }, 3_000)
     void refreshCatalog()
     void refreshUsage()
-    timers.push(setInterval(() => { if (!stopped) { syncSession(); void refreshUsage() } }, POLL_MS))
+    timers.push(setInterval(() => {
+      if (stopped) return
+      syncSession()
+      // 丢掉渲染缓存：宿主可能已经清掉这个字段（名额挤占、热重载、上一轮写入被拒），
+      // 而我们看不到回执。每轮丢一次，取数之后必然重写一遍，缓存就不会与屏幕脱钩。
+      rendered = undefined
+      void refreshUsage()
+    }, POLL_MS))
     timers.push(setInterval(() => { if (!stopped) void refreshCatalog() }, CATALOG_MS))
     return () => {
       stopped = true
