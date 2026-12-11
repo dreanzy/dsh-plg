@@ -1,6 +1,6 @@
 {
   "name": "@dreanzy/dsh-space-pack",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "把模型、技能、MCP、插件四个域的 pack 策略装进一个插件：一个设置页、一枚 chip、一条 /sp 绑定命令。",
   "keywords": [
     "dsh",

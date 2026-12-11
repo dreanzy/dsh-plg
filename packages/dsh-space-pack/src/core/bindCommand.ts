@@ -82,6 +82,27 @@ export interface BindDomain {
   readonly apply: (cwd: string, packId: string | null) => Promise<BindOutcome>
 }
 
+/**
+ * 补全树的活句柄。
+ *
+ * 命令面要能打到补全缓存（写完立刻可见），而树在 `apply` 的同步激活期注册、命令在
+ * `commands` 注入之后注册——两者只通过这个句柄相遇。Web / headless 上树注册不上，
+ * 句柄为 `null`，命令侧的调用因此天然 no-op（ADR-0031）。
+ */
+export interface CommandTreesHandle {
+  /** 退订事件并注销树。 */
+  readonly dispose: () => void
+  /** 把「当前工作区」校准到 cwd：切会话后、或任何一次 `/sp` 执行时调用。 */
+  readonly calibrate: (cwd: string) => void
+  /** 绑定成功后，把写后回读的视图同步写进缓存。 */
+  readonly patch: (cwd: string, id: BindDomainId, view: BindView) => void
+}
+
+/** 句柄容器：树先注册、命令后注册，命令拿到的必须是容器而不是当时的快照。 */
+export interface CommandTreesSlot {
+  current: CommandTreesHandle | null
+}
+
 /** 一条命令的装配规格。 */
 export interface SpaceCommandSpec {
   readonly ctx: unknown
@@ -94,6 +115,8 @@ export interface SpaceCommandSpec {
   readonly domains: readonly BindDomain[]
   /** 域开关。命令常驻，可用性在执行时判（ADR-0025）。 */
   readonly enabled: (id: BindDomainId) => boolean
+  /** 补全树句柄；装配层在树注册后填进这个容器。 */
+  readonly trees: CommandTreesSlot
 }
 
 /** 命令结果。形状与 `dsh-commands` 的 `CommandResult` 相同。 */
@@ -131,6 +154,18 @@ function activeAgentOf(ctx: unknown): unknown {
   try {
     const out = (list as () => unknown).call(agents)
     return Array.isArray(out) ? out[0] : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** 按会话 id 取活跃 Agent。取不到返回 `undefined`（事件可能早于注册）。 */
+function agentById(ctx: unknown, sessionId: string): unknown {
+  const agents = serviceOf(ctx, 'agents')
+  const get = agents?.['get']
+  if (typeof get !== 'function') return undefined
+  try {
+    return (get as (id: string) => unknown).call(agents, sessionId)
   } catch {
     return undefined
   }
@@ -273,6 +308,9 @@ async function handle(spec: SpaceCommandSpec, invocation: Invocation): Promise<B
   // 工作区一律取 header.cwd：绑定键、面板 chip 与模型侧求值读的都是它。
   const cwd = cwdFromAgent(invocation.agent)
   if (cwd === null) return error('读不到会话所属工作区，Space Pack 绑定未改动')
+  // 任何一次执行都校准补全树：DST 的 `children` 收不到会话，命令的 agent 是唯一
+  // 准确的工作区信号（ADR-0031）。Web 上没有树，这里是 no-op。
+  spec.trees?.current?.calibrate(cwd)
 
   const raw = invocation.rawInput.trim()
   if (raw === '') return overview(spec, cwd)
@@ -431,6 +469,9 @@ async function bindTo(
     return error(`${domain.id} 绑定未写入：${reason}`)
   }
 
+  // 写后回读的视图就是要显示的东西：直接塞进补全缓存，不必等 TTL 重读（ADR-0031）。
+  spec.trees?.current?.patch(cwd, domain.id, after)
+
   const head =
     packId === null
       ? `已解除 ${cwd} 的 ${domain.id} 绑定，改按 ${DEFAULT_PACK_ID} 求值`
@@ -455,11 +496,18 @@ interface CompletionNode {
  * 给 DST 注册 `/` 菜单的子命令树：域 → pack 名。
  *
  * 探测不到 `tuiCommandTrees`（Web、headless、旧版 TUI）时返回 `null`，命令照常可用，
- * 只是没有补全。DST 的 `children` 是同步的，读盘来不及，所以这里维护一份异步缓存：
- * 注册时、每个新会话出现时、以及两次检索间隔超过 5 秒时刷新；缓存为空时返回空候选
- * （补全消失，不影响执行）。
+ * 只是没有补全。DST 的 `children` 是同步的，读盘来不及，所以这里维护一份异步缓存；
+ * **缓存什么时候更新**是这棵树的核心（ADR-0031）：
+ *
+ * 1. 绑定成功后命令面调 `patch` 同步写入——用户切完 pack 立刻可见；
+ * 2. 切会话后 `tui/session-switched` 校准工作区并重读（`agents.list()` 是注册序，
+ *    拿不到前台会话，必须靠这个事件）；
+ * 3. 其余情况按 5 秒 TTL 惰性重读，只兜「外部改动」（设置页、手工改文件）。
+ *
+ * `children` 每个渲染帧都会被调（草稿以 `/` 开头时每次渲染都重算候选），所以它只
+ * 读内存：不读盘、不写日志。
  */
-export function registerCommandTrees(spec: SpaceCommandSpec): (() => void) | null {
+export function registerCommandTrees(spec: SpaceCommandSpec): CommandTreesHandle | null {
   diagnose(`trees enter ${spec.command}`)
   const service = serviceOf(spec.ctx, 'tuiCommandTrees')
   const register = service?.['register']
@@ -468,12 +516,29 @@ export function registerCommandTrees(spec: SpaceCommandSpec): (() => void) | nul
 
   /** 域名 → 该域视图；`null` 表示还没读到。 */
   let cache: Map<BindDomainId, BindView> | null = null
+  /** 缓存属于哪个工作区。换会话时它变，缓存随之作废。 */
+  let cacheCwd: string | null = null
+  /**
+   * `cacheCwd` 是**信号**给的（命令 / 事件），还是冷启动时按 `list()[0]` 猜的。
+   *
+   * 猜来的主必须能被后来的事件推翻：重启恢复多个会话时 `list()[0]` 是最早创建的那个，
+   * 不是前台。
+   */
+  let cwdConfirmed = false
   let refreshedAt = 0
   let refreshing = false
   let pending = false
 
   /** 菜单每次检索都会调 `children`，缓存超过这个年龄才重读，避免连着敲键就扫盘。 */
   const CACHE_TTL_MS = 5_000
+
+  /** 换工作区即作废缓存；同一工作区不动（数据还有效，重读只会让画面闪一下）。 */
+  const setCwd = (cwd: string): void => {
+    if (cacheCwd === cwd) return
+    cacheCwd = cwd
+    cache = null
+    refreshedAt = 0
+  }
 
   const refresh = async (): Promise<void> => {
     if (refreshing) {
@@ -482,20 +547,12 @@ export function registerCommandTrees(spec: SpaceCommandSpec): (() => void) | nul
     }
     refreshing = true
     try {
-      const agents = serviceOf(spec.ctx, 'agents')
-      const live = (() => {
-        const list = agents?.['list']
-        if (typeof list !== 'function') return -1
-        try {
-          const out = (list as () => unknown).call(agents)
-          return Array.isArray(out) ? out.length : -2
-        } catch {
-          return -3
-        }
-      })()
-      const cwd = cwdFromAgent(activeAgentOf(spec.ctx))
-      diagnose(`trees refresh agents=${String(live)} cwd=${String(cwd)}`)
+      // 命令校准过的工作区优先；没校准过（冷启动）才退回活跃 agent。
+      const cwd = cacheCwd ?? cwdFromAgent(activeAgentOf(spec.ctx))
+      diagnose(`trees refresh cwd=${String(cwd)}`)
       if (cwd === null) return
+      // 一开始读就把归属定下来：并发到达的 agent 事件据此判断「缓存已有主」。
+      cacheCwd = cwd
       const next = new Map<BindDomainId, BindView>()
       for (const domain of spec.domains) {
         if (!spec.enabled(domain.id)) continue
@@ -507,6 +564,8 @@ export function registerCommandTrees(spec: SpaceCommandSpec): (() => void) | nul
       }
       cache = next
       refreshedAt = Date.now()
+    } catch {
+      // 一次读失败不该让 `void refresh()` 变成未处理的 rejection。
     } finally {
       refreshing = false
       if (pending) {
@@ -516,11 +575,67 @@ export function registerCommandTrees(spec: SpaceCommandSpec): (() => void) | nul
     }
   }
 
+  /**
+   * 校准当前工作区。
+   *
+   * 同一工作区只让下一次检索重读一次：命令执行本身可能只是在看清单，不该打断画面。
+   */
+  const calibrate = (cwd: string): void => {
+    cwdConfirmed = true
+    if (cacheCwd === cwd && cache !== null) {
+      refreshedAt = 0
+      return
+    }
+    setCwd(cwd)
+    void refresh()
+  }
+
+  /**
+   * 绑定成功后写入刚回读的视图。
+   *
+   * 缓存还不是这个工作区的（多会话、冷启动）就只能重读：宁可这一帧旧，也不把别人的
+   * 工作区数据塞进来。
+   */
+  const patch = (cwd: string, id: BindDomainId, view: BindView): void => {
+    if (cacheCwd !== cwd || cache === null) {
+      setCwd(cwd)
+      void refresh()
+      return
+    }
+    cache.set(id, view)
+    // 视图是刚写盘并回读的，等于此刻刚读过：年龄归零，别让 TTL 立刻又判过期。
+    refreshedAt = Date.now()
+  }
+
+  /** 切会话（DST 的 `tui/session-switched`）：当前工作区跟着换。 */
+  const sessionSwitched = (event: unknown): void => {
+    const sessionId = asRecord(event)?.['sessionId']
+    if (typeof sessionId !== 'string' || sessionId === '') return
+    const cwd = cwdFromAgent(agentById(spec.ctx, sessionId))
+    if (cwd !== null) calibrate(cwd)
+  }
+
+  /**
+   * 会话出现（`agent/created`）：**只用于冷启动**。
+   *
+   * 启动顺序是「装配插件 → 恢复/创建会话」，`apply` 期与 `inject` 回调跑的时候
+   * `agents.list()` 还是空的，缓存因此一直没主，用户重启后第一次敲 `/` 只能拿到空
+   * 候选（要等下一次检索触发的后台重读）。这个事件是用户敲键之前唯一到达的信号。
+   *
+   * 只在主还没被信号确认时采用：子代理创建也会触发它，而它们的 cwd 可能不同；
+   * 主一旦由命令或 `session-switched` 确认，就不再改。反过来，冷启动按 `list()[0]`
+   * 猜出来的主不算确认——猜错的正是它。
+   */
+  const agentCreated = (event: unknown): void => {
+    if (cwdConfirmed) return
+    const cwd = cwdFromAgent(asRecord(event)?.['agent'])
+    if (cwd !== null) calibrate(cwd)
+  }
+
   const children = (path: readonly string[]): readonly CompletionNode[] => {
-    // 缓存过期就顺手补一次：绑定改过之后，下一次敲 Tab 就能看到新值。
+    // 每个渲染帧都会走到这里：缓存过期就顺手补一次，别在这里写日志或读盘。
     if (Date.now() - refreshedAt > CACHE_TTL_MS) void refresh()
     const snapshot = cache
-    diagnose(`trees children path=${JSON.stringify(path)} cache=${snapshot === null ? 'empty' : String(snapshot.size)}`)
     if (snapshot === null) return []
     if (path.length <= 1) {
       return spec.domains.map((domain) => {
@@ -570,11 +685,33 @@ export function registerCommandTrees(spec: SpaceCommandSpec): (() => void) | nul
   }
 
   try {
-    const dispose = (register as (provider: unknown) => unknown).call(service, {
+    const disposeTree = (register as (provider: unknown) => unknown).call(service, {
       root: spec.command,
       children,
     })
     diagnose(`trees register ${spec.command} ok`)
+
+    /** 订阅一个宿主事件；订阅不上只失去一条校准信号，不影响树本身。 */
+    const offs: (() => void)[] = []
+    const subscribe = (name: string, listener: (payload: unknown) => void): void => {
+      const on = asRecord(spec.ctx)?.['on']
+      if (typeof on !== 'function') return
+      try {
+        const off = (on as (event: string, callback: (payload: unknown) => void) => unknown).call(
+          spec.ctx,
+          name,
+          listener,
+        )
+        if (typeof off === 'function') offs.push(off as () => void)
+      } catch {
+        // 订阅不上就只靠校准与 TTL。
+      }
+    }
+    // DST 只给这一个「前台会话换了」的信号（`agents.list()` 是注册序，拿不到前台）。
+    subscribe('tui/session-switched', sessionSwitched)
+    // 冷启动时用它填第一次候选；用户敲键之前只有这里会来。
+    subscribe('agent/created', agentCreated)
+
     // 注册后拉一次候选；失败只是没有补全。
     void refresh()
     // apply 那一刻 agents 常常还没注册，这一次刷新会空跑。等它可用再补一次，
@@ -589,28 +726,23 @@ export function registerCommandTrees(spec: SpaceCommandSpec): (() => void) | nul
         // 注入不上就只靠 TTL 刷新。
       }
     }
-    const on = asRecord(spec.ctx)?.['on']
-    let off: unknown = undefined
-    if (typeof on === 'function') {
-      try {
-        off = (on as (name: string, listener: () => void) => unknown).call(spec.ctx, 'agent/created', () => {
-          void refresh()
-        })
-      } catch {
-        off = undefined
-      }
-    }
-    return () => {
-      try {
-        if (typeof off === 'function') off()
-      } catch {
-        // 退订失败不影响释放注册。
-      }
-      try {
-        if (typeof dispose === 'function') dispose()
-      } catch {
-        // 同上。
-      }
+    return {
+      dispose: () => {
+        for (const off of offs) {
+          try {
+            off()
+          } catch {
+            // 退订失败不影响释放注册。
+          }
+        }
+        try {
+          if (typeof disposeTree === 'function') (disposeTree as () => void)()
+        } catch {
+          // 同上。
+        }
+      },
+      calibrate,
+      patch,
     }
   } catch (thrown) {
     diagnose(`trees register ${spec.command} failed: ${String(thrown)}`)

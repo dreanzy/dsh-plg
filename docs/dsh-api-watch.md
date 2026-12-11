@@ -239,6 +239,7 @@
 - 依赖面：`ctx.get('tuiCommandTrees')` 上的 `register({ root, children })`，返回 disposer；`children(canonicalPath)` 返回 `{ name, description }` 节点数组。
   1. `root` 必须与命令注册名逐字相同，且匹配 `^[a-z][a-z0-9_-]*$`；重复注册抛错。
   2. `children` 是**同步**调用，读盘来不及——候选只能来自本地缓存，缓存空了补全就消失（不影响执行）。
+  2.2 **`children` 每个渲染帧都会被调**（`PromptInput.js` 里草稿以 `/` 开头时在组件体内重算候选，`command-completions.js:199` → `childrenFor`，无前端缓存；2026-12-11 源码取证）。所以 `children` 里**不准读盘、不准写日志**——同步 `appendFileSync` 一次都不行，它按帧节奏跑。缓存怎么更新见 [ADR-0031](./adr/0031-completion-cache-patched-on-bind.md)。
   2.1 子项候选还要过 `isArgumentCompletionToken`（`commands.js`）：只接受 `[a-z0-9_.:@/-]`，其余字符的候选被它**静默丢掉**。所以本地把非法字符换成 `_` 再给候选，命令解析按别名兜底（`completionName` / `matchChoice`）。
   3. 注册走 `requirePluginCaller` + `activationFiber`，但校验的是 service 自己的 ctx，第三方插件在激活期调用能通过。2026-12-06 在真实 profile 实测：拿到 service、register、两层 `children`、`dispose` 后返回空，全部正常。
   3.1 **取服务要试两条路，不能只信 `ctx.get`**。2026-12-08 在 dsh-tui 0.20.2 实测（插件加载顺序排在 dsh-tui bundle 之后）：`apply` 期 `ctx.get('tuiCommandTrees')` 返回 `undefined`；挂 `inject(['tuiCommandTrees'])` 之后，回调里 `ctx.get('tuiCommandTrees')` 返回的壳**没有 `register` 方法**，而同一回调拿到的 ctx 上 `ctx.tuiCommandTrees` 属性访问是真服务，`register` 成功、Tab 出候选。所以 `packages/dsh-attachment-cleanup/src/tree.ts` 先当场试一次，取不到就挂 inject 兜底，每条来源都试「属性访问」与 `get()` 两种形态，结果写进 `/attachment-cleanup` 输出末行。
@@ -248,6 +249,18 @@
 - 判据：从装机 `dsh-tui` 读 `lib/types/dsh-adapter/command-trees.d.ts` 的 `TuiCommandTreeProvider`（`root` / `children` / `descriptions`）与 `CommandCompletionNode`（`name` / `description` / `aliases` / `example`）字段集；确认 `command-trees.js` 的 `register` 仍校验 root 正则、`children` 仍同步返回数组；跑 `node --test test/core/bindCommand.test.js` 的「补全树」三条
 - 上游在哪查：npm `@deepseek-harness-tui/dsh-tui` 的 dist-tag，与 `api.github.com/repos/ccch1mneyyy/dsh-TUI/releases`；形状以装机文件为准
 - 退役：DSH 官方命令注册表提供参数枚举或子命令机制（ADR-0022 的「何时重新考虑」同一条），或 TUI 把 `tuiCommandTrees` 写成对外稳定契约
+
+### tui-session-switched
+
+- 包：`@deepseek-harness-tui/dsh-tui`
+- 依赖面：cordis 事件 `tui/session-switched`，载荷 `{ kind: 'new' | 'resume' | 'rewind' | 'fork', sessionId, previousSessionId? }`，声明在 `lib/types/dsh-adapter/extension-events.d.ts` 的 `declare module '@deepseek-ai/cordis'` 的 `Events` 里；它是「live session 已替换」的 fire-and-forget 通知，监听器抛错只被记录、不外传。`resume` 也在内，切回已 park 的会话同样触发。
+- 位置：`packages/dsh-space-pack/src/core/bindCommand.ts`（`sessionSwitched`：用 `agents.get(sessionId)` 的 `header.cwd` 校准补全树的工作区）
+- 起始版本：0.20.2
+- 为什么：`agents.list()` 是 registration order（`dsh-agent` 的 `store` 是 `Map`），`list()[0]` 是最早创建、还活着的会话，不是前台会话；`agents` 服务也没有 `active()` / `current()`。多工作区并行时靠下标猜工作区，会安静地显示别的工作区的「当前值」。这是唯一准确的「前台换了」信号。
+- 判据：从装机 `dsh-tui` 的 `lib/types/dsh-adapter/extension-events.d.ts` 确认 `Events` 里仍有 `'tui/session-switched'(event: TuiSessionSwitchedEvent): void | Promise<void>`，且 `TuiSessionSwitchedEvent` 仍含 `sessionId`；在 TUI 里切换一次工作区/会话，确认 `$DSH_HOME/logs/bind-command.log` 里的 `trees refresh cwd=` 跟着变
+- 上游在哪查：npm `@deepseek-harness-tui/dsh-tui` 的 dist-tag，与 `api.github.com/repos/ccch1mneyyy/dsh-TUI/releases`；形状以装机文件为准
+- 退役：宿主提供「当前前台会话」的查询服务（`agents` 上可现取，而不是事件）——那时本条删除，改为每次检索现取
+- 备注（2026-12-11）：**未做运行期打点验证**。类型与 client 侧派发代码都在，但没在真实 TUI 里确认过一次切换会派发。不派发时退回「只靠 `/sp` 校准」：功能仍成立，只是切到新工作区后要先执行一次命令。同日的实测：删掉 `agent/created` 监听、只留本事件时，重启后第一次 `/sp` 的候选为空（`apply` 与 `inject(['agents'])` 回调跑的时候还没有会话，首个会话也不是一次「切换」）。所以 `agent/created` 仍留着，只做冷启动填充——见 `bindCommand.ts` 的 `agentCreated`。
 
 ### tui-status-setfield-budget
 

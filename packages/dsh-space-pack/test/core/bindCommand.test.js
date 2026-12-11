@@ -1,5 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { registerCommandTrees, registerSpaceCommand } from '../../lib/core/bindCommand.js'
 
 /**
@@ -23,7 +24,7 @@ const AGENT = { session: { header: { cwd: 'C:/work' } } }
  * `get` 对未知服务抛错而不是返回 `undefined`——宿主就是这么做的，替身若返回
  * `undefined`，取不到服务的降级路径测不到。
  */
-function fakeContext({ commands = true, trees = false, domains = [] } = {}) {
+function fakeContext({ commands = true, trees = false, domains = [], byId = new Map() } = {}) {
   const definitions = []
   const providers = []
   const listeners = new Map()
@@ -48,7 +49,10 @@ function fakeContext({ commands = true, trees = false, domains = [] } = {}) {
           }
         }
         if (name === 'agents') {
-          return { list: () => domains.length === 0 ? [] : [AGENT] }
+          return {
+            list: () => (domains.length === 0 ? [] : [AGENT]),
+            get: (id) => byId.get(id),
+          }
         }
         throw new Error(`未声明的服务：${name}`)
       },
@@ -64,8 +68,8 @@ function fakeContext({ commands = true, trees = false, domains = [] } = {}) {
     },
     definitions,
     providers,
-    emit(event) {
-      for (const listener of listeners.get(event) ?? []) listener()
+    emit(event, payload) {
+      for (const listener of listeners.get(event) ?? []) listener(payload)
     },
   }
 }
@@ -107,6 +111,7 @@ function specOf(ctx, domains, overrides = {}) {
     hint: '<域> <pack 名>',
     domains,
     enabled: () => true,
+    trees: { current: null },
     ...overrides,
   }
 }
@@ -321,7 +326,7 @@ test('补全树：第一层四个域，第二层 pack 名，第三层按前缀�
   // 第三层必须是空：pack 名是叶子，DST 在尾随空格时会拿已选好的名字再问一次。
   assert.deepEqual(providers[0].children(['sp', 'mcp', 'beta']), [])
 
-  stop()
+  stop.dispose()
   assert.equal(providers.length, 0)
 })
 
@@ -333,7 +338,7 @@ test('补全树：域关闭时描述为「域已关闭」', async () => {
   await tick()
   const domains = providers[0].children(['sp'])
   assert.equal(domains[0].description, '域已关闭')
-  stop()
+  stop.dispose()
 })
 const ALIAS_CHOICES = [
   { id: 'default', name: 'default', builtin: true, summary: '' },
@@ -348,7 +353,7 @@ test('补全：DST 词法不接受的字符显示成 _', async () => {
   await tick()
   const names = providers[0].children(['sp', 'mcp']).map((node) => node.name)
   assert.deepEqual(names, ['default', 'agy_ds', 'ut0_wc'])
-  stop()
+  stop.dispose()
 })
 
 test('别名能绑定：点选插入的名字解析回原名', async () => {
@@ -372,7 +377,7 @@ test('别名撞车：两条都规范化成同一名字时都不列举', async ()
   const stop = registerCommandTrees(specOf(ctx, [domainOf('mcp', fake, [])]))
   await tick()
   assert.deepEqual(providers[0].children(['sp', 'mcp']).map((node) => node.name), ['default'])
-  stop()
+  stop.dispose()
 })
 
 test('别名被别的原名占着：只列举原名，原名仍可精确绑定', async () => {
@@ -386,7 +391,7 @@ test('别名被别的原名占着：只列举原名，原名仍可精确绑定',
   const stop = registerCommandTrees(specOf(ctx, [domainOf('mcp', fake, [])]))
   await tick()
   assert.deepEqual(providers[0].children(['sp', 'mcp']).map((node) => node.name), ['default', 'a_b'])
-  stop()
+  stop.dispose()
 
   const applied = []
   const box = fakeContext()
@@ -394,4 +399,136 @@ test('别名被别的原名占着：只列举原名，原名仍可精确绑定',
   const hit = await runOf(box.definitions[0], 'mcp a_b')
   assert.equal(hit.kind, 'success')
   assert.deepEqual(applied, [{ cwd: 'C:/work', packId: 'p2' }])
+})
+
+/**
+ * 按 cwd 给出不同「当前 pack」的替身。
+ *
+ * 「当前值」是这次修复的主战场：读错工作区时它显示的是别人的当前值，比旧值更糟，
+ * 所以断言必须落在能区分 cwd 的名字上。
+ */
+function cwdView() {
+  return async (cwd) => ({
+    binding: 'p1',
+    packId: 'p1',
+    choices: [
+      { id: 'default', name: 'default', builtin: true, summary: '' },
+      { id: 'p1', name: cwd, builtin: false, summary: '' },
+    ],
+  })
+}
+
+function cwdDomain(view = cwdView()) {
+  return { id: 'mcp', view, apply: async () => ({ warnings: [] }) }
+}
+
+test('补全：绑定成功后立刻返回新值，不等 TTL', async () => {
+  const ascii = [
+    { id: 'default', name: 'default', builtin: true, summary: '' },
+    { id: 'p1', name: 'alpha', builtin: false, summary: '' },
+  ]
+  const fake = fakeView({ binding: null, packId: 'default' }, ascii)
+  const { ctx, providers, definitions } = fakeContext({ trees: true, domains: ['mcp'] })
+  const trees = { current: null }
+  const spec = specOf(ctx, [domainOf('mcp', fake, [])], { trees })
+  trees.current = registerCommandTrees(spec)
+  registerSpaceCommand(spec)
+  await tick()
+  assert.match(providers[0].children(['sp'])[0].description, /当前：未绑定/)
+
+  const result = await runOf(definitions[0], 'mcp alpha')
+  assert.equal(result.kind, 'success')
+  // 不推进时钟：只有「绑定成功即写缓存」才能在这一帧看到新值（ADR-0031）。
+  assert.match(providers[0].children(['sp'])[0].description, /当前：alpha/)
+})
+
+test('补全：换工作区后未重读完的那一帧不显示旧工作区的当前值', async () => {
+  const { ctx, providers, definitions } = fakeContext({ trees: true, domains: ['mcp'] })
+  const trees = { current: null }
+  const spec = specOf(ctx, [cwdDomain()], { trees })
+  trees.current = registerCommandTrees(spec)
+  registerSpaceCommand(spec)
+  await tick()
+  assert.match(providers[0].children(['sp'])[0].description, /当前：C:\/work/)
+
+  const other = { session: { header: { cwd: 'C:/other' } } }
+  const pending = runOf(definitions[0], 'mcp p1', other)
+  // 校准已把缓存作废、重读还没回来：宁可空，也不能把 work 的当前值顶上去。
+  assert.deepEqual(providers[0].children(['sp']), [])
+  await pending
+})
+
+test('补全：切会话后读新工作区（tui/session-switched）', async () => {
+  const byId = new Map([['sess-b', { session: { header: { cwd: 'C:/b' } } }]])
+  const { ctx, providers, emit } = fakeContext({ trees: true, domains: ['mcp'], byId })
+  const trees = { current: null }
+  trees.current = registerCommandTrees(specOf(ctx, [cwdDomain()], { trees }))
+  await tick()
+  assert.match(providers[0].children(['sp'])[0].description, /当前：C:\/work/)
+
+  emit('tui/session-switched', { kind: 'resume', sessionId: 'sess-b' })
+  await tick()
+  assert.match(providers[0].children(['sp'])[0].description, /当前：C:\/b/)
+})
+
+test('补全：冷启动首个会话出现后就有候选，不等第一次检索', async () => {
+  // 重启顺序是「装配插件 → 恢复会话」：apply 期 list() 是空的，缓存没有主。
+  const { ctx, providers, emit } = fakeContext({ trees: true, domains: [] })
+  const trees = { current: null }
+  trees.current = registerCommandTrees(specOf(ctx, [cwdDomain()], { trees }))
+  await tick()
+  assert.deepEqual(providers[0].children(['sp']), [])
+
+  emit('agent/created', { agent: { session: { header: { cwd: 'C:/work' } } }, source: 'startup' })
+  await tick()
+  assert.match(providers[0].children(['sp'])[0].description, /当前：C:\/work/)
+})
+
+test('补全：缓存已有主后，子代理创建不改工作区', async () => {
+  const { ctx, providers, emit } = fakeContext({ trees: true, domains: [] })
+  const trees = { current: null }
+  trees.current = registerCommandTrees(specOf(ctx, [cwdDomain()], { trees }))
+  await tick()
+
+  emit('agent/created', { agent: { session: { header: { cwd: 'C:/work' } } }, source: 'startup' })
+  await tick()
+  emit('agent/created', { agent: { session: { header: { cwd: 'C:/sub' } } }, source: 'startup' })
+  await tick()
+  assert.match(providers[0].children(['sp'])[0].description, /当前：C:\/work/)
+})
+
+test('补全：冷启动猜出来的工作区能被会话事件推翻', async () => {
+  // list() 只给得出工作区 a（AGENT = C:/work），而前台其实是 C:/b。
+  // 重启恢复多个会话时 `list()[0]` 不是前台，猜错的必须让位给事件。
+  const { ctx, providers, emit } = fakeContext({ trees: true, domains: ['mcp'] })
+  const trees = { current: null }
+  trees.current = registerCommandTrees(specOf(ctx, [cwdDomain()], { trees }))
+  await tick()
+  assert.match(providers[0].children(['sp'])[0].description, /当前：C:\/work/)
+
+  emit('agent/created', { agent: { session: { header: { cwd: 'C:/b' } } }, source: 'resume' })
+  await tick()
+  assert.match(providers[0].children(['sp'])[0].description, /当前：C:\/b/)
+})
+
+test('没有 tuiCommandTrees 时：命令注册与执行照旧，句柄为 null', async () => {
+  const fake = fakeView({ binding: null, packId: 'default' })
+  const { ctx, definitions } = fakeContext({ trees: false })
+  const trees = { current: null }
+  const spec = specOf(ctx, [domainOf('mcp', fake, [])], { trees })
+  trees.current = registerCommandTrees(spec)
+  assert.equal(trees.current, null)
+  registerSpaceCommand(spec)
+  const result = await runOf(definitions[0])
+  assert.equal(result.kind, 'success')
+  assert.match(result.text, /工作区：C:\/work/)
+})
+
+test('补全：children 不在渲染热路径上写日志', () => {
+  const source = readFileSync(new URL('../../src/core/bindCommand.ts', import.meta.url), 'utf8')
+  const start = source.indexOf('const children = (path')
+  const end = source.indexOf('try {\n    const disposeTree')
+  assert.ok(start > 0 && end > start, '锚点没找到，测试要跟着实现更新')
+  // `children` 每个渲染帧都会被调，同步 appendFileSync 会拖慢画面并撑大日志。
+  assert.doesNotMatch(source.slice(start, end), /diagnose\(/)
 })

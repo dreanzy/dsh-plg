@@ -18,6 +18,7 @@ import {
   resolveSession,
   type BindDomain,
   type BindDomainId,
+  type CommandTreesSlot,
   type Envelope,
   type SpaceCommandSpec,
 } from './core/index.js'
@@ -92,6 +93,11 @@ export function apply(ctx: unknown): void {
   }
 
   // 一条 `/sp` 收拢四域：域名做参数，域开关在执行时判（ADR-0025）。
+  //
+  // 补全树的句柄走容器：树在下面同步注册，命令在 `commands` 注入之后才注册，命令面
+  // 要能打到树的缓存（绑定成功立刻可见，见 ADR-0031）。Web/headless 上树注册不上，
+  // 容器一直是 `null`，命令侧的调用天然 no-op。
+  const trees: CommandTreesSlot = { current: null }
   const spec: SpaceCommandSpec = {
     ctx: context,
     command: 'sp',
@@ -99,6 +105,7 @@ export function apply(ctx: unknown): void {
     hint: '<域> <pack 名>',
     domains: handles.map((handle) => handle.bind),
     enabled: (id: BindDomainId) => gate.enabled(id),
+    trees,
   }
 
   // 补全树必须在这里注册，不能搬进 inject 回调。
@@ -107,8 +114,11 @@ export function apply(ctx: unknown): void {
   // 靠 AsyncLocalStorage 认「还在激活期」；inject 的回调是依赖就绪之后才执行的，那时
   // 这个上下文已经没了，注册会抛 "requires a live Cordis activation context"（实测）。
   // 树只依赖 tuiCommandTrees、不依赖 commands，所以不必等注入。
-  const stopTrees = registerCommandTrees(spec)
-  if (stopTrees !== null) context.effect(() => stopTrees)
+  trees.current = registerCommandTrees(spec)
+  if (trees.current !== null) {
+    const handle = trees.current
+    context.effect(() => handle.dispose)
+  }
 
   // 没有命令服务时静默跳过——那是「没有命令面」，不是故障，与 connection 一致。
   context.inject(['commands'], () => {

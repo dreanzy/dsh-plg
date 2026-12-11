@@ -71,7 +71,7 @@ _Avoid_: 全局层、默认配置、兜底方案
 _Avoid_: pack 命令、切换命令、enable
 
 **补全树（Completion tree）**:
-第三方终端界面（dsh-tui）提供的子命令候选服务，命令可以给自己挂一棵两层树（域 → pack 名）。它是可选增强：探不到就没有候选，命令照常可用。属于脆弱依赖，登记在 [docs/dsh-api-watch.md](./docs/dsh-api-watch.md)。
+第三方终端界面（dsh-tui）提供的子命令候选服务，命令可以给自己挂一棵两层树（域 → pack 名）。它是可选增强：探不到就没有候选，命令照常可用。属于脆弱依赖，登记在 [docs/dsh-api-watch.md](./docs/dsh-api-watch.md)。候选来自本地缓存：绑定命令在写后回读时补丁、切会话时按 `tui/session-switched` 校准，5 秒 TTL 只兜外部改动（[ADR-0031](./docs/adr/0031-completion-cache-patched-on-bind.md)）。
 _Avoid_: 补全、自动完成、建议列表
 
 **层（Layer）**:

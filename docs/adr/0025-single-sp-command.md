@@ -50,7 +50,7 @@ DST 的 `/plugin enable <名称|id>` 是**插件生命周期**动作：启用 pr
 
 - **旧四条命令、选择面板整段、描述重注册与文件看门全部删除。** 骨架从 662 行降到 472 行（含新增的总览、清单与补全树）。
 - **术语表要跟着改**：「绑定命令」从「四个领域各一条」改为「一条、域名做参数」；「选择面板」退役；「域开关」里「命令」这一项从「摘掉该域的命令」改为「该域的子命令拒绝执行」。
-- **DST 的补全树是可选增强**：`/sp` 注册后探测 `ctx.get('tuiCommandTrees')`，给出一棵两层树（域 → pack 名）。它是非官方接口，已在 [docs/dsh-api-watch.md](../dsh-api-watch.md) 登记 `tui-command-trees`；探测不到就是没有补全，命令照常可用。树必须在 `apply` 的同步激活上下文里注册——inject 回调延后执行时，DST 的 `register` 会以 "requires a live Cordis activation context" 拒绝。
+- **DST 的补全树是可选增强**：`/sp` 注册后探测 `ctx.get('tuiCommandTrees')`，给出一棵两层树（域 → pack 名）。它是非官方接口，已在 [docs/dsh-api-watch.md](../dsh-api-watch.md) 登记 `tui-command-trees`；探测不到就是没有补全，命令照常可用。树必须在 `apply` 的同步激活上下文里注册——inject 回调延后执行时，DST 的 `register` 会以 "requires a live Cordis activation context" 拒绝。候选的更新时间模型见 [ADR-0031](./0031-completion-cache-patched-on-bind.md)。
 - **补全候选的名字会被规范化**：DST 只接受 `[a-z0-9_.:@/-]` 作为子项候选，`ut0|wc`、`agy+ds`、中文名都会被它过滤掉。本地在候选里把非法字符换成 `_`（`completionName`），命令解析按「id → 原名 → 别名」三步匹配（`matchChoice`）；别名撞车或换完只剩符号的名字不列举，只能手打。
 - **命令期不再有交互**：所有信息在输出里，所有决定在输入里。取消一行命令不会再影响绑定。
 

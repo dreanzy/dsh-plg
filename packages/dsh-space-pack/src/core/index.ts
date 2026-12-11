@@ -35,6 +35,8 @@ export {
   type BindDomainId,
   type BindOutcome,
   type BindView,
+  type CommandTreesHandle,
+  type CommandTreesSlot,
   type SpaceCommandSpec,
 } from './bindCommand.js'
 
