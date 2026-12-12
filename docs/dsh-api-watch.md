@@ -317,7 +317,7 @@
 
 - 包：`@deepseek-ai/dsh-session-projection` / `@deepseek-ai/dsh-agent` / `@deepseek-ai/dsh-session`（**不含 dsh-tui**：`sessionProjections` 是官方服务，在 `dsh-session-projection/src/index.ts:32` 声明）
 - 依赖面：用 `ctx.sessionProjections.snapshot(session, ['modelSelection'])` 与 `onChanged` 读 `{ lastUsed, next }`；**投影优先，Agent 的 `model.current()` 只兜底**（见 [ADR 0032](./adr/0032-model-selection-projection-first.md)）；**不用**默认模型，读不到就不显示；当前会话靠 `ctx.sessions.list()` 的进入顺序与 `~/.dsh-tui/session-mounts.json` 认定；子代理用 `session.header.parentSession` 区分
-- 位置：`packages/dsh-tui-opencode-usage/src/index.ts`（`fromProjection` / `fromAgents` / `syncSession`）、`src/mounts.ts`
+- 位置：`packages/dsh-tui-opencode-usage/src/index.ts`（`fromProjection` / `fromAgents` / `syncSession`）、`packages/dsh-tui-opencode-usage/src/mounts.ts`
 - 起始版本：0.2.2-rc.5
 - 为什么：`dsh-tui` 的 16 个 `ctx.tui*` 里没有模型服务，插件只能借 DSH 核心的投影与 Agent 路由。投影一旦不再随切换更新，就会退化成 Agent 兜底，而 Agent 的 live 路由在切 provider 后可能滞后——表现是"切到 opencode-go 后底栏一直空白"，不报错；`OPENCODE_USAGE_DEBUG=<文件>` 是唯一探针
 - 判据：确认 `dsh-agent` 仍把 `modelSelection: { lastUsed, next }` 注册进 `SessionProjectionMap`，且切换模型会写 `model/selection` 事件；`dsh-agent` 的 Agent 仍暴露 `model.current()`；`dsh-session` 仍以 `sessions` 注册且 `list()` 返回进入顺序
@@ -327,7 +327,7 @@
 
 - 包：外部（`opencode.ai`，非 `@deepseek-ai/*`）
 - 依赖面：`GET /inference/go/v1/usage` 返回 `{ usage: { rolling, weekly, monthly } }`，每项 `{ percent: 0-100, resetsAt, status }`；`GET /inference/go/v1/models` 的 `cost.multipliers[].when` 决定峰谷档
-- 位置：`packages/dsh-tui-opencode-usage/src/index.ts:34`、`:35`；解析在 `src/usage.ts` 与 `src/peak.ts`
+- 位置：`packages/dsh-tui-opencode-usage/src/index.ts:34`、`:35`；解析在 `packages/dsh-tui-opencode-usage/src/usage.ts` 与 `packages/dsh-tui-opencode-usage/src/peak.ts`
 - 起始版本：2026-12-04 实测（`percent` 为整数，rolling/weekly/monthly 各一）
 - 为什么：订阅服务的私有接口，没有任何兼容承诺。窗口改名、`percent` 改成小数或字符串、`multipliers` 换形状，表现都是"字段消失"或"峰谷档恒为 off"——不报错
 - 判据：`node .tmp/opencode-usage/probe-usage.mjs` 看三个窗口仍带 `percent/status/resetsAt`；`curl https://opencode.ai/inference/go/v1/models` 看 `cost.multipliers` 仍在
@@ -363,15 +363,15 @@
 - 判据：读装机 `dsh-tui/package.json` 的 `peerDependencies`，对当前 dsh 版本的每个 `@deepseek-ai/dsh-*` 判是否落在 `||` 列举里；不在就是升级会断
 - 退役：上游把 `peerDependencies` 改成 semver 区间（如 `^0.2.2`），不再逐版本列举
 
-### tui-session-mounts-and-last-used
+### tui-session-mounts
 
-- 包：`@deepseek-harness-tui/dsh-tui`（私有文件 `~/.dsh-tui/session-mounts.json` 与 `~/.dsh-tui/last-used.json`）
+- 包：`@deepseek-harness-tui/dsh-tui`（私有文件 `~/.dsh-tui/session-mounts.json`）
 - 依赖面：`{ version, owners: [{ pid, startedAt, sessionIds }] }`；插件按 `process.pid` 取本进程挂着的**会话集合**——它是 attached + parked 后台会话的并集，**没有顺序语义**，所以只用于「本进程是否还挂着它」与「只有一个挂载会话时的初值」，不能当成"屏幕上的那个会话"
-- 位置：`packages/dsh-tui-opencode-usage/src/mounts.ts`、`src/recent.ts`
+- 位置：`packages/dsh-tui-opencode-usage/src/mounts.ts`
 - 起始版本：0.20.2
-- 为什么：TUI 没向插件公开"屏幕上那个会话"。`last-used.json` 是 MRU（每次 `/resume` touch），取时间戳最大者即刚切到的会话；`session-mounts.json` 只是本进程挂着的集合，没有顺序语义，只能回答"还挂着吗"与单会话时的初值。两者都是私有文件，变了只表现为"退回启发式"，不报错
-- 判据：`/resume` 切一个会话后，`last-used.json` 里该会话的时间戳变成最大；`session-mounts.json` 里本进程 pid 的 `sessionIds` 包含它
-- 退役：`dsh-tui` 公开"当前会话"的读取面后，改用它并删除本条
+- 为什么：TUI 没向插件公开本进程挂着了哪些会话。`session-mounts.json` 只是集合，没有顺序语义，只能回答"还挂着吗"与单会话时的初值。它是私有文件，变了只表现为"退回启发式"，不报错
+- 判据：`/resume` 切一个会话后，`session-mounts.json` 里本进程 pid 的 `sessionIds` 包含它
+- 退役：`dsh-tui` 公开挂载账本的读取面（如导出 `readSessionOwners`）后，改用它并删除本条
 
 ### tui-session-switched-notification
 
@@ -381,7 +381,7 @@
 - 起始版本：0.20.2
 - 为什么：这是唯一能直接说"屏幕会话变了"的信号。名字与 `tui/session-switch`（决策事件，veto-only、需授权）只差时态，容易被混为一谈——把通知当成决策来订阅会永久 pending
 - 判据：`OPENCODE_USAGE_DEBUG=<文件>` 启动后看 `switch subscription via host:` 一行。实测 0.20.2：`ctx.get('tuiPluginHost', false)` 与 `ctx.tuiPluginHost` 都是 `undefined`（`host=false`），补的 `ctx.inject(['tuiPluginHost'])` 回调也从未触发，`session-switched` 日志 0 条。结论：该服务在第三方插件上下文里不可见，`/resume` 只能靠 `session/created` 与 `session/event`
-- 退役：存在更正式的"当前会话"读取面后，本条与 MRU、挂载账本两条一起删
+- 退役：存在更正式的"当前会话"读取面后，本条与挂载账本条目一起删
 
 
 ### tui-session-mounts-occupancy
@@ -393,7 +393,7 @@
 - 为什么：删会话前必须知道「另一个 dst 终端是否正在写这份追加日志」。`deleteSessionCore` 只处理本进程的 live 会话，对别的进程按冷会话直接 `rm`，对方还拿着已删目录里的 fd 继续写。dst 没有公开的占用查询（`package.json` exports 里没有 `sessionMounts`，`readSessionOwners` 不可 import），只能手读这份私有 ledger
 - 判据：`session-mounts.json` 的顶层仍是 `{ version, owners: [...] }`，`owners[]` 仍带 `pid` 与 `sessionIds`；且 `pair two dst terminals` 时删除端能从文件里认出对方 pid 为活。形状变了的表现是「读不出 owner、全部判为空闲」——静默失效，不报错
 - 退役：dst 把占用查询作为公开 API 交出来（`channel` 上的 `occupancyOf`、或导出的 `readSessionOwners`）；那时改用 API 并删除本条
-- 备注：与 [`tui-session-mounts-and-last-used`](#tui-session-mounts-and-last-used) 是同一文件的两个用途，**不要合并**——那条的退役条件是「公开当前会话」，本条是「公开占用查询」，两者先后到达时只该删其中一条
+- 备注：与 [`tui-session-mounts`](#tui-session-mounts) 是同一文件的两个用途，**不要合并**——那条关心本进程挂着谁（`pid === process.pid` 的记录），本条关心别的进程是否还占着（`pid !== process.pid` 且活着）；两块读取面先后公开时只删对应的一条
 
 ## blocked
 
