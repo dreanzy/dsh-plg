@@ -550,13 +550,40 @@ function officialRoot(): { kind: 'archive' | 'dir'; path: string } | null {
 
 
 /**
+ * 试过的 `node_modules` 根，按尝试顺序，已去重。
+ *
+ * 两条来源：`argv` 里含 `node_modules` 的路径向上取根，以及各平台 npm 全局前缀下的
+ * `node_modules` 与 `lib/node_modules`。
+ *
+ * **只此一份。** `npmOfficialScopes` 用它找官方包，`describeOfficialScopes` 用它列
+ * 「试过哪些目录」。`372a188` 加诊断时被迫同步改两处——那正是漏改一处就静默分叉的形状。
+ */
+export function nodeModulesRoots(): string[] {
+  const out: string[] = []
+  const seen = new Set<string>()
+  const add = (root: string) => {
+    if (seen.has(root)) return
+    seen.add(root)
+    out.push(root)
+  }
+  for (const hint of process.argv) {
+    if (typeof hint !== 'string' || hint === '') continue
+    const root = nodeModulesRootOf(hint)
+    if (root !== null) add(root)
+  }
+  for (const prefix of npmPrefixCandidates()) {
+    add(join(prefix, 'node_modules'))
+    add(join(prefix, 'lib', 'node_modules'))
+  }
+  return out
+}
+
+/**
  * npm 全局安装形态下官方包所在的 scope（`@deepseek-ai` 目录）——**全部**候选，不是一个。
  *
  * 桌面版把官方包打进 `app.asar/dsh/node_modules/@deepseek-ai/<包>`；npm 全局安装时
  * 它们躺在 dsh 包自己依赖的 node_modules 下。只认 asar 的版本在 npm 安装下一个官方包
  * 都扫不到——面板上表现为「没识别到任何官方插件」，而策略文件里那些开关全变成残留键。
- *
- * 候选来源两条：argv 里含 node_modules 的路径向上取根，以及各平台 npm 全局默认前缀。
  *
  * 这里必须返回**所有**存在的 scope，不能「第一个命中就返回」。实测踩过：argv 里那条
  * 路径的最近 node_modules 根是某个包的私有依赖目录，里面恰好有 `@deepseek-ai`（只有
@@ -566,22 +593,12 @@ function officialRoot(): { kind: 'archive' | 'dir'; path: string } | null {
 function npmOfficialScopes(): string[] {
   const out: string[] = []
   const seen = new Set<string>()
-  const add = (scopes: readonly string[]) => {
-    for (const scope of scopes) {
+  for (const root of nodeModulesRoots()) {
+    for (const scope of officialScopesUnder(root)) {
       if (seen.has(scope)) continue
       seen.add(scope)
       out.push(scope)
     }
-  }
-  for (const hint of process.argv) {
-    if (typeof hint !== 'string' || hint === '') continue
-    const root = nodeModulesRootOf(hint)
-    if (root === null) continue
-    add(officialScopesUnder(root))
-  }
-  for (const prefix of npmPrefixCandidates()) {
-    add(officialScopesUnder(join(prefix, 'node_modules')))
-    add(officialScopesUnder(join(prefix, 'lib', 'node_modules')))
   }
   return out
 }
@@ -641,21 +658,15 @@ function npmPrefixCandidates(): string[] {
  *
  * 面板在「一个官方插件都没识别到」时把这份列表打出来。环境变量可能被启动器改写，
  * 光看代码猜不出来；让用户直接看到试过哪些路径、哪个存在，比再猜一轮有用。
+ *
+ * 候选来源与 `npmOfficialScopes` 共用 `nodeModulesRoots()`：两处各写一遍时，
+ * 加一条新来源必须记得改第二个地方。
  */
 export function describeOfficialScopes(): string[] {
   const out: string[] = []
-  const describe = (scope: string) => {
-    const info = statSync(scope, { throwIfNoEntry: false })
-    out.push(scope + (info !== undefined && info.isDirectory() ? ' [存在]' : ' [不存在]'))
-  }
-  for (const hint of process.argv) {
-    if (typeof hint !== 'string' || hint === '') continue
-    const root = nodeModulesRootOf(hint)
-    if (root !== null) describe(root)
-  }
-  for (const prefix of npmPrefixCandidates()) {
-    describe(join(prefix, 'node_modules'))
-    describe(join(prefix, 'lib', 'node_modules'))
+  for (const root of nodeModulesRoots()) {
+    const info = statSync(root, { throwIfNoEntry: false })
+    out.push(root + (info !== undefined && info.isDirectory() ? ' [存在]' : ' [不存在]'))
   }
   return out
 }

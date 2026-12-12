@@ -8,7 +8,9 @@ import {
   candidateTools,
   catalogPath,
   defaultCatalogFeed,
+  describeOfficialScopes,
   fingerprint,
+  nodeModulesRoots,
   profileScanCertain,
   setProfileDirHint,
 } from '../../../lib/domains/plugin/catalog.js'
@@ -767,4 +769,40 @@ test('宿主本体不作为插件候选', async () => {
     'TUI 本体同样不该进名册',
   )
   assert.ok(catalog.plugins.some((plugin) => plugin.pkg === 'fake-real'))
+})
+
+/* -------------------------------------------------------------------- *
+ * 官方包定位：候选根
+ * ------------------------------------------------------------------ */
+
+/**
+ * 定位逻辑此前零测试。
+ *
+ * 「官方包在哪」被修过三次（`e5fee33` → `de45b06` → `372a188`），每次都只能改搜索
+ * 策略——因为环境线索读在模块内部，单测造不出。这几条至少把「候选根怎么来」钉住，
+ * 并锁住「找包」与「诊断」两处同源。
+ */
+
+test('候选根：argv 里的 node_modules 路径向上取根，同一根只留一次', () => {
+  const saved = process.argv.slice()
+  process.argv.push(join('C:', 'x', 'node_modules', '@deepseek-ai', 'dsh', 'bin', 'dsh.js'))
+  process.argv.push(join('C:', 'x', 'node_modules', '@deepseek-ai', 'dsh', 'other.js'))
+  try {
+    const roots = nodeModulesRoots()
+    const hits = roots.filter((root) => /x[\\/]node_modules$/u.test(root))
+    assert.equal(hits.length, 1, JSON.stringify(roots))
+  } finally {
+    process.argv.length = 0
+    process.argv.push(...saved)
+  }
+})
+
+test('诊断列表与候选根同源：同一组路径，带存在性后缀', () => {
+  const roots = nodeModulesRoots()
+  const described = describeOfficialScopes().map((line) => line.replace(/ \[(?:存在|不存在)\]$/u, ''))
+  assert.deepEqual(described, roots, '两处各写一遍枚举时，加一条来源必须记得改第二个地方')
+  assert.ok(
+    describeOfficialScopes().every((line) => / \[(?:存在|不存在)\]$/u.test(line)),
+    '每一行都要标存在性',
+  )
 })
