@@ -237,27 +237,22 @@ const SERVER = [
   },
   {
     // 悬空绑定被当成有效 pack：packs['toString'] 拿到原型链上的函数。
-    name: 'MCP 绑定解析退回下标取值',
-    file: 'packages/dsh-space-pack/src/domains/mcp/store.ts',
-    from: '!Object.hasOwn(packs, binding)',
-    to: 'packs[binding] === undefined',
-  },
-  {
-    name: '插件绑定解析退回下标取值',
-    file: 'packages/dsh-space-pack/src/domains/plugin/store.ts',
-    from: '!Object.hasOwn(packs.packs, binding)',
-    to: 'packs.packs[binding] === undefined',
+    //
+    // 四个域共用 core 的 `resolveBound` 一条判定（原先 skill/plugin/mcp 各一份、
+    // model 那份漏了 hasOwn），所以这里一条变异覆盖四域；抓住它的是
+    // test/core/policy.test.js 的 resolveBound 用例。
+    name: '绑定解析退回下标取值（四域共用一条判定）',
+    file: 'packages/dsh-space-pack/src/core/policy.ts',
+    from: '  if (!Object.hasOwn(packs, binding)) return { id: defaultId, pack: null }',
+    to: '  if (packs[binding] === undefined) return { id: defaultId, pack: null }',
   },
   {
     // 失效后在飞的刷新把旧值写回：保存策略后永久不生效，直到文件字节数或 mtime 变化。
-    name: 'MCP 快照失效后仍回填旧值',
-    file: 'packages/dsh-space-pack/src/domains/mcp/snapshot.ts',
-    from: '    if ((epochs.get(key) ?? 0) === epoch) entries.set(key, { value, fingerprint: stamp })',
-    to: '    entries.set(key, { value, fingerprint: stamp })',
-  },
-  {
-    name: '技能快照失效后仍回填旧值',
-    file: 'packages/dsh-space-pack/src/domains/skill/snapshot.ts',
+    //
+    // 记账收进 core 之后一条覆盖两域（技能、MCP）；原先那两条只有 file 不同，
+    // 「一处语义、两处实现」的实测结果。
+    name: '快照失效后仍回填旧值（两域共用一条记账）',
+    file: 'packages/dsh-space-pack/src/core/snapshot-cache.ts',
     from: '    if ((epochs.get(key) ?? 0) === epoch) entries.set(key, { value, fingerprint: stamp })',
     to: '    entries.set(key, { value, fingerprint: stamp })',
   },
@@ -406,6 +401,23 @@ const SERVER = [
     file: 'packages/dsh-space-pack/src/core/bindCommand.ts',
     from: '    if (cwdConfirmed) return',
     to: '    if (cacheCwd !== null) return',
+  },
+  {
+    // 重建时不释放上一轮：宿主对同一 agent id 再发一次 `created`（恢复、重连）时，
+    // 旧遮蔽副本/旧掩码留在宿主上没人能释放；而新 state 的计划键是空的，
+    // 「没变就跳过」会直接返回，旧资源永远撤不掉。
+    name: '生命周期重建时不释放上一轮',
+    file: 'packages/dsh-space-pack/src/core/lifecycle.ts',
+    from: '        await options.dispose(previous, agent)',
+    to: '        void previous',
+  },
+  {
+    // 在飞的重读写回旧工作区的数据：refresh 逐个 await 域的 view，期间可能换工作区。
+    // 去掉世代号比对，那一轮回来仍 `cache = next`——补全显示上一个工作区的 pack 名。
+    name: '补全缓存在飞的一轮照样写回',
+    file: 'packages/dsh-space-pack/src/core/bindCommand.ts',
+    from: '      if (epoch !== cacheEpoch) return',
+    to: '      if (epoch !== cacheEpoch) void epoch',
   },
 ]
 

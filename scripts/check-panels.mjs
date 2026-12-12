@@ -111,6 +111,62 @@ function stripComments(source) {
 }
 
 /**
+ * 从 `{` 起按花括号配对扫到配对的 `}`，跳过字符串与注释。找不到返回 -1。
+ *
+ * 给「逐个 handler 判」用：全局数出现次数会被 `stopEscape` 自身的定义与无关代码
+ * 抬高，注入一个不拦 Esc 的 handler 也照样通过——那不是判据，是安慰。
+ */
+function matchBrace(text, start) {
+  let depth = 0
+  let quote = null
+  let lineComment = false
+  let blockComment = false
+  for (let index = start; index < text.length; index += 1) {
+    const char = text[index]
+    const next = text[index + 1]
+    if (lineComment) {
+      if (char === '\n') lineComment = false
+      continue
+    }
+    if (blockComment) {
+      if (char === '*' && next === '/') {
+        blockComment = false
+        index += 1
+      }
+      continue
+    }
+    if (quote !== null) {
+      if (char === '\\') {
+        index += 1
+        continue
+      }
+      if (char === quote) quote = null
+      continue
+    }
+    if (char === '/' && next === '/') {
+      lineComment = true
+      index += 1
+      continue
+    }
+    if (char === '/' && next === '*') {
+      blockComment = true
+      index += 1
+      continue
+    }
+    if (char === '"' || char === "'" || char === '`') {
+      quote = char
+      continue
+    }
+    if (char === '{') depth += 1
+    else if (char === '}') {
+      depth -= 1
+      if (depth === 0) return index
+    }
+  }
+  return -1
+}
+
+/**
  * 界面基调红线里能用字符串表达的那几条（见 docs/ui-baseline.md）。
  *
  * 只收「当前已满足、且回潮会静默坏掉」的：不测渲染，测的是「这条纪律还在不在」。
@@ -120,33 +176,69 @@ const BASELINE = [
   {
     // 红线 12：宿主的设置弹层把 Esc 当「关闭面板」。不拦的话，改名改到一半按 Esc
     // 以为在反悔，结果整个面板连带未保存的改动一起没了。
+    //
+    // 判法：逐个进 handler 体看，不是在整份源码里数出现次数。数次数会被
+    // `stopEscape` 自己的定义与无关代码抬高（2026-12-12 实测：注入一个只处理 Enter
+    // 的 handler，旧判法照样通过）。参数名不设限——早期只认 `(event)`，写 `(e)` 就漏。
     name: '每个 onKeyDown 都拦 Esc',
     check(source) {
-      const handlers = source.match(/onKeyDown:s*(event)s*=>s*{/g) ?? []
-      const stopEscape = (source.match(/stopEscape(event)/g) ?? []).length
-      const inline = (source.match(/event.key === 'Escape'/g) ?? []).length
-      // 每个内联 handler 要么自己判 Escape，要么调 stopEscape；两者加起来要够。
-      return handlers.length === 0 || stopEscape + inline >= handlers.length
+      const code = stripComments(source)
+      const handler = /onKeyDown:\s*\(([A-Za-z_$][\w$]*)\)\s*=>\s*\{/gu
+      let match
+      while ((match = handler.exec(code)) !== null) {
+        const open = match.index + match[0].length - 1
+        const close = matchBrace(code, open)
+        // 配不上对按违规处理：宁可报错，也不要静默放过一个解不开的 handler。
+        if (close < 0) return false
+        const body = code.slice(open, close + 1)
+        if (!body.includes('Escape') && !body.includes('stopEscape(')) return false
+      }
+      return true
     },
     detail: '有 onKeyDown 没拦 Esc：宿主的设置弹层会把它当「关闭面板」',
   },
   {
     // 红线 13：设置页在 settings.section，chip 弹层在 shell.overlay，是两棵没有父子
     // 关系的 DOM。样式表只在一处渲染，另一处的按钮就只剩内联尺寸。
-    name: '样式表在两个挂载点各注入一次',
+    //
+    // 只查 `PANEL_CSS`：`CHIP_CSS` 已随四域各自的 chip 一起删掉（合并 chip 归外壳，
+    // 用 `shell.js` 的 `SPACE_CSS`）。原来这里还数 `CHIP_CSS` 出现次数，而它最后全靠
+    // `__internals` 里的引用凑够——验的是一张没人渲染的表。
+    name: '面板样式表在两个挂载点各注入一次',
+    // shortcut: 只数引用次数，分不清「两个挂载点各一次」与「同一处写两次」。真按挂载点
+    // 验需要解析组件树，这里只读文本。出现「同一处写两次也算通过」的实际事故时再升级。
     check(source) {
-      return (source.match(/CHIP_CSS/g) ?? []).length >= 2 && (source.match(/PANEL_CSS/g) ?? []).length >= 2
+      return (source.match(/PANEL_CSS/g) ?? []).length >= 2
     },
-    detail: 'CHIP_CSS / PANEL_CSS 只被引用一次：另一个挂载点的按钮会落回浏览器默认样式',
+    detail: 'PANEL_CSS 只被引用一次：设置页或弹层那一侧的按钮会落回浏览器默认样式',
   },
   {
     // 红线 14：行同时有「当前」「待保存」和 hover 三种底色，内联写其中一种就把
     // :hover 压死。统一用 data-state 让 CSS 决定叠加顺序。
-    name: '可点行的状态底色走 data-state',
+    //
+    // 只数出现次数不够：2026-12-12 发现四域 pack 行的类是硬编码的 `dsh-<域>-pack-row`，
+    // 而规则写的是 `.__PREFIX__-row[data-state]`，**一处都匹配不上**——`data-state` 全在，
+    // 样式却从来没应用过，而这条检查一路放行。用户看到的是「怎么调颜色都没变化」。
+    // 现在逐个核对：每个挂了 data-state 的元素，className 里必须有 `__PREFIX__-row`。
+    name: '可点行的 data-state 与 CSS 类名对得上',
     check(source) {
-      return (source.match(/data-state/g) ?? []).length >= 2
+      const marks = [...source.matchAll(/'data-state':/g)]
+      // 没有可点行状态的包不适用（`dsh-attachment-cleanup` 就没有）。
+      if (marks.length === 0) return true
+      // 只有一处说明少了一个挂载点（设置页与弹层都该有），不是这条要拦的东西——
+      // 但一处也没有却是可疑的，所以 0 放行、1 判红。
+      if (marks.length < 2) return false
+      for (const mark of marks) {
+        // 仓库写法一致：className 就在 data-state 前几行。取最近的那个，
+        // 贪心匹配会把上一个元素的类名抓过来，故用最后一个。
+        const head = source.slice(Math.max(0, mark.index - 600), mark.index)
+        const names = [...head.matchAll(/className:\s*'([^']*)'/g)]
+        if (names.length === 0) return false
+        if (!names[names.length - 1][1].includes('__PREFIX__-row')) return false
+      }
+      return true
     },
-    detail: '没有 data-state：行状态底色只能内联，会把 :hover 压死',
+    detail: '某行有 data-state 但 className 不含 __PREFIX__-row：CSS 规则匹配不上，状态底色会静默失效',
   },
   {
     // 红线 2：--dsw-alias-state-idle-primary 在暗色主题下解析成接近白色，与白色圆点
@@ -258,6 +350,58 @@ function loadFactory(path) {
   if (typeof mod !== 'object' || mod === null) throw new Error('factory 没有返回对象')
   if (typeof mod.apply !== 'function') throw new Error('factory 的返回值缺少 apply')
   return { entry, mod }
+}
+
+/**
+ * 判据自身的自检：拿固定源码跑一遍，确认它**会红**。
+ *
+ * 为什么要有：红线 12 的正则曾经少一个反斜杠（`s*` 而不是 `\s*`），于是它匹配不到
+ * 任何 handler、恒返回 true，从加入起从未运行过。一条恒真的检查比没有检查更坏——
+ * 它让人以为有人守着。所以每改一条判据，就在下面加一条「违规必须被抓」的用例。
+ */
+const SELF_TEST = [
+  {
+    rule: '每个 onKeyDown 都拦 Esc',
+    source: "h('input', { onKeyDown: (event) => { if (event.key === 'Escape') event.stopPropagation() } })",
+    expect: true,
+  },
+  {
+    rule: '每个 onKeyDown 都拦 Esc',
+    source: "h('input', { onKeyDown: (event) => { if (event.key === 'Enter') go() } })",
+    expect: false,
+  },
+  {
+    // 参数名不叫 event 也不能漏。
+    rule: '每个 onKeyDown 都拦 Esc',
+    source: "h('input', { onKeyDown: (e) => { stopEscape(e) } })",
+    expect: true,
+  },
+  {
+    // handler 体里有嵌套花括号时，配对要能扫到真正的那一对。
+    rule: '每个 onKeyDown 都拦 Esc',
+    source: "h('input', { onKeyDown: (event) => { if (flag) { go() } } }, null)",
+    expect: false,
+  },
+]
+
+for (const probe of SELF_TEST) {
+  const rule = BASELINE.find((entry) => entry.name === probe.rule)
+  if (rule === undefined) {
+    console.error('check-panels: 自检引用了不存在的判据「' + probe.rule + '」')
+    process.exit(1)
+  }
+  const actual = rule.check(probe.source)
+  if (actual !== probe.expect) {
+    console.error(
+      'check-panels: 自检失败——判据「' +
+        probe.rule +
+        '」' +
+        (probe.expect ? '把合规源码判成了违规' : '没能抓住违规源码') +
+        '：' +
+        probe.source,
+    )
+    process.exit(1)
+  }
 }
 
 let failures = 0

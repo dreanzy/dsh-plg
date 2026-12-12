@@ -81,7 +81,11 @@ export function loadClient(clientUrl, options = {}) {
     clearTimeout,
     process: { platform },
     // 打开 effects 时组件会真的发请求；给它一个不发网络的桩。
-    fetch: () => Promise.resolve({ status: 200, json: () => Promise.resolve({ ok: true, value: {} }) }),
+    // `options.fetch` 用来构造失败路径（`ok: false`）与按域名给不同响应——
+    // 默认恒 `{ ok: true, value: {} }` 只能验「不抛」，验不到「失败怎么降级」。
+    fetch:
+      options.fetch ??
+      (() => Promise.resolve({ status: 200, json: () => Promise.resolve({ ok: true, value: {} }) })),
   }
   vm.runInNewContext(readFileSync(clientUrl, 'utf8'), sandbox, { filename: 'client.js' })
   if (captured.length !== 1) throw new Error('模块必须通过 __ModuleLoader__.load 注册一次')
