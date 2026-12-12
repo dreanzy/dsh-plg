@@ -84,7 +84,7 @@ robocopy $env:USERPROFILE\.dsh-cleanup\2026-12-08T16-40-00 $env:USERPROFILE\.dsh
 
 - GUI toast 需要客户端插件；改 `client/*.js` 后要重新构建（`pnpm build:client`）。
 - 宿主没有通用通知服务，toast 是本插件自己画的 `shell.overlay`。
-- 本机没有 `tuiStatus` / `tuiCommandTrees` 时对应功能静默降级，命令照常可用。
+- 当前宿主没有 `tuiStatus` / `tuiCommandTrees` 时对应功能静默降级，命令照常可用。
 
 ## 验证
 
