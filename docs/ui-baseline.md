@@ -90,6 +90,11 @@ border-radius: var(--dsw-radius-sm)`。裸文字按钮（`padding: 2px 4px`、�
 把 `<style>` 只在设置页渲染，弹层里的按钮就只剩内联尺寸，边框与底色落回浏览器默认
 ——表现是"那边的按钮永远是一条黑框，改多少遍 CSS 都没用"。chip 图标那边同理。
 
+> 2026-12-12：space-pack 的 chip 与弹层归外壳（`shell.js` 的 `SpaceChip` /
+> `SpaceChipOverlay` / `SPACE_CSS`），四域各自的那一份已删。`CHIP_CSS` 与 `S.chip`
+> 现在只剩 `dsh-attachment-cleanup` 的浮层关闭按钮在用——它们是**跨包**的共享层键，
+> 删之前要看全部消费者。`check-panels` 那条断言已收窄成只查 `PANEL_CSS`。
+
 **14. 可点行的状态底色用 `data-state`，不要内联。**
 行同时有「当前」「待保存」和 hover 三种底色，内联写其中一种就把 `:hover` 压死（红线 7）。
 统一用「包名前缀 + `-row`」的类 + `data-state="current|pending"`，让 CSS 决定叠加顺序。

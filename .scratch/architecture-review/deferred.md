@@ -87,11 +87,15 @@ ADR-0007:47 已明确：三份写循环的「继续 / 停批 / 抛出」是各�
 
 ### 已否决：两份快照骨架合一
 
+> **2026-12-12 已撤销**，见本文末的「已撤销的否决」与 [ADR-0036](../../docs/adr/0036-snapshot-cache-into-core.md)。当时的两条理由（键规则不同、值形状不同）经逐段对比都不成立。
+
 当次修完 MCP 的世代号缺口后评估：两份的键规则（MCP 多 scope 维度）与值形状（MCP 值里多两张派生表）本就不同，合进 core 需要参数化键与值，属同一类走样。改为在注释里写死「两份缓存语义必须一致」，并由同名用例守护。
 
 ### 仍然待办
 
 MCP 的差异基线不含组级（`mcp/effective.ts:86` 的 `itemGlobal ?? true`，另两域是 `?? groupGlobal ?? true`），见 `.scratch/effective-into-core/issues/04-mcp-diff-baseline.md`。
+
+> **2026-12-12：第 1 步已做**——`test/domains/mcp/effective.test.js` 加了「差异基线不看组级（已知缺陷，锁现状）」，`effective.ts` 那行也加了指向本 issue 的注释。第 2 步（人工在面板上构造「组级关、项级未记录」确认该不该出现）与第 3 步（改基线）仍是产品判断，未动。
 
 ### 生效视图的客户端半边：未做，且原方案有一处站不住
 
@@ -105,3 +109,46 @@ MCP 的差异基线不含组级（`mcp/effective.ts:86` 的 `itemGlobal ?? true`
 `skill/policy.ts:293`、`plugin/policy.ts:277`、`mcp/policy.ts:355` 的函数体逐字相同，只差返回类型。抽 `groupIdOf` 时没顺手带上：它依赖各域的 `EMPTY_PACK` 常量，收进 core 需要一个 fallback 入参，改动面比 `groupIdOf` 大。
 
 触发条件：下次动这三个文件时一起收，或出现第五个域。
+
+## 2026-12-12 评审：已完成八项，剩余五项
+
+当次评审的完整报告写在 OS 临时目录（不入库）。这里只记落地结果与没动的原因。
+
+### 已完成
+
+1. **红线 12 的判据原本恒真。** `check-panels.mjs` 的正则写成了 `onKeyDown:s*(event)s*=>s*{`——`\s` 丢了反斜杠，匹配到的是「零个或多个字面量 s」，于是 `handlers.length` 恒为 0、判据恒返回 true，自从加入起从未运行过。修完拼写后发现判据仍然弱（数全局出现次数，被 `stopEscape` 自身的定义抬高，注入一个不拦 Esc 的 handler 也照样通过），因此一并改成**逐个进 handler 体判**，并给判据加了 `SELF_TEST` 自检——一条恒真的检查比没有检查更坏。
+   - 顺带抓出两个真问题：`skill` 与 `plugin` 的「新 pack 名」输入框只在 `onKeyDown` 里处理 Enter，按 Esc 会让宿主的设置弹层关掉整个面板，刚输入的名字一起没了。两处已加 `stopEscape(event)`。
+2. **悬空绑定的回落收进 core**：`resolveBound`（[ADR-0034](../../docs/adr/0034-binding-resolution-into-core.md)）。四处副本里 `model/policy.ts` 那份漏了 `hasOwn`（`packs[binding]` 直接下标），绑到 `toString` 时 `pack` 变成函数——本次一并修掉。变异表原有的 mcp / plugin 两条合并成一条指向 `core/policy.ts`，覆盖四域。
+3. **`/workspace` 缺 sessionId 的信封 code 统一**：`skill` 与 `plugin` 原先报 `unknown-session`，`mcp` 报 `bad-request`（后者语义正确：缺字段是入参不合法，给了 sessionId 却解析不到才是 `unknown-session`）。两处改成 `bad-request`，并在 `core/routes.ts` 的硬约束旁写清三个 code 的分界；两域各补一条用例。
+4. **补施加的时机统一成 mcp 的形态**：`skill` / `model` / `plugin` 原先在 `apply` 期直接调 `bootstrap()`，而那一刻 `agents` 常常还没注册——`get` 拿到 `undefined`，补施加整段空跑。三处注释都写着「重载后补一次施加」，实际从未发生，也没有第二次机会。三域改成 `context.inject(['agents'], …)`（`mcp` 早就这样）；三处静默降级分支（服务在册却没有 `list()`、枚举抛错）各补一条 warn。`plugin` 还要同时等预热完成，两条条件都写进注释。判据见 `docs/dsh-api-watch.md` 的 `agents-service-not-ready-at-apply`。
+5. **per-agent 生命周期骨架进 core**（[ADR-0035](../../docs/adr/0035-agent-lifecycle-into-core.md)）：`createAgentLifecycle` 收三域（skill / model / plugin）的表、两个事件入口、补施加、全表重算与全释放。复议了 [ADR-0007:53](../../docs/adr/0007-shared-core-package.md) 的「hooks 不抽」——那条的判据是整份文件的文本相似度，对「骨架相同、落地不同」这个形状不敏感。`mcp` 不接：它的 `AgentScope` 是 `reconcileOnce` 的**产物**而不是入参，另有按对象身份的双索引，为套骨架重写落地函数不划算。
+6. **补全缓存的旧值回填**：`bindCommand.ts` 的 `refresh` 逐个 `await domain.view(cwd)`，期间可能换工作区；原先没有世代号，那一轮回来仍 `cache = next`——缓存装着上一个工作区的 pack 名，而 `cacheCwd` 已指向新的，补全因此显示别人的当前值，直到下一次 TTL 重读（最长 5 秒）。加 `cacheEpoch`，`setCwd` 与 `patch` 各 bump 一次，写回前比对。两份快照早就有这条比对（`epochs.get(key) === epoch`），只有它漏了。
+7. **快照记账进 core**（[ADR-0036](../../docs/adr/0036-snapshot-cache-into-core.md)）：`createSnapshotCache` 收 `cwdKeyOf` / `scopeKeyOf` / entry 表 / cwd → 键反查 / 在飞表 / 世代号 / 指纹命中 / 单飞 / 三种失效，两份快照只留 `compute`。**撤销**本文 2026-12-05 的「两份快照骨架合一」否决——逐段对比后，那条的两条理由（键规则不同、值形状不同）都不成立：scope 维度两份都有，值形状用泛型即可。`filesFingerprint` 同时收掉两处逐字相同的 `fileStamp`。
+8. **合并 chip 的「显示入口」开关接上了**：原实现里它是**纯 no-op**——各域的 `registerChip` 是空壳（`if (chipDisposers.length > 0) return`，什么都不做），而 chip 早由 shell 注册。所以它不是「重启后生效」，是从来没生效过。现在三域（skill / plugin / mcp，model 没有这个开关）的 `ui.showChip` **各管各的**：关掉一个，chip 文案里就少它那一段、不牵连另外两个；三个都关掉才隐藏入口。通道是四域共用的那个 `ctx`，外壳在它上面挂 `__spacePack.refreshChip()`。开关本身原先挂在「分包」子页，要切过去才找得到，已挪到设置页页头（与「打开设置时默认显示」同排）。判据是 `test/shell.test.js` 的两条。
+
+### 已撤销的否决
+
+**「两份快照骨架合一」**（2026-12-05）：见上第 7 项与 [ADR-0036](../../docs/adr/0036-snapshot-cache-into-core.md)。当初设想的是「合一份实现、用参数区分差异」，实际做的是「把逐字相同的记账提出来、各留求值」——接口只有 `fingerprint` 与 `compute` 两个字段，零开关。
+
+### 没动，各带前置条件
+
+**mcp 接入生命周期骨架**：障碍是「state 由 apply 产出」。接入路径：先把 `AgentScope` 改成 `reconcileOnce` 的入参，双索引留在 mcp 自己的闭包里。之后接入零阻力。
+
+**`catalog.ts` 的定位接缝改「注入式」**：`officialRoot()` 与 `npmOfficialScopes()` 读五条进程事实（`DSH_APP_ASAR`、`resourcesPath`、`execPath`、`argv`、`import.meta.url`），不可注入、不可单测。2026-12-12 查了宿主侧：`ProfileContext` 给 `name` / `dir` / `patchPath` / `installAnchor` / `cwd` / `home` / `startedBundles` / `overlayPaths`，**没有**「dsh 装在哪个目录」或 asar 位置。所以注入式只能覆盖 npm / 源码安装那一路，桌面端（官方包打进 `app.asar`）仍得读进程事实。前置：实测 `installAnchor` 在 npm 全局安装与源码安装下分别指向哪、是否包含官方包。
+
+当次只做了确定的那一半：`nodeModulesRoots()` 收掉 `npmOfficialScopes` 与 `describeOfficialScopes` 各自重写一遍的候选枚举，并给定位补了第一批用例（此前这块**零测试**，而它被修过三次）。
+
+**客户端共享层改「一份作用域」**（原候选 7 的第 3 级）：`panel-base.js` 仍被拼进四个 IIFE 各一份，产物约 16000 行里仍有四份抄本。2026-12-12 做掉了它的前两级——伪参数化（`T_EXTRA` / `S_EXTRA` 改成可选）与三域的死 chip 代码——但「改一份作用域」本身没动：它改的是 `client.js` 的加载形状，撞「一炸整个桌面端起不来」那条红线。前置：`check-panels` 只看静态字符串、`test-helpers/panel.mjs` 的假 React 不渲染 DOM，改完只能靠人眼看。先补一层真实渲染的验收。
+
+### 教训（2026-12-12）
+
+**共享层是跨包的，删它的键要看全部消费者。** 我判定 `CHIP_CSS` / `S.chip` / `S.chipText` 是死代码并删了，结果 `check-panels` 立刻报「引用了未定义的 S 样式键」——`dsh-attachment-cleanup` 的浮层关闭按钮一直在用它们。它在同一份共享层上，只是不在「四域」这个边界内。三处已恢复，注释里写明「space-pack 的四域不用；attachment-cleanup 在用」。
+
+**常量不一定是死的：先查计算属性名。** `SHOW_OFFICIAL_FIELD` 与 `UI_DEFAULTS` 我按「grep 不到引用」判定为死常量并删掉，实际 `panel-protocol.js:166` 用 `{ [SHOW_OFFICIAL_FIELD]: false, ...UI_DEFAULTS }` 读它们——我漏 grep 了 protocol 层。`check-panels` 没抓到（它只加载不渲染），`client.test.js` 的 unhandledRejection 抓到了。两个常量已恢复。
+
+**红线写了、代码违反了、检查没抓到。** `ui-baseline.md` 红线 14 明写「统一用『包名前缀 + `-row`』的类 + `data-state`」，而四域 pack 行的类名是硬编码的 `dsh-<域>-pack-row`，CSS 规则 `.__PREFIX__-row[data-state]` **一处都匹配不上**。`data-state` 一直挂着，样式从没生效；`check-panels` 的红线 14 只数 `data-state` 出现次数（≥2），照样绿。表现是「选中底色怎么调都不明显」——我连调两轮颜色（0.16 → 0.3 → 0.4）都在调一条死规则，最后是用户指出「官方明明有区分」才去查选择器。
+
+处置：四域 12 处 className 补 `__PREFIX__-row`；`check-panels` 那条判据改成逐个核对「挂了 `data-state` 的元素，className 是否含 `__PREFIX__-row`」，并自验证过（篡改一处即红，报出文件与原因）。
+
+这条也说明「客户端共享层改一份作用域」的前置（真实渲染验收）不是可选项：**CSS 与类名的对齐只能靠渲染或结构化检查，靠人眼看效果是最后一环**。
+

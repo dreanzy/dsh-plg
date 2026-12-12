@@ -115,7 +115,7 @@ _Avoid_: 全量清单、可用项、已安装列表
 _Avoid_: 多入口包、伞包
 
 **共享核心（Shared core）**:
-`dsh-space-pack` 内的 `src/core/`：四域共用的服务端骨架（会话目录、装配记账、求值链、名册框架、草稿操作、落盘规则、路由注册骨架）。合并前它是一份独立发布的 `@dreanzy/dsh-pack-core`，现已内联（[ADR-0023](./docs/adr/0023-merge-four-packs-into-space-pack.md)）；收什么、不收什么的边界仍按 [ADR-0007](./docs/adr/0007-shared-core-package.md)。
+`dsh-space-pack` 内的 `src/core/`：四域共用的服务端骨架（会话目录、装配记账、求值链、名册框架、草稿操作、生命周期骨架、快照记账、落盘规则、路由注册骨架）。合并前它是一份独立发布的 `@dreanzy/dsh-pack-core`，现已内联（[ADR-0023](./docs/adr/0023-merge-four-packs-into-space-pack.md)）；收什么、不收什么的边界仍按 [ADR-0007](./docs/adr/0007-shared-core-package.md)。
 _Avoid_: 共享内核、公共库、工具包
 
 **名册框架（Roster framework）**:
@@ -125,6 +125,14 @@ _Avoid_: 解析器、加载器、parsePacks
 **草稿操作（Draft ops）**:
 作用在名册草稿上的纯函数：写或删一个键、取一张 pack、查重名、造 id、查上限、造组 id、校验名字。只吃参数、不吃闭包状态，住 `src/core/` 的 `draft.ts`。
 _Avoid_: 工具函数、辅助函数、helper
+
+**生命周期骨架（Lifecycle skeleton）**:
+三域（技能、模型、插件）共用的 per-agent 编排，住 `src/core/` 的 `lifecycle.ts`：一张状态表与「哪一格属于哪个 agent」、两个事件入口、补施加、全表重算、全释放。落地内容（注册遮蔽副本、限制工具、选会话路由）仍在各域的 `apply` 里；**域关闭的语义与计划去重也留域内**——它们在模型与技能上相反。MCP 不接：它的 `AgentScope` 是 `apply` 的产物而不是入参（[ADR-0035](./docs/adr/0035-agent-lifecycle-into-core.md)）。
+_Avoid_: 生命周期管理、编排层、钩子框架
+
+**快照记账（Snapshot bookkeeping）**:
+两份域快照（技能、MCP）共用的缓存记账，住 `src/core/` 的 `snapshot-cache.ts`：entry 表、cwd → 键反查、在飞单飞、世代号、三种失效（全量 / 按 cwd / 按 cwd + scope）。求值本身由各域以 `compute` 交进来。世代号那条不变式——「失效之后不许回填旧值」——补全缓存原先也漏了，修在 `bindCommand.ts`（[ADR-0036](./docs/adr/0036-snapshot-cache-into-core.md)）。
+_Avoid_: 缓存层、通用缓存、快照合并
 
 **源码安装**:
 用户以 `github:<owner>/<repo>#<sha>&path:/packages/<pkg>` 安装，触发该包的 `prepare` 构建。

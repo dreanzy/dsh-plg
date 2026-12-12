@@ -48,9 +48,15 @@ ADR-0002 记的是"重复的基础设施约 150 行，对三包 13672 行约 1%"
 
 本表第 35 行的快照缓存骨架同样仍未收，本次评审单独列为候选，不与 `effective` 合并处理。
 
+2026-12-12 追加（第 35 行已落地）：快照的**记账**收进 `core/snapshot-cache.ts`，两份快照只留 `compute`，见 [ADR-0036](./0036-snapshot-cache-into-core.md)。复议了 `deferred.md` 2026-12-05 的否决——那条的「键规则不同」与「值形状不同」两条理由经逐段对比都不成立（scope 维度两份都有，值形状用泛型即可）。接口是两个字段、零开关。
+
+2026-12-12 追加：表里「求值链」的上一环——**绑定 id → 生效 pack**——收进 `core/policy.ts` 的 `resolveBound`。判据不是行数：四处副本里三份有 `hasOwn`、`model` 那份没有（绑到 `toString` 时 `pack` 变成函数），而变异表只守了 2/4。详见 [ADR-0034](./0034-binding-resolution-into-core.md)。各域名册的读取与条目 schema 仍留包内，本表其余判定不变。
+
 不抽：
 
 - **`hooks`**：四份 Jaccard 0.04–0.10，是四套宿主接线，不是同一段代码。合并只会把四个适配器缝进一个文件。
+
+  > 2026-12-12 复议：改收**编排骨架**，落地内容仍留在各域，见 [ADR-0035](./0035-agent-lifecycle-into-core.md)。上面那条判据本身不改——整份文件的文本相似度低是事实；它只是对这个形状不敏感：骨架在文件里被落地内容淹没。三域（skill / model / plugin）已接入 `core/lifecycle.ts`；`mcp` 因 `AgentScope` 是 `apply` 的产物而不接，理由写在 ADR-0035。
 - **`inventory` / `policy` 的条目 schema**：被管理对象不同（skill、插件贡献、MCP 行、模型路由）。
 - **mcp 的 `carrier` / `pool` / `gate`**：只有 mcp 需要。
 - **`tools`**：mcp 与 model 各一套，语义无关。
