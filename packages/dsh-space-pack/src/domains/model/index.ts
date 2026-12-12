@@ -89,8 +89,14 @@ export function apply(
 
   // 重载后补一次施加：已有会话不会再收到 agent/created，不补的话它们会一直没有
   // subagent_tier 与委派段。失败只降级，不影响插件加载。
-  void hooks.bootstrap().catch((error: unknown) => {
-    context.logger.warn(name + ': 重载后补施加失败：' + String(error))
+  //
+  // 必须等 `agents` 就绪再补：`apply` 那一刻它常常还没注册，直接 `get` 拿到
+  // undefined，bootstrap 随即空跑——注释承诺的「补一次」根本没发生。判据见
+  // docs/dsh-api-watch.md 的 `agents-service-not-ready-at-apply`。
+  context.inject(['agents'], () => {
+    void hooks.bootstrap().catch((error: unknown) => {
+      context.logger.warn(name + ': 重载后补施加失败：' + String(error))
+    })
   })
 
   // 统一释放：退订两个事件，并把每个 agent 上的工具、限制、段全部注销。

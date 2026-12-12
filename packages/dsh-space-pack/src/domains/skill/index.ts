@@ -43,8 +43,14 @@ export function apply(
   const hooks = installHooks(context, { enabled })
   // 重载后补一次落地：已有会话不会再收到 agent/created，不补的话它们会一直
   // 保持「没有遮蔽」，直到用户重开会话。失败只降级，不影响插件加载。
-  void hooks.bootstrap().catch((error) => {
-    context.logger.warn(`${name}: 重载后补落地失败：${String(error)}`)
+  //
+  // 必须等 `agents` 就绪再补：`apply` 那一刻它常常还没注册，直接 `get` 拿到
+  // undefined，bootstrap 随即空跑——注释承诺的「补一次」根本没发生，而且没有第二次
+  // 机会。判据见 docs/dsh-api-watch.md 的 `agents-service-not-ready-at-apply`。
+  context.inject(['agents'], () => {
+    void hooks.bootstrap().catch((error) => {
+      context.logger.warn(`${name}: 重载后补落地失败：${String(error)}`)
+    })
   })
 
   // 命令入口：一条 `/sp` 汇聚四域，这里只交出本域的读写面。

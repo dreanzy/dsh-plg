@@ -393,8 +393,19 @@ export function installHooks(deps: HookDeps): Hooks {
     async bootstrap() {
       const agents = deps.context.get('agents') as { list?: () => readonly unknown[] } | undefined
       const list = agents?.list
-      if (typeof list !== 'function') return
-      for (const raw of list.call(agents)) {
+      if (typeof list !== 'function') {
+        // 调用点已经用 inject(['agents']) 等到就绪：走到这里说明服务在册却没有 list()。
+        deps.context.logger.warn('dsh-mcp-pack: agents 服务没有 list()，已有会话不会被补落地')
+        return
+      }
+      let rows: readonly unknown[]
+      try {
+        rows = list.call(agents)
+      } catch (error) {
+        deps.context.logger.warn(`dsh-mcp-pack: 补落地时枚举 live Agent 失败：${String(error)}`)
+        return
+      }
+      for (const raw of rows) {
         const agent = asAgent(raw)
         if (agent === null) continue
         const cwd = cwdOf(agent)

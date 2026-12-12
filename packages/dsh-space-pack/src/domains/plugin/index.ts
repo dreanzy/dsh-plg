@@ -56,23 +56,28 @@ export function apply(
 
   // 预热插件目录：面板第一次打开时缓存已经在盘上，不用先空一轮「识别中」。
   // 它只影响速度与归属展示，失败绝不能影响插件装配。
-  //
-  // **bootstrap 必须排在预热之后**：`applyOne` 在 `feed.read()` 返回 null 时直接
-  // 返回，而冷启动那一刻缓存还没写出来。两者并行时 bootstrap 必然空跑，且预热完成后
-  // 没有任何东西再触发它——已有会话会一直按「全开」运行，直到用户改策略或新开会话。
-  void defaultCatalogFeed
+  const warmup = defaultCatalogFeed
     .load({ warn: (message) => context.logger.warn(message) })
     .catch((error: unknown) => {
       context.logger.warn(name + ': 预热插件目录失败：' + String(error))
     })
-    .then(() =>
-      // 重载后补一次施加：已有会话不会再收到 agent/created，不补的话它们会一直
-      // 没有限制，直到用户重开会话。失败只降级，不影响插件加载。
-      hooks.bootstrap(),
-    )
-    .catch((error: unknown) => {
-      context.logger.warn(name + ': 重载后补施加失败：' + String(error))
-    })
+
+  // 重载后补一次施加：已有会话不会再收到 agent/created，不补的话它们会一直
+  // 没有限制，直到用户重开会话。失败只降级，不影响插件加载。
+  //
+  // 两个条件都要等：
+  // - **`agents` 就绪**：`apply` 那一刻它常常还没注册，直接 `get` 拿到 undefined，
+  //   bootstrap 随即空跑（见 docs/dsh-api-watch.md 的 `agents-service-not-ready-at-apply`）。
+  // - **预热完成**：`applyOne` 在 `feed.read()` 返回 null 时直接返回，而冷启动那一刻
+  //   缓存还没写出来。两者并行时 bootstrap 必然空跑，且预热完成后没有任何东西再触发它
+  //   ——已有会话会一直按「全开」运行，直到用户改策略或新开会话。
+  context.inject(['agents'], () => {
+    void warmup
+      .then(() => hooks.bootstrap())
+      .catch((error: unknown) => {
+        context.logger.warn(name + ': 重载后补施加失败：' + String(error))
+      })
+  })
 
   // 命令入口：一条 `/sp` 汇聚四域，这里只交出本域的读写面。
   const bind = bindDomain(context, hooks.reapply)
