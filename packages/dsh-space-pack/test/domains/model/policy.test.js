@@ -923,6 +923,32 @@ test('写盘失败时 applyCommands 报 written: false', async () => {
   assert.equal(state.written, false, '写盘被跳过时必须报 false')
 })
 
+/**
+ * 绑定值是用户手写的任意字符串，不能直接拿去下标取 pack。
+ *
+ * 这里此前写的是 `packs[binding]`：绑到 `toString` 时拿到的是
+ * `Object.prototype.toString`，不是 `undefined`，于是悬空绑定被当成一张 pack，
+ * `state.pack` 变成一个函数，往下 `pack.name` / `pack.tiers` 全是 undefined。
+ * 另外三域早用 `hasOwn` 挡住了，这一域漏了；判定收进 core 的 `resolveBound` 之后
+ * 由同一份实现守，这条用例钉住的是「回落到 default」这个方向。
+ */
+test('绑定值落在原型链上时回落 default', async () => {
+  const home = await tempRoot()
+  const cwd = 'D:/work/proto'
+  await seedPacks(home, { version: 1, packs: { default: MINIMAL } })
+  await writeAt(workspacesPath({ home }), json({ version: 1, bindings: { [normalizeCwd(cwd)]: 'toString' } }))
+
+  const state = await loadState(cwd, { home })
+  // 绑定值原样保留：它是用户手写的，可能写错了，要能在视图里看出来。
+  assert.equal(state.binding, 'toString')
+  assert.equal(state.packId, DEFAULT_PACK_ID)
+  assert.equal(state.pack, null)
+
+  const resolved = resolve(state, cwd)
+  assert.equal(resolved.brokenBinding, true)
+  assert.equal(resolved.source, 'default')
+})
+
 test('__proto__ 作为 packId：报未知 pack，不把它当一张 pack', async () => {
   const home = await tempRoot()
   await seedPacks(home, { version: 1, packs: { default: MINIMAL } })

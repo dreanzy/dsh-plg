@@ -1,5 +1,5 @@
 import { OPS, filesOf, type BindingsDraft, type GroupsDraft, type PacksDraft } from './ops.js'
-import { previewText, readText, storePaths, transact, writableReason } from '../../core/index.js'
+import { previewText, readText, resolveBound, storePaths, transact, writableReason } from '../../core/index.js'
 import {
   normalizeCwd,
   parseBindings,
@@ -177,19 +177,15 @@ function buildState(
   const bindings: Bindings = parsedBindings.value
 
   const binding = cwdKey === null ? null : (bindings.bindings[cwdKey] ?? null)
-  // 必须用 hasOwn：`packs['toString']` 拿到的是 Object.prototype.toString，
-  // 不是 undefined，会让 pack 变成一个函数，求值时抛 TypeError 并被吞成一条 warn，
-  // 结果是该工作区所有被停用的插件全部重新生效（fail-open）。
-  const resolvedId =
-    binding === null || binding === DEFAULT_PACK_ID || !Object.hasOwn(packs.packs, binding)
-      ? DEFAULT_PACK_ID
-      : binding
+  // 绑定悬空（指向已删的 pack，或原型链上的名字）一律回落 default。判定收在 core：
+  // 三个域原先各写一遍，抄漏 hasOwn 那次让该停用的插件全部重新生效（fail-open）。
+  const bound = resolveBound(packs.packs, binding, DEFAULT_PACK_ID)
   return {
     packs,
     ui: parsedPacks.value.ui,
     binding,
-    packId: resolvedId,
-    pack: resolvedId === DEFAULT_PACK_ID ? null : (packs.packs[resolvedId] ?? null),
+    packId: bound.id,
+    pack: bound.pack,
     groups: groupsParsed.value,
     bindings,
     warnings,

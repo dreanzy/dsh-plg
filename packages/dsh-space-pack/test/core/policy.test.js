@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { createResolver, normalizeCwd, rankOf, RANK_ORDER } from '../../lib/core/index.js'
+import { createResolver, normalizeCwd, rankOf, resolveBound, RANK_ORDER } from '../../lib/core/index.js'
 
 /**
  * 求值链与 cwd 归一。
@@ -81,4 +81,30 @@ test('RANK_ORDER：显式在前，跟随在后', () => {
     'follow-on': 2,
     'follow-off': 3,
   })
+})
+
+/**
+ * 绑定 → 生效 pack 的四个分支。
+ *
+ * 这条判定原先在三个域的 store 里各写一遍，model 域那份漏了 `hasOwn`：绑到
+ * `toString` 时 `packs['toString']` 拿到 `Object.prototype.toString`，悬空绑定被当成
+ * 有效 pack，`pack` 变成函数。方向是 fail-open——该关的能力项全部重新生效，用户
+ * 看不见任何提示。收进 core 后这一份实现是四个域唯一的答案。
+ */
+test('resolveBound：未绑定、绑 default、悬空、原型链上的名字都回落 default', () => {
+  const packs = { default: { name: '默认' }, p1: { name: '工作' } }
+
+  assert.deepEqual(resolveBound(packs, null, 'default'), { id: 'default', pack: null })
+  assert.deepEqual(resolveBound(packs, 'default', 'default'), { id: 'default', pack: null })
+
+  // 绑到一张真实存在的 pack：原样交出去。
+  assert.deepEqual(resolveBound(packs, 'p1', 'default'), { id: 'p1', pack: packs.p1 })
+
+  // 指向已删的 pack。
+  assert.deepEqual(resolveBound(packs, 'gone', 'default'), { id: 'default', pack: null })
+
+  // 原型链上的名字：直接索引会拿到一个函数，hasOwn 才挡得住。
+  for (const name of ['toString', 'constructor', 'hasOwnProperty', '__proto__']) {
+    assert.deepEqual(resolveBound(packs, name, 'default'), { id: 'default', pack: null }, name)
+  }
 })

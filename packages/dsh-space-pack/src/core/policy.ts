@@ -97,9 +97,36 @@ export function groupIdOf(groups: GroupRegistryLike, name: string): string | und
   return undefined
 }
 
+/** 一次绑定解析的结论：生效的 pack id，加它本身（落到 `default` 时为 `null`）。 */
+export interface BoundPack<P> {
+  readonly id: string
+  readonly pack: P | null
+}
+
+/**
+ * 把「工作区绑定的 pack id」解析成生效的那一张。
+ *
+ * 三种情况都回落 `default`：没有绑定、绑的就是 `default`、绑的 id 在名册里找不到。
+ * 第三条必须用 `hasOwn` 判——绑定值是用户手写的任意字符串，`packs['toString']`
+ * 拿到的是 `Object.prototype.toString` 而不是 `undefined`，于是悬空绑定被当成有效
+ * pack，`pack` 变成一个函数，求值时抛 TypeError 并被吞成一条 warn。方向是
+ * fail-open：该工作区关掉的能力项全部重新生效，用户看不见任何提示。
+ *
+ * 这份判定原先在三个域的 store 里各写一遍，model 域漏了 `hasOwn` 那一步。收在这里
+ * 之后「绑定 → 生效 pack」只有一个答案，测试也只需要守一处。
+ */
+export function resolveBound<P>(
+  packs: Readonly<Record<string, P>>,
+  binding: string | null,
+  defaultId: string,
+): BoundPack<P> {
+  if (binding === null || binding === defaultId) return { id: defaultId, pack: null }
+  if (!Object.hasOwn(packs, binding)) return { id: defaultId, pack: null }
+  return { id: binding, pack: packs[binding] ?? null }
+}
+
 /** 求值上下文：工作区绑定的 pack、default pack 与组归属。 */
-export interface ResolverInput {
-  /** 工作区绑定的 pack；未绑定、绑定悬空或绑定到 `default` 时为 `null`。 */
+export interface ResolverInput {  /** 工作区绑定的 pack；未绑定、绑定悬空或绑定到 `default` 时为 `null`。 */
   readonly pack: PackLike | null
   /** `pack` 的 id；`pack` 为 `null` 时忽略。 */
   readonly packId?: string

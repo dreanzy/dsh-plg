@@ -13,7 +13,7 @@
 
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { filesOf, previewText, transact } from '../../core/index.js'
+import { filesOf, previewText, resolveBound, transact } from '../../core/index.js'
 import { OPS } from './ops.js'
 import { dshHomePath } from '@deepseek-ai/dsh-home-paths'
 import {
@@ -252,15 +252,17 @@ function buildState(
 
   const cwdKey = normalizeCwd(cwd)
   const binding = cwdKey === null ? null : (bindings.bindings[cwdKey] ?? null)
-  const bound = binding === null || binding === DEFAULT_PACK_ID ? undefined : loaded.book.packs[binding]
+  // 绑定悬空（指向已删的 pack，或原型链上的名字）一律回落 default。判定收在 core：
+  // 这里此前直接下标取 `packs[binding]`，绑到 `toString` 时拿到的是一张函数。
+  const bound = resolveBound(loaded.book.packs, binding, DEFAULT_PACK_ID)
 
   return {
     packs: loaded.book,
     ui: loaded.ui,
     bindings,
     binding,
-    packId: bound === undefined ? DEFAULT_PACK_ID : (binding ?? DEFAULT_PACK_ID),
-    pack: bound ?? null,
+    packId: bound.id,
+    pack: bound.pack,
     defaultFromFile: loaded.defaultFromFile,
     prompts: promptsParsed.value,
     warnings,

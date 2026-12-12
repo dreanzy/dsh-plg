@@ -1,5 +1,5 @@
 import { OPS, filesOf, type BindingsDraft, type GroupsDraft, type PacksDraft } from './ops.js'
-import { previewText, readText, storePaths, transact } from '../../core/index.js'
+import { previewText, readText, resolveBound, storePaths, transact } from '../../core/index.js'
 import {
   normalizeCwd,
   parseBindings,
@@ -135,16 +135,15 @@ function buildState(
   const bindings: Bindings = parsedBindings.value
 
   const binding = cwdKey === null ? null : (bindings.bindings[cwdKey] ?? null)
-  // 必须用 hasOwn：绑定值可以是用户写的任意字符串，`packs['toString']` 拿到的是
-  // Object.prototype.toString 而不是 undefined，悬空绑定会被当成有效 pack。
-  const resolvedId =
-    binding === null || binding === DEFAULT_PACK_ID || !Object.hasOwn(packs, binding) ? DEFAULT_PACK_ID : binding
+  // 绑定悬空（指向已删的 pack，或原型链上的名字）一律回落 default。判定收在 core：
+  // 三个域原先各写一遍，抄漏 hasOwn 那次让悬空绑定被当成有效 pack。
+  const bound = resolveBound(packs, binding, DEFAULT_PACK_ID)
   return {
     packs: { packs },
     ui: parsedPacks.value.ui,
     binding,
-    packId: resolvedId,
-    pack: resolvedId === DEFAULT_PACK_ID ? null : (packs[resolvedId] ?? null),
+    packId: bound.id,
+    pack: bound.pack,
     groups: groupsParsed.value,
     bindings,
     warnings,

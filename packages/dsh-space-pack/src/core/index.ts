@@ -16,6 +16,23 @@ export { releaseOnce } from './dispose.js'
 export type { Envelope, ErrorCode } from './protocol.js'
 
 export {
+  createAgentLifecycle,
+  type AgentsFace,
+  type DomainLifecycle,
+  type LifecycleAgent,
+  type LifecycleOptions,
+  type LifecycleOrigin,
+} from './lifecycle.js'
+
+export {
+  createSnapshotCache,
+  filesFingerprint,
+  type SnapshotCache,
+  type SnapshotCacheDeps,
+  type SnapshotStats,
+} from './snapshot-cache.js'
+
+export {
   toResponse,
   wrap,
   readFetchFace,
@@ -55,7 +72,9 @@ export {
   groupIdOf,
   normalizeCwd,
   rankOf,
+  resolveBound,
   RANK_ORDER,
+  type BoundPack,
   type Decision,
   type GroupRegistryLike,
   type PackLike,
