@@ -511,13 +511,18 @@ test('bootstrap：已有会话补工具与段，但不碰会话路由', async (t
   assert.equal(calls.section.length, 2)
 })
 
-test('bootstrap：没有 agents 服务时静默返回', async (t) => {
+test('bootstrap：没有 agents 服务时只 warn，不抛', async (t) => {
   const ws = await makeWorkspace()
   t.after(ws.cleanup)
-  const { ctx } = makeContext({ subagents: makeSubagents() })
+  const { ctx, warnings } = makeContext({ subagents: makeSubagents() })
 
   const hooks = install({ ctx, home: ws.home })
-  await hooks.bootstrap()
+  // 静默失败正是「重载后策略不生效、日志里什么都没有」的来源：必须留一条线索。
+  await assert.doesNotReject(() => hooks.bootstrap())
+  assert.ok(
+    warnings.some((message) => message.includes('agents 服务没有 list()')),
+    JSON.stringify(warnings),
+  )
 })
 
 test('stopAll：退订事件并释放全部登记项，重复调用不抛', async (t) => {

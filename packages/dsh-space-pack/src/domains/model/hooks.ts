@@ -11,7 +11,7 @@
  * 监听器抛错会让会话创建失败。
  */
 
-import { cwdFromAgent } from '../../core/index.js'
+import { createAgentLifecycle, cwdFromAgent } from '../../core/index.js'
 import { loadState, resolve, type ResolvedPack, type PackPathOptions } from './policy.js'
 import { selectionOf } from './pack.js'
 import {
@@ -168,7 +168,6 @@ export interface HooksOptions {
  */
 export function installHooks(ctx: PluginContext, options: HooksOptions = {}): HooksHandle {
   const pathOptions: PackPathOptions = options.home === undefined ? {} : { home: options.home }
-  const states = new Map<string, AgentState>()
   /** 域开关：缺省视为启用。 */
   const isEnabled = options.enabled ?? (() => true)
   /** 降级提示只打一次：这些分支每次建会话都会走到，逐次刷日志没有信息量。 */
@@ -422,15 +421,11 @@ export function installHooks(ctx: PluginContext, options: HooksOptions = {}): Ho
     // 域被关掉：撤掉该 agent 上已注入的工具与段，并忘掉这份记账；
     // 重开时由 reapply 走 bootstrap 重新施加。会话里已写过的模型路由不回滚——
     // 那是用户/会话历史的一部分，不是本域还活着的副作用。
+    //
+    // 必须连表项一起忘掉：留着的话重开时 `prepare` 看到「已有」就跳过，已有会话
+    // 永远补不回来。
     if (!isEnabled()) {
-      for (const dispose of state.disposers.splice(0)) {
-        try {
-          dispose()
-        } catch {
-          // 释放失败无副作用：agent 重建时会重新登记。
-        }
-      }
-      states.delete(agent.id)
+      lifecycle.release(agent.id)
       return
     }
     const cwd = cwdOf(agent)
@@ -439,9 +434,9 @@ export function installHooks(ctx: PluginContext, options: HooksOptions = {}): Ho
       return
     }
     const loaded = await loadState(cwd, pathOptions)
-    // 读盘期间该 agent 可能已被销毁（onDisposed 先删了 states 项）。此时再注册工具或
-    // 注入段，disposer 会挂到一个已删除的 state 上，永不释放。校验身份，不等就放弃。
-    if (states.get(agent.id) !== state) return
+    // 读盘期间该 agent 可能已被销毁（`disposed` 先删了表项）。此时再注册工具或注入段，
+    // disposer 会挂到一个已删除的 state 上，永不释放。校验身份，不等就放弃。
+    if (lifecycle.stateOf(agent.id) !== state) return
     const resolved = resolve(loaded, cwd)
     // 提示词覆盖随 loadState 一起读上来；合并是纯函数，不额外碰盘。
     const prompt = resolvePrompt(loaded.prompts)
@@ -449,56 +444,56 @@ export function installHooks(ctx: PluginContext, options: HooksOptions = {}): Ho
     applyTierAndSection(agent, resolved, prompt, state)
   }
 
-  const onCreated = async (payload: unknown): Promise<void> => {
-    let agent: AgentLike | null = null
-    try {
+  /**
+   * per-agent 生命周期。编排在 `src/core/lifecycle.ts`，这里只交本域的落地与撤销。
+   *
+   * 三条纪律留在这里：
+   * - 重复 `created` 直接跳过（再施加一次会撞工具重名，第二次注册失败、disposers 为空，
+   *   却把第一次登记的释放器覆盖掉）；
+   * - 子智能体不碰；
+   * - 只有新建的会话改写路由，补施加与重算都不碰（已有会话的模型是用户的选择）。
+   */
+  const lifecycle = createAgentLifecycle<AgentLike, AgentState>({
+    name: 'model-pack',
+    logger: ctx.logger,
+    agents: () => serviceOf('agents'),
+    agentOf: (payload) => {
       const record = asRecord(payload)
       if (record === null) {
         warnOnce('payload', 'agent/created 负载形状不符，跳过')
-        return
+        return null
       }
-      agent = asAgentLike(record['agent'])
-      if (agent === null) {
-        warnOnce('payload', 'agent/created 负载缺少 agent，跳过')
-        return
-      }
+      const agent = asAgentLike(record['agent'])
+      if (agent === null) warnOnce('payload', 'agent/created 负载缺少 agent，跳过')
+      return agent
+    },
+    prepare: (agent, has) => {
+      // 插件重载时 bootstrap 可能已经为同一 agent 建过 state：再施加一次会撞工具重名。
+      if (has(agent.id)) return null
       // 子智能体的路由由父级在创建前捕获，这里插手会与 dsh-subagent 打架。
-      if (agent.session.header?.origin === 'subagent') return
-
-      // 创建与恢复一视同仁：空白会话换模型，有轮次的会话只重挂工具与段。
-      // 判据只有 isBlank 一条——用 source 分流会漏掉"恢复出来的空白会话"，
-      // 而工具与段挂在 agent 作用域上，agent 重建后旧注册会随旧 agent 消失，
-      // 不重新挂的话，恢复出来的会话只有模型、没有 subagent_tier。
-
-      // 插件重载时 bootstrap 可能已经为同一 agent 建过 state：再施加一次会撞工具重名，
-      // 第二次注册失败、disposers 为空，却把第一次登记的释放器覆盖掉。
-      if (states.has(agent.id)) return
-
-      const state: AgentState = { disposers: [] }
-      states.set(agent.id, state)
-      await applyOne(agent, state, { rewriteSelection: true })
-    } catch (error) {
-      // 这个监听器抛错会让会话创建失败，所以一律吞掉降级。
-      recordFailure(agent?.id ?? '?', error)
-    }
-  }
-
-  const onDisposed = (payload: unknown): void => {
-    const record = asRecord(payload)
-    const agent = asAgentLike(record?.['agent'])
-    if (agent === null) return
-    const state = states.get(agent.id)
-    if (state === undefined) return
-    states.delete(agent.id)
-    for (const dispose of state.disposers) {
+      if (agent.session.header?.origin === 'subagent') return null
+      return { disposers: [] }
+    },
+    apply: async (state, agent, origin) => {
       try {
-        dispose()
-      } catch {
-        // 释放失败无副作用：agent 已经消失。
+        // 创建与恢复一视同仁地重挂工具与段；只有**新建**的会话改写路由。
+        await applyOne(agent, state, { rewriteSelection: origin === 'created' })
+      } catch (error) {
+        // 事件监听器抛错会让会话创建失败（宿主红线），所以在域内就吞掉，并把原因
+        // 留给面板（`lastError`）。
+        recordFailure(agent.id, error)
       }
-    }
-    state.disposers.length = 0
-  }
+    },
+    dispose: (state) => {
+      for (const dispose of state.disposers.splice(0)) {
+        try {
+          dispose()
+        } catch {
+          // 释放失败无副作用：agent 已经消失。
+        }
+      }
+    },
+  })
 
   /* ---------------------------------------------------------------- *
    * 生命周期
@@ -507,8 +502,8 @@ export function installHooks(ctx: PluginContext, options: HooksOptions = {}): Ho
   const offs: Array<() => void> = []
   // 事件名必须带斜杠，与宿主 emit 的字符串逐字一致；写成点号不会报错，也永远不会被调用。
   try {
-    offs.push(ctx.on('agent/created', onCreated))
-    offs.push(ctx.on('agent/disposed', onDisposed))
+    offs.push(ctx.on('agent/created', lifecycle.created))
+    offs.push(ctx.on('agent/disposed', lifecycle.disposed))
   } catch (error) {
     ctx.logger.warn('model-pack: 订阅会话事件失败，pack 绑定不会在新建会话时生效：' + String(error))
   }
@@ -521,50 +516,7 @@ export function installHooks(ctx: PluginContext, options: HooksOptions = {}): Ho
         // 退订失败不影响后续释放。
       }
     }
-    for (const state of states.values()) {
-      for (const dispose of state.disposers) {
-        try {
-          dispose()
-        } catch {
-          // 同上。
-        }
-      }
-      state.disposers.length = 0
-    }
-    states.clear()
-  }
-
-  /**
-   * 插件重载后补一次施加。
-   *
-   * `states` 是进程内表，插件一重载就清空；而那些已经存在的会话不会再收到
-   * `agent/created`，于是一直没有 `subagent_tier` 与委派段。补施加**不碰会话路由**：
-   * 老会话的模型是用户的选择，插件无权改写。
-   */
-  const bootstrap = async (): Promise<void> => {
-    let list: unknown[] = []
-    try {
-      const agents = serviceOf('agents')
-      const raw = typeof agents?.['list'] === 'function' ? (agents['list'] as () => unknown).call(agents) : []
-      list = Array.isArray(raw) ? raw : []
-    } catch {
-      return
-    }
-
-    for (const entry of list) {
-      let agent: AgentLike | null = null
-      try {
-        agent = asAgentLike(entry)
-        if (agent === null || states.has(agent.id)) continue
-        if (agent.session.header?.origin === 'subagent') continue
-        if (cwdOf(agent) === null) continue
-        const state: AgentState = { disposers: [] }
-        states.set(agent.id, state)
-        await applyOne(agent, state, { rewriteSelection: false })
-      } catch (error) {
-        ctx.logger.warn('model-pack: 补施加失败（agent=' + (agent?.id ?? '?') + '）：' + String(error))
-      }
-    }
+    lifecycle.releaseAll()
   }
 
   /**
@@ -629,23 +581,17 @@ export function installHooks(ctx: PluginContext, options: HooksOptions = {}): Ho
   }
 
   return {
-    bootstrap,
+    // 插件重载后补一次施加：已有会话不会再收到 `agent/created`，不补的话它们会一直没有
+    // `subagent_tier` 与委派段。编排在 core 的 `lifecycle`。
+    bootstrap: () => lifecycle.bootstrap(),
     /** 按当前开关重新落地：开着就补施加，关着就把已登记的全部释放。 */
     async reapply() {
       if (isEnabled()) {
-        await bootstrap()
+        // 只补新增：已有会话的模型是用户的选择，插件无权改写。
+        await lifecycle.bootstrap()
         return
       }
-      for (const state of states.values()) {
-        for (const dispose of state.disposers.splice(0)) {
-          try {
-            dispose()
-          } catch {
-            // 同上。
-          }
-        }
-      }
-      states.clear()
+      lifecycle.releaseAll()
     },
     refreshBlankSessions,
     stopAll,

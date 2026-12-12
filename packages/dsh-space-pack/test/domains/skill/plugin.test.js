@@ -1,0 +1,75 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { apply, inject, name } from '../../../lib/domains/skill/index.js'
+
+/**
+ * 装配层用例。
+ *
+ * 这一层是「插件装不上就整个会话创建失败」的那一层。只测降级路径与时序约定，
+ * 正常路径由各模块自己的用例覆盖。
+ */
+
+function fakeCtx(overrides = {}) {
+  const warnings = []
+  return {
+    warnings,
+    get: (key) => (overrides.get === undefined ? undefined : overrides.get(key)),
+    inject: (_names, callback) => {
+      callback()
+      return () => {}
+    },
+    effect: (callback) => {
+      const dispose = callback()
+      return typeof dispose === 'function' ? dispose : () => {}
+    },
+    on: () => () => {},
+    logger: { info() {}, warn: (message) => warnings.push(message) },
+    ...overrides.ctx,
+  }
+}
+
+test('插件名与 inject 声明稳定', () => {
+  assert.equal(name, 'dsh-skill-pack')
+  assert.deepEqual([...inject], ['skills', 'agents'])
+})
+
+/**
+ * 补落地的时机。
+ *
+ * `apply` 那一刻 `agents` 常常还没注册（docs/dsh-api-watch.md 的
+ * `agents-service-not-ready-at-apply`）：直接在这里补落地会静默空跑，而注释承诺的
+ * 「重载后补一次」根本没有发生——已有会话会一直保持「没有遮蔽」，直到用户重开会话。
+ * 所以必须挂 `inject(['agents'])` 等到就绪。
+ */
+test('apply 不在装配期补落地：等 agents 就绪后由 inject 回调触发', () => {
+  let listCalls = 0
+  const callbacks = []
+  const ctx = fakeCtx({
+    get: (key) =>
+      key === 'agents'
+        ? {
+            list: () => {
+              listCalls += 1
+              return []
+            },
+          }
+        : undefined,
+    ctx: {
+      inject: (names, callback) => {
+        if (names.includes('agents')) callbacks.push(callback)
+        return () => {}
+      },
+    },
+  })
+
+  apply(ctx)
+  assert.equal(listCalls, 0, 'apply 期不该枚举 live Agent')
+  assert.equal(callbacks.length, 1, '必须挂一个 inject 回调等 agents 就绪')
+
+  callbacks[0]()
+  assert.equal(listCalls, 1, 'inject 回调触发后才枚举')
+})
+
+test('没有 connection 服务时不抛，也不注册任何路由副作用', () => {
+  assert.doesNotThrow(() => apply(fakeCtx()))
+})

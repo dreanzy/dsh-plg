@@ -2,7 +2,7 @@ import { appendFileSync, mkdirSync, statSync, truncateSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { type Inventory, type SkillSummaryLike, type SkillsFace } from './inventory.js'
-import { createReconciler, cwdFromAgent, type Dispose } from '../../core/index.js'
+import { createReconciler, createAgentLifecycle, cwdFromAgent, type Dispose } from '../../core/index.js'
 import { createScopeSnapshot, fingerprintOf, type ScopeSnapshot } from './snapshot.js'
 import { loadState } from './store.js'
 
@@ -248,7 +248,6 @@ export function installHooks(
   // 每次 `apply`（含禁用后重新启用）都会走到这里：这是判断「插件这次到底装上没有」
   // 的唯一无条件证据。
   diagnose('install: hooks 已挂载')
-  const states = new Map<string, AgentState>()
   /** 域开关：缺省视为启用，单独构造本域时不需要关心开关。 */
   const isEnabled = options?.enabled ?? (() => true)
   /**
@@ -416,45 +415,35 @@ export function installHooks(
       rows.length === 0 ? [] : await verifyShadows(ctx, skills, hidden, cwd, state.agent.raw)
   }
 
-  const onCreated = async (payload: unknown): Promise<void> => {
-    // 这个事件的监听器抛错会让会话创建失败（仓库红线），所以整条路径吞掉降级。
-    try {
-      const agent = asAgentLike((payload as { agent?: unknown } | null)?.agent)
-      if (agent === null) {
-        ctx.logger.warn('dsh-skill-pack: agent/created 负载形状不符，跳过')
-        return
-      }
-      if (cwdOf(agent) === null) {
-        ctx.logger.warn(`dsh-skill-pack: agent/created 缺少 cwd，跳过（agent=${agent.id}）`)
-        return
-      }
-      // 宿主可能对同一个 agent id 再发一次 created（会话恢复、重连）。
-      // 覆盖前必须释放旧遮蔽，否则注册表里留下没人能释放的第二份副本。
-      shadows.release(agent.id)
-      const state: AgentState = { agent, cwd: null, key: '', stuck: [] }
-      states.set(agent.id, state)
+  /**
+   * per-agent 生命周期：表、两个事件入口、补施加与全表重算。
+   *
+   * 编排在 `src/core/lifecycle.ts`；这里只交本域的`落地`与`撤销`。两条纪律仍留在这里：
+   * 域关掉时只释放并清零计划键（重开接着用），以及同一 agent id 再次 `created` 时重建。
+   */
+  const lifecycle = createAgentLifecycle<AgentLike, AgentState>({
+    name: 'dsh-skill-pack',
+    logger: ctx.logger,
+    agents: () => ctx.get('agents') as { list?: () => unknown } | undefined,
+    agentOf: (payload) => asAgentLike((payload as { agent?: unknown } | null | undefined)?.agent ?? null),
+    prepare: (agent) => {
+      // scope 反查表：刷新清单时只拿得到 scope 对象，要沿它取回 agent 自己的 skills 实例。
       if (typeof agent.raw === 'object' && agent.raw !== null) agentByScope.set(agent.raw, agent)
-      await guarded(async () => {
-        await applyOne(state)
-      })
-    } catch (error) {
-      ctx.logger.warn(`dsh-skill-pack: agent/created 落地失败，本会话按空策略运行：${String(error)}`)
-    }
-  }
-
-  const onDisposed = (payload: unknown): void => {
-    const agent = asAgentLike((payload as { agent?: unknown } | null)?.agent)
-    if (agent === null) return
-    const state = states.get(agent.id)
-    if (state === undefined) return
-    // 释放并忘记这个主体的资源；还排在队列里的那一轮会自己作废。
-    shadows.release(agent.id)
-    states.delete(agent.id)
-    // 这一格已经没有消费者；不清理会让缓存按开过的会话数单调增长。
-    // 同目录还有活会话时会被一并打掉，代价是它们下一轮重读一次。
-    const cwd = cwdOf(agent)
-    if (cwd !== null) snapshot.invalidate(cwd)
-  }
+      return { agent, cwd: null, key: '', stuck: [] }
+    },
+    // 骨架在 `prepare` 返回非 null 且表里已有该 agent 时先调这里：宿主可能对同一个 id
+    // 再发一次 `created`（会话恢复、重连），不先释放旧遮蔽，注册表里会留下没人能释放的
+    // 第二份副本。
+    apply: (state) => guarded(async () => applyOne(state)),
+    dispose: (state) => {
+      // 释放这个主体的遮蔽；还排在队列里的那一轮会自己作废。
+      shadows.release(state.agent.id)
+      // 这一格已经没有消费者；不清理会让缓存按开过的会话数单调增长。
+      // 同目录还有活会话时会被一并打掉，代价是它们下一轮重读一次。
+      const cwd = cwdOf(state.agent)
+      if (cwd !== null) snapshot.invalidate(cwd)
+    },
+  })
 
   async function onChange(): Promise<void> {
     if (applying > 0) {
@@ -464,27 +453,18 @@ export function installHooks(
     }
     // 清单变化不改三份策略文件，指纹挡不住；不主动打掉就会一直读到旧清单。
     snapshot.invalidate()
-    await guarded(async () => {
-      // 并发而不是串行：不同 agent 落在各自的 scope 上，互不依赖；同键的刷新由
-      // `ScopeSnapshot` 单飞合并，所以并发不会把一次变更放大成 N 次读盘。
-      await Promise.all(
-        [...states.values()].map(async (state) => {
-          try {
-            await applyOne(state)
-          } catch (error) {
-            ctx.logger.warn(
-              `dsh-skill-pack: 清单变化后重新落地失败（agent=${state.agent.id}）：${String(error)}`,
-            )
-          }
-        }),
-      )
-    })
+    // 并发而不是串行：不同 agent 落在各自的 scope 上，互不依赖；同键的刷新由
+    // `ScopeSnapshot` 单飞合并，所以并发不会把一次变更放大成 N 次读盘。
+    //
+    // 不在这里再包一层 `guarded`：每条 `apply` 自带，嵌套会让 `settled` 的语义
+    // 从「一批收尾」退化成「一次收尾」。
+    await lifecycle.applyAll()
   }
 
-  const offCreated = ctx.on('agent/created', onCreated as never)
   // 事件名必须带斜杠，与宿主 emit 的字符串逐字一致；写成点号不会报错，也永远不会被调用。
+  const offCreated = ctx.on('agent/created', lifecycle.created as never)
   const offSkills = ctx.on('skills/change', onChange as never)
-  const offDisposed = ctx.on('agent/disposed', onDisposed as never)
+  const offDisposed = ctx.on('agent/disposed', lifecycle.disposed as never)
 
   /**
    * 策略保存不触碰 skill 注册表，因此不会发出 `skills/change`。
@@ -510,75 +490,22 @@ export function installHooks(
         // 退订失败不影响后续释放。
       }
     }
-    for (const id of states.keys()) shadows.release(id)
-    states.clear()
+    lifecycle.releaseAll()
     snapshot.invalidate()
   }
 
   ctx.effect(() => stopAll)
 
-  /**
-   * 插件重载后补一次落地。
-   *
-   * `states` 是进程内表，插件一重载就清空；而那些**已经存在**的会话不会再收到
-   * `agent/created`，于是一直以为自己没有被遮蔽——直到用户重开会话，表现就是
-   * 「策略改了，手上这个会话还是能看到被关掉的 skill」。
-   * 这里主动枚举一次 live Agent，把表补回来。
-   */
-  const bootstrap = async (): Promise<void> => {
-    let list: unknown[] = []
-    try {
-      const agents = ctx.get('agents') as { list?: () => unknown } | undefined
-      if (agents === undefined || typeof agents.list !== 'function') {
-        // 未在 inject 声明时 ctx.get 返回 undefined：以前这里静默返回，表现就是
-        // 「重载插件后遮蔽再也不生效」，而且没有任何线索。
-        ctx.logger.warn('dsh-skill-pack: agents 服务不可用，已有会话不会被补落地')
-        diagnose('bootstrap: agents 服务不可用')
-        return
-      }
-      const raw = agents.list.call(agents)
-      list = Array.isArray(raw) ? raw : []
-    } catch (error) {
-      ctx.logger.warn(`dsh-skill-pack: bootstrap 枚举 live Agent 失败：${String(error)}`)
-      diagnose(`bootstrap: 枚举失败 ${String(error)}`)
-      return
-    }
-    diagnose(`bootstrap: 枚举到 ${list.length} 个 agent`)
-    for (const raw of list) {
-      // 传 agent 本体：`asAgentLike` 读的是 `value.id` / `value.session`，
-      // 多包一层 `{ agent }` 会让每个元素都判成形状不符。
-      const agent = asAgentLike(raw)
-      if (agent === null) {
-        diagnose('bootstrap: agents.list() 返回的形状不符')
-        continue
-      }
-      if (states.has(agent.id)) continue
-      if (cwdOf(agent) === null) {
-        diagnose(`bootstrap: 解析不到 cwd（agent=${agent.id}）`)
-        continue
-      }
-      const state: AgentState = { agent, cwd: null, key: '', stuck: [] }
-      states.set(agent.id, state)
-      if (typeof agent.raw === 'object' && agent.raw !== null) agentByScope.set(agent.raw, agent)
-      try {
-        await guarded(async () => {
-          await applyOne(state)
-        })
-      } catch (error) {
-        ctx.logger.warn(`dsh-skill-pack: 补落地失败（agent=${agent.id}）：${String(error)}`)
-        diagnose(`bootstrap: 补落地失败（agent=${agent.id}）${String(error)}`)
-      }
-    }
-  }
-
   return {
     reapply,
-    bootstrap,
+    // 插件重载后补一次落地：已有会话不会再收到 `agent/created`，不补的话它们会一直
+    // 以为自己没有被遮蔽。编排在 core 的 `lifecycle`，这里只暴露入口。
+    bootstrap: () => lifecycle.bootstrap(),
     stopAll,
     snapshot,
     stuck: () => {
       const out = new Set<string>()
-      for (const state of states.values()) for (const name of state.stuck) out.add(name)
+      for (const state of lifecycle.values()) for (const name of state.stuck) out.add(name)
       return [...out].sort()
     },
   }

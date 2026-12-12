@@ -1,5 +1,5 @@
 import { candidateTools, defaultCatalogFeed, type CatalogFeed } from './catalog.js'
-import { cwdFromAgent } from '../../core/index.js'
+import { createAgentLifecycle, cwdFromAgent } from '../../core/index.js'
 import { effective, type Effective } from './effective.js'
 import { createReconciler } from '../../core/index.js'
 import { loadState, type PolicyState } from './store.js'
@@ -316,7 +316,6 @@ export function installHooks(ctx: PluginContext, options?: HooksOptions): HooksH
   const feed = options?.catalog ?? defaultCatalogFeed
   /** 域开关：缺省视为启用。 */
   const isEnabled = options?.enabled ?? (() => true)
-  const states = new Map<string, AgentState>()
   /**
    * 限制的释放记账。按 agent id 串行：同一主体的下一轮不会与上一轮重叠，
    * 落地前先释放上一轮的资源；计划没变时调用方就跳过，这里只管落地。
@@ -539,41 +538,30 @@ export function installHooks(ctx: PluginContext, options?: HooksOptions): HooksH
     }
   }
 
-  const onCreated = async (payload: unknown): Promise<void> => {
-    // 整个监听器包 try/catch：这个事件的监听器抛错会让会话创建失败，这是仓库红线。
-    try {
-      const agent = asAgentLike(asRecord(payload)?.['agent'])
-      if (agent === null) {
-        ctx.logger.warn('dsh-plugin-pack: agent/created 负载形状不符，跳过')
-        return
-      }
-      // 同一 id 再装配一次：先放掉上一轮。新 state 的 key 是空的，若不留这一步，
-      // 新计划又恰好为空时「没变就跳过」会直接返回，旧掩码永远留在宿主上。
-      if (states.has(agent.id)) reconcile.release(agent.id)
-      const state: AgentState = { agent, key: '', stuck: [], denied: [], snapshot: null }
-      states.set(agent.id, state)
-      await applyOne(state)
-    } catch (error) {
-      ctx.logger.warn('dsh-plugin-pack: agent/created 施加失败，本会话按空策略运行：' + String(error))
-    }
-  }
-
-  const onDisposed = (payload: unknown): void => {
-    try {
-      const agent = asAgentLike(asRecord(payload)?.['agent'])
-      if (agent === null) return
-      states.delete(agent.id)
+  /**
+   * per-agent 生命周期。编排在 `src/core/lifecycle.ts`，这里只交本域的落地与撤销。
+   *
+   * 两条纪律留在这里：同一 id 再装配一次要重建（新 state 的 key 是空的，不重建的话
+   * 「没变就跳过」会直接返回，旧掩码永远留在宿主上），以及 `byId` 是强引用表必须
+   * 随 agent 消失一起删。
+   */
+  const lifecycle = createAgentLifecycle<AgentLike, AgentState>({
+    name: 'dsh-plugin-pack',
+    logger: ctx.logger,
+    agents: () => ctx.get('agents') as { list?: () => unknown } | undefined,
+    agentOf: (payload) => asAgentLike(asRecord(payload)?.['agent']),
+    prepare: (agent) => ({ agent, key: '', stuck: [], denied: [], snapshot: null }),
+    apply: (state) => applyOne(state),
+    dispose: (state) => {
       // 释放失败由 reconcile 记 warn，Agent 已经消失，这里没有别的要收尾。
-      reconcile.release(agent.id)
+      reconcile.release(state.agent.id)
       // `byId` 是强引用表：只加不减的话，每开过一个会话就永久留下两条记录
       // （agent id 与 session id），进程活多久就涨多久。删掉即「查不到就不动」，
       // 与装配侧「宁可放开，也不要误删」的兜底是同一套语义。
-      byId.delete(agent.id)
-      byId.delete(agent.session.id)
-    } catch (error) {
-      ctx.logger.warn('dsh-plugin-pack: agent/disposed 清理失败：' + String(error))
-    }
-  }
+      byId.delete(state.agent.id)
+      byId.delete(state.agent.session.id)
+    },
+  })
 
   /**
    * 装配 waterfall。必须 await next() 并透传它的返回值：吞掉返回等于把后续
@@ -618,19 +606,9 @@ export function installHooks(ctx: PluginContext, options?: HooksOptions): HooksH
     return result
   }
 
-  const applyAll = async (): Promise<void> => {
-    for (const state of states.values()) {
-      try {
-        await applyOne(state)
-      } catch (error) {
-        ctx.logger.warn('dsh-plugin-pack: 重新施加失败（agent=' + state.agent.id + '）：' + String(error))
-      }
-    }
-  }
-
-  const offCreated = ctx.on('agent/created', onCreated)
+  const offCreated = ctx.on('agent/created', lifecycle.created)
   // 事件名必须带斜杠，与宿主 emit 的字符串逐字一致；写成点号不会报错，也永远不会被调用。
-  const offDisposed = ctx.on('agent/disposed', onDisposed)
+  const offDisposed = ctx.on('agent/disposed', lifecycle.disposed)
   let offAssemble: (() => void) | null = null
   try {
     offAssemble = ctx.on('system-prompt/assemble', onAssemble)
@@ -648,52 +626,24 @@ export function installHooks(ctx: PluginContext, options?: HooksOptions): HooksH
         // 退订失败不影响后续释放。
       }
     }
-    // states 是键表，资源在 reconciler 里；逐个释放，失败只 warn。
-    for (const id of [...states.keys()]) reconcile.release(id)
-    states.clear()
+    // 资源在 reconciler 里；逐个释放，失败只 warn。
+    lifecycle.releaseAll()
     byId.clear()
   }
 
   ctx.effect(() => stopAll)
 
-  /**
-   * 插件重载后补一次施加。
-   *
-   * states 是进程内表，插件一重载就清空；而那些已经存在的会话不会再收到
-   * agent/created，于是一直没有限制——直到用户重开会话，表现就是
-   * 「策略改了，手上这个会话还是能看到被停用的插件」。
-   */
-  const bootstrap = async (): Promise<void> => {
-    let list: unknown[] = []
-    try {
-      const agents = ctx.get('agents') as { list?: () => unknown } | undefined
-      const raw = typeof agents?.list === 'function' ? agents.list.call(agents) : []
-      list = Array.isArray(raw) ? raw : []
-    } catch {
-      return
-    }
-    for (const entry of list) {
-      const agent = asAgentLike(entry)
-      if (agent === null || states.has(agent.id) || cwdOf(agent) === null) continue
-      const state: AgentState = { agent, key: '', stuck: [], denied: [], snapshot: null }
-      states.set(agent.id, state)
-      try {
-        await applyOne(state)
-      } catch (error) {
-        ctx.logger.warn('dsh-plugin-pack: 补施加失败（agent=' + agent.id + '）：' + String(error))
-      }
-    }
-  }
-
   const support = (): Support => capabilities.support()
 
   return {
-    reapply: applyAll,
-    bootstrap,
+    reapply: () => lifecycle.applyAll(),
+    // 插件重载后补一次施加：已有会话不会再收到 `agent/created`，不补的话它们会一直
+    // 没有限制。编排在 core 的 `lifecycle`。
+    bootstrap: () => lifecycle.bootstrap(),
     stopAll,
     stuck: () => {
       const out = new Set<string>()
-      for (const state of states.values()) for (const name of state.stuck) out.add(name)
+      for (const state of lifecycle.values()) for (const name of state.stuck) out.add(name)
       return [...out].sort()
     },
     support,
