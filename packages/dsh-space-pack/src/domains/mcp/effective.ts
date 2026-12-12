@@ -83,6 +83,11 @@ function diffOf(policy: PolicyState, rows: readonly McpRow[], computed: readonly
     const resolved = computed[index]
     if (resolved === undefined) continue
     if (resolved.itemWorkspace === null) continue
+    // 已知缺陷：基线不含组级。技能与插件是 `itemGlobal ?? groupGlobal ?? true`，
+    // 于是「项级显式开、default 里该组是关」会出现在它们的差异清单里，这里不会——
+    // 同一份策略，两个页面「差在哪」的答案不同。
+    // 见 .scratch/effective-into-core/issues/04-mcp-diff-baseline.md：改它要连带改
+    // test/domains/mcp/effective.test.js 的「差异基线不看组级（已知缺陷，锁现状）」。
     const base = resolved.itemGlobal ?? true
     if (resolved.itemWorkspace === base) continue
     out.push({ key: 'row:' + row.rowKey, isGroup: false, name: row.serverName, on: resolved.itemWorkspace })
