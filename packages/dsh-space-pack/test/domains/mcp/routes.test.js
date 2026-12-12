@@ -524,6 +524,29 @@ test('parseCommands 对坏条目拒绝整批', () => {
   assert.equal(parseCommands([{ op: 'packGroup', packId: 'default', groupId: 'g1', value: 'yes' }]).ok, false)
 })
 
+test('parseCommands 拒绝在非默认 pack 里设全局属性，全 null 的清理补丁放行', () => {
+  // 三项只按 default 求值，写进别的 pack 会落盘却不生效（见 ADR 0033）。
+  for (const patch of [{ mode: 'eager' }, { tools: ['read_*'] }, { description: '浏览器' }]) {
+    const result = parseCommands([{ op: 'packRow', packId: 'p1', rowKey: 'global:a', patch }])
+    assert.equal(result.ok, false, '应拒绝：' + JSON.stringify(patch))
+    assert.match(result.message, /全局属性/)
+  }
+  // `null` 是删除语义：删托管定义时靠全 null 的补丁清各 pack 里的残留键。
+  const clearing = parseCommands([
+    {
+      op: 'packRow',
+      packId: 'p1',
+      rowKey: 'own:ghost',
+      patch: { enabled: null, mode: null, tools: null, description: null },
+    },
+  ])
+  assert.equal(clearing.ok, true)
+  // `enabled` 照旧可以按 pack 覆盖，这是 pack 存在的理由。
+  assert.equal(parseCommands([{ op: 'packRow', packId: 'p1', rowKey: 'global:a', patch: { enabled: false } }]).ok, true)
+  // default 里三项都能写。
+  assert.equal(parseCommands([{ op: 'packRow', packId: 'default', rowKey: 'global:a', patch: { mode: 'eager' } }]).ok, true)
+})
+
 /**
  * 试算路由：面板的待保存改动每一步都用它渲染「改了之后会是什么样」。
  *
@@ -645,5 +668,29 @@ test('清理残留键：整条行键条目消失，其余行不受影响', async
   // 整条行键条目消失：不是只删 enabled 一个字段。
   assert.equal(Object.hasOwn(book.packs.default.rows ?? {}, 'own:ghost'), false)
   assert.equal(book.packs.default.rows['global:a'].enabled, true)
+  assert.deepEqual(applied.value.stale, [], '清完不该再有残留键')
+})
+
+test('非默认 pack 里的残留键也能清掉：null 补丁不被全局属性的拦截挡下', async () => {
+  const home = await freshHome()
+  await writeJson(
+    join(home, 'packs', 'mcp', 'packs.json'),
+    packsFile({
+      default: { name: '默认' },
+      p1: { name: '工作', rows: { 'own:ghost': { enabled: false, mode: 'lazy' } } },
+    }),
+  )
+  const entries = [mcpEntry('a')]
+  const view = await handleGlobal(fakeCtx(entries), deps(entries))
+  const item = view.value.stale.find((entry) => entry.key === 'own:ghost' && entry.kind === 'item')
+  assert.deepEqual([...item.packs], ['p1'], '残留键要指认它落在哪张 pack 里')
+
+  const clear = { enabled: null, mode: null, tools: null, description: null }
+  const commands = item.packs.map((packId) => ({ op: 'packRow', packId, rowKey: 'own:ghost', patch: clear }))
+  const applied = await handleApply(fakeCtx(entries), { commands }, deps(entries))
+  assert.equal(applied.ok, true)
+
+  const book = await readJson(join(home, 'packs', 'mcp', 'packs.json'))
+  assert.equal(Object.hasOwn(book.packs.p1.rows ?? {}, 'own:ghost'), false)
   assert.deepEqual(applied.value.stale, [], '清完不该再有残留键')
 })

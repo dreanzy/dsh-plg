@@ -43,6 +43,9 @@ export const DEFAULT_MODE: Mode = 'dynamic'
 /**
  * 一行的策略决定。每个字段各自三态：键缺席即「跟随上一层」，`false` 是有效取值。
  *
+ * 只有 `enabled` 是「这张 pack 对这个工作区」的决定；`mode` / `tools` / `description`
+ * 是全局属性，只按 `default` 求值（见 ADR 0033），往别的 pack 写会被解析层拒掉。
+ *
  * 空串与缺席在 `description` 上是等价的，但落盘时仍区分：写出去的就是写出去的。
  */
 export interface RowPolicy {

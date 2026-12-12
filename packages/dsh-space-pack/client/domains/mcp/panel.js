@@ -1414,7 +1414,7 @@
                 h('span', { style: S.fieldLabel }, '描述'),
                 h(TextField, {
                   value: description === null ? '' : description,
-                  placeholder: '名册里显示的描述',
+                  placeholder: '描述（可选），模型只看前 80 字',
                   label: '描述',
                   style: S.input,
                   onCommit: (text) => patch({ description: text.trim() === '' ? null : text }),
@@ -1536,8 +1536,25 @@
       const [command, setCommand] = useState('')
       const [args, setArgs] = useState('')
       const [url, setUrl] = useState('')
+      const [description, setDescription] = useState('')
       const [busy, setBusy] = useState(false)
       const [error, setError] = useState('')
+
+      /**
+       * 表单里的单行输入：独占一行、撑满宽度。
+       *
+       * `S.input` 是给横排工具条用的（`flex: 1 1 200px`）；放进普通 block 容器里它退回
+       * `display: inline-block`，宽度按默认字符数算——url 与描述会挤在同一行，两者都只有
+       * 二十来个字符宽。
+       */
+      const WIDE_INPUT = {
+        ...S.input,
+        display: 'block',
+        boxSizing: 'border-box',
+        width: '100%',
+        minWidth: '0',
+        marginTop: '8px',
+      }
 
       const close = () => {
         setAdding(false)
@@ -1545,6 +1562,7 @@
         setCommand('')
         setArgs('')
         setUrl('')
+        setDescription('')
       }
 
       const submit = () => {
@@ -1566,19 +1584,37 @@
             : { transport: 'streamable-http', url: url.trim() }
         setBusy(true)
         setError('')
+        /** 收尾：重载 → 重算试算视图 → 重读挂载诊断。 */
+        const done = () => {
+          setBusy(false)
+          close()
+          // 与删除同理：重读之后再让试算重算一次，新行才会立刻出现在按试算视图渲染的面板上。
+          Promise.resolve(reload()).then(() => {
+            if (props.pending) {
+              props.pending.resetPreview()
+              props.pending.refresh()
+            }
+            // 挂载在写入那一刻就试过了：失败原因要立刻显示，不能等重开面板。
+            if (props.reloadDiag) props.reloadDiag()
+          })
+        }
         api.servers({ op: 'upsert', name: trimmed, def }).then(
           () => {
-            setBusy(false)
-            close()
-            // 与删除同理：重读之后再让试算重算一次，新行才会立刻出现在按试算视图渲染的面板上。
-            Promise.resolve(reload()).then(() => {
-              if (props.pending) {
-                props.pending.resetPreview()
-                props.pending.refresh()
-              }
-              // 挂载在写入那一刻就试过了：失败原因要立刻显示，不能等重开面板。
-              if (props.reloadDiag) props.reloadDiag()
-            })
+            // 描述属于策略、定义属于 servers.json，两套存储不合并（见 ADR 0033）：
+            // 定义写成了再补一条 packRow，描述为空就跳过，不必发一条空命令。
+            const text = description.trim()
+            if (text === '') {
+              done()
+              return
+            }
+            api
+              .apply([{ op: 'packRow', packId: DEFAULT_PACK_ID, rowKey: 'own:' + trimmed, patch: { description: text } }])
+              .then(done, (cause) => {
+                // 定义已经落盘，这一步失败只丢描述：明说清楚，别让用户以为整个创建都没成功。
+                setBusy(false)
+                setError('server 已创建，但描述未保存：' + String(cause.message || cause) + '；可在行清单里补。')
+                reload()
+              })
           },
           (cause) => {
             setBusy(false)
@@ -1605,7 +1641,7 @@
                 { style: { display: 'flex', gap: '8px', flexWrap: 'wrap' } },
                 h('input', {
                   style: { ...S.input, flex: '1 1 140px' },
-                  placeholder: 'serverName（字母数字_-，≤32）',
+                  placeholder: 'serverName，字母数字_-，最多 32 字符',
                   value: name,
                   onChange: (event) => setName(event.target.value),
                 }),
@@ -1627,24 +1663,31 @@
                     'div',
                     null,
                     h('input', {
-                      style: S.input,
+                      style: WIDE_INPUT,
                       placeholder: 'command，例如 npx',
                       value: command,
                       onChange: (event) => setCommand(event.target.value),
                     }),
                     h('input', {
-                      style: S.input,
+                      style: WIDE_INPUT,
                       placeholder: '参数，空格分隔',
                       value: args,
                       onChange: (event) => setArgs(event.target.value),
                     }),
                   )
                 : h('input', {
-                    style: S.input,
+                    style: WIDE_INPUT,
                     placeholder: 'url，例如 http://127.0.0.1:8080/mcp',
                     value: url,
                     onChange: (event) => setUrl(event.target.value),
                   }),
+              h('input', {
+                style: WIDE_INPUT,
+                // 提示放进占位符：它只在空框时有用，单占一行反而像在说「描述有长度上限」。
+                placeholder: '描述（可选），模型只看前 80 字',
+                value: description,
+                onChange: (event) => setDescription(event.target.value),
+              }),
               h(
                 'div',
                 { style: { display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '8px' } },

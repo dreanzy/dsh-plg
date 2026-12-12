@@ -159,13 +159,15 @@ function applyPatch(
 /**
  * 深拷贝一张 pack。
  *
- * 三层都要新对象：组开关、行策略表、以及每行策略里的 `tools` 数组。少拷一层，
- * 副本与原 pack 就会共享同一个引用，改一边另一边跟着变。
+ * 行策略只复制 `enabled`：`mode` / `tools` / `description` 是全局属性，只按 `default`
+ * 求值（见 ADR 0033），带进副本只会留下一堆永远不生效、也再写不进去的记录。
+ * 只带 `enabled` 的行才有意义——三个全局属性全空等于跟随，不是一份决定。
  */
 function clonePack(pack: McpPack): McpPack {
   const rows: Record<string, RowPolicy> = {}
   for (const [rowKey, policy] of Object.entries(pack.rows)) {
-    rows[rowKey] = policy.tools === undefined ? { ...policy } : { ...policy, tools: [...policy.tools] }
+    if (policy.enabled === undefined) continue
+    rows[rowKey] = { enabled: policy.enabled }
   }
   return { name: pack.name, groups: { ...pack.groups }, rows }
 }
@@ -174,6 +176,22 @@ function clonePack(pack: McpPack): McpPack {
 /** 分组名只是从命令里取一个字段，校验与 pack 名共用同一条（见 draft 的 requireName）。 */
 function groupNameOf(command: Extract<Command, { op: 'createGroup' | 'renameGroup' }>): string {
   return requireName(command.name, '分组')
+}
+
+/**
+ * 非默认 pack 里设值了三项全局属性，返回那项的键。
+ *
+ * `mode` / `tools` / `description` 只按 `default` 求值（见 `policy.ts` 的 `pickField`），
+ * 别的 pack 里写了也不生效——落盘却不生效果是最难自诊断的一类问题，所以直接拒。
+ * `null` 不算设值：删托管定义时要用全 `null` 的补丁清掉各 pack 里的残留键（见
+ * `routes.ts` 的 `CLEAR_PATCH`），拦掉它残留键就再也清不掉。
+ */
+function localGlobalOf(packId: string, patch: RowPatch): string | null {
+  if (packId === DEFAULT_PACK_ID) return null
+  for (const key of ['mode', 'tools', 'description'] as const) {
+    if (patch[key] !== undefined && patch[key] !== null) return key
+  }
+  return null
 }
 
 const PACK_ROW: McpOpSpec = {
@@ -186,6 +204,10 @@ const PACK_ROW: McpOpSpec = {
     if (rowKey === null) return 'rowKey 必须是非空字符串'
     const patch = readPatch(record['patch'])
     if (typeof patch === 'string') return patch
+    const forbidden = localGlobalOf(packId, patch)
+    if (forbidden !== null) {
+      return `pack.${packId} 不能设置 ${forbidden}：加载方式、工具规则与描述是全局属性，只在默认 pack 里设置`
+    }
     return { op: 'packRow', packId, rowKey, patch }
   },
   applyPacks(draft, command) {

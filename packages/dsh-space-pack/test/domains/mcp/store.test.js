@@ -68,17 +68,19 @@ test('createPack 写盘时永远保留 default，并按 id 排序', async () => 
   assert.deepEqual(onDisk.ui, { showChip: true, defaultTab: 'groups' })
 })
 
-test('duplicatePack 深拷贝 rows 与 groups，副本与原 pack 再无关联', async () => {
+test('duplicatePack 复制 enabled 与分组，副本不带全局属性', async () => {
   await freshHome()
   // 前置校验按写盘前的名册判 packId，所以先建包再改内容，不能同批。
   await applyCommands(null, [{ op: 'createPack', name: '工作' }])
   await applyCommands(null, [
     { op: 'packGroup', packId: 'p1', groupId: 'g1', value: true },
+    { op: 'packRow', packId: 'p1', rowKey: 'global:a', patch: { enabled: false } },
+    // 全局属性只写在 default：副本不该把它带过去（见 ADR 0033）。
     {
       op: 'packRow',
-      packId: 'p1',
+      packId: 'default',
       rowKey: 'global:a',
-      patch: { enabled: false, mode: 'lazy', tools: ['read_*'], description: '浏览器' },
+      patch: { mode: 'lazy', tools: ['read_*'], description: '浏览器' },
     },
   ])
 
@@ -86,30 +88,26 @@ test('duplicatePack 深拷贝 rows 与 groups，副本与原 pack 再无关联',
   const onDisk = await readJson(packsPath())
   assert.equal(onDisk.packs.p2.name, '工作 2', '缺省名是原名 + 空格 + 序号')
   assert.deepEqual(onDisk.packs.p2.groups, { g1: true })
-  assert.deepEqual(onDisk.packs.p2.rows['global:a'], {
-    enabled: false,
-    mode: 'lazy',
-    tools: ['read_*'],
-    description: '浏览器',
-  })
+  assert.deepEqual(onDisk.packs.p2.rows['global:a'], { enabled: false })
 
   // 改副本不动原 pack：这是「副本」与「跟随」的分界。
-  await applyCommands(null, [{ op: 'packRow', packId: 'p2', rowKey: 'global:a', patch: { mode: 'eager' } }])
+  await applyCommands(null, [{ op: 'packRow', packId: 'p2', rowKey: 'global:a', patch: { enabled: true } }])
   const after = await readJson(packsPath())
-  assert.equal(after.packs.p1.rows['global:a'].mode, 'lazy')
-  assert.equal(after.packs.p2.rows['global:a'].mode, 'eager')
+  assert.equal(after.packs.p1.rows['global:a'].enabled, false)
+  assert.equal(after.packs.p2.rows['global:a'].enabled, true)
 })
 
-test('duplicatePack 深拷贝 tools 数组：改副本的数组不动原 pack', async () => {
+test('duplicatePack 不复制只有全局属性的行：那三项目前等于跟随', async () => {
   await freshHome()
   await applyCommands(null, [{ op: 'createPack', name: '工作' }])
-  await applyCommands(null, [{ op: 'packRow', packId: 'p1', rowKey: 'global:a', patch: { tools: ['read_*'] } }])
+  // 走 applyCommands 直喂：parse 层会拒绝非 default 的三项，这里只验克隆规则本身。
+  await applyCommands(null, [
+    { op: 'packRow', packId: 'p1', rowKey: 'global:a', patch: { enabled: true } },
+    { op: 'packRow', packId: 'p1', rowKey: 'global:b', patch: { mode: 'eager' } },
+  ])
   await applyCommands(null, [{ op: 'duplicatePack', packId: 'p1' }])
-  await applyCommands(null, [{ op: 'packRow', packId: 'p2', rowKey: 'global:a', patch: { tools: ['write_*'] } }])
-
-  const after = await readJson(packsPath())
-  assert.deepEqual(after.packs.p1.rows['global:a'].tools, ['read_*'])
-  assert.deepEqual(after.packs.p2.rows['global:a'].tools, ['write_*'])
+  const onDisk = await readJson(packsPath())
+  assert.deepEqual(Object.keys(onDisk.packs.p2.rows), ['global:a'])
 })
 
 test('duplicatePack 序号避让，不做尾部数字识别', async () => {
