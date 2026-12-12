@@ -532,6 +532,19 @@ test('未知会话的工作区读取报 unknown-session', async () => {
   assert.equal(result.error.code, 'unknown-session')
 })
 
+/**
+ * 缺字段与「会话不存在」是两个 code。
+ *
+ * 四域同一操作必须给同一个（判据见 core/routes.ts）；plugin 与 skill 原先在这里报
+ * `unknown-session`，mcp 报 `bad-request`，而客户端只按 code 分支。
+ */
+test('工作区视图缺少 sessionId 时按入参不合法拒绝', async () => {
+  await freshHome()
+  const result = await handleWorkspace(fakeCtx(), {}, deps())
+  assert.equal(result.ok, false)
+  assert.equal(result.error.code, 'bad-request')
+})
+
 test('reapply 失败不会把已成功的写入报成失败', async () => {
   await freshHome()
   const result = await handleApply(

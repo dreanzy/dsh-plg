@@ -392,7 +392,9 @@ export async function handleWorkspace(
   try {
     const sessionId = readString(body, 'sessionId')
     if (sessionId === null) {
-      return { ok: false, error: { code: 'unknown-session', message: '工作区请求需要 sessionId' } }
+      // 缺字段是入参不合法，不是「会话不存在」：给了 sessionId 却解析不到才报
+      // `unknown-session`。四域同一操作必须给同一个 code，判据见 core/routes.ts。
+      return { ok: false, error: { code: 'bad-request', message: '工作区请求需要 sessionId' } }
     }
     const resolved = await resolveSession(ctx, sessionId)
     if (resolved === null) {

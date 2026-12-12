@@ -7,6 +7,14 @@
  * 一条硬约束住在这里：**HTTP 状态恒为 200**，错误只走信封里的 `code`。前端只认
  * 信封；非 2xx 会让它丢掉 body，面板就只剩一句「请求失败」。
  *
+ * 三个 code 的分界（四域同一操作必须给同一个，客户端按它分支）：
+ * - `bad-request`：入参不合法——缺字段、类型不对、命令解析失败。
+ * - `unknown-session`：给了 `sessionId`，但解析不到这个会话。
+ * - `internal`：其余异常，包括读盘与求值故障。
+ *
+ * 这条分界原先只写在注释里，没有共享判定，于是「工作区请求缺 sessionId」在 mcp 报
+ * `bad-request`、在 skill 与 plugin 报 `unknown-session`。
+ *
  * 这条不变式原先只写在四份注释里，没有任何测试守护——mcp 的原型链 op 报
  * `internal` 而不是 `bad-request` 就是这么漏掉的。
  */

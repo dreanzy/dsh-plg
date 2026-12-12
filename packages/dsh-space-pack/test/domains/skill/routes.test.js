@@ -609,3 +609,16 @@ test('清理残留键：命令应用后策略里该名字的所有键消失', as
   assert.equal(book.packs.default.items.alpha, false)
   assert.deepEqual(applied.value.stale, [], '清完不该再有残留键')
 })
+
+/**
+ * 缺字段与「会话不存在」是两个 code。
+ *
+ * 四域同一操作必须给同一个（判据见 core/routes.ts）；skill 与 plugin 原先在这里报
+ * `unknown-session`，mcp 报 `bad-request`，而客户端只按 code 分支。
+ */
+test('工作区视图缺少 sessionId 时按入参不合法拒绝', async () => {
+  await freshHome()
+  const result = await handleWorkspace(fakeCtx(fakeSkills()), {}, depsWith(fakeSkills()))
+  assert.equal(result.ok, false)
+  assert.equal(result.error.code, 'bad-request')
+})
