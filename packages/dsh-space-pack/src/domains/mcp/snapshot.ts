@@ -1,9 +1,8 @@
-import { stat } from 'node:fs/promises'
+import { createSnapshotCache, filesFingerprint, type SnapshotStats } from '../../core/index.js'
 import { effective, type Effective } from './effective.js'
 import { parseToolFilter } from './filter.js'
 import type { InventoryRow } from './inventory-section.js'
 import type { ConnectionSpec } from './mcp-connection.js'
-import { normalizeCwd } from './policy.js'
 import { serversPath, type OwnedServers, type ServerDef } from './servers.js'
 import { groupsPath, packsPath, workspacesPath, type PolicyState } from './store.js'
 import type { ToolTarget } from './tools.js'
@@ -44,14 +43,6 @@ export interface SnapshotDeps {
   }>
   /** 文件指纹。缺省用 size + mtime；测试注入固定值即可控制命中。 */
   readonly fingerprint?: (cwd: string | null) => Promise<string>
-}
-
-export interface SnapshotStats {
-  readonly hits: number
-  readonly misses: number
-  readonly reads: number
-  readonly refreshes: number
-  readonly size: number
 }
 
 export interface ScopeSnapshot {
@@ -175,50 +166,13 @@ export function mergeOwnedRows(
   return { rows, warnings: out }
 }
 
-function cwdKeyOf(cwd: string | null): string {
-  return normalizeCwd(cwd) ?? '(global)'
-}
-
-const scopeIds = new WeakMap<object, number>()
-let nextScopeId = 1
-
-function scopeKeyOf(scope: unknown): string {
-  if (scope === undefined || scope === null) return '-'
-  if (typeof scope === 'object' || typeof scope === 'function') {
-    const existing = scopeIds.get(scope as object)
-    if (existing !== undefined) return `s${String(existing)}`
-    const assigned = nextScopeId
-    nextScopeId += 1
-    scopeIds.set(scope as object, assigned)
-    return `s${String(assigned)}`
-  }
-  return `v:${String(scope)}`
-}
-
-async function fileStamp(path: string): Promise<string> {
-  try {
-    const info = await stat(path)
-    return `${String(info.size)}:${String(Math.round(info.mtimeMs))}`
-  } catch (error) {
-    if ((error as { code?: string }).code === 'ENOENT') return 'absent'
-    return 'error'
-  }
-}
-
 /**
  * 状态文件的指纹：三个策略文件 + 托管定义。
  *
  * 只兜「用户手改了文件」——同进程写入由 `invalidate()` 显式打掉，不靠时间戳。
  */
 export async function fingerprintOf(cwd: string | null): Promise<string> {
-  const paths = [packsPath(), groupsPath(), workspacesPath(), serversPath()]
-  const stamps = await Promise.all(paths.map((path) => fileStamp(path)))
-  return stamps.join('|')
-}
-
-interface Entry {
-  readonly value: SnapshotValue
-  readonly fingerprint: string
+  return await filesFingerprint([packsPath(), groupsPath(), workspacesPath(), serversPath()])
 }
 
 /**
@@ -228,157 +182,61 @@ interface Entry {
  * 一个 scope 维度、值里多两张派生表），合进 core 是候选 03 的事。语义必须一致——
  * 尤其「失效之后不许回填旧值」这条，两份都要守。
  */
+/**
+ * 按 cwd + scope 索引的求值缓存。
+ *
+ * 记账（entry 表、cwd → 键反查、单飞、世代号、三种失效）在
+ * `src/core/snapshot-cache.ts`，与技能域共用一份；这里只写「这一格的值怎么算」。
+ * 值里比技能域多两张派生表（`targets` / `policies`），那是 `compute` 的事，与缓存
+ * 记账无关——这也是当初「不合一」的理由，现在它不再成立。
+ */
 export function createScopeSnapshot(deps: SnapshotDeps): ScopeSnapshot {
   const fingerprint = deps.fingerprint ?? fingerprintOf
-  const entries = new Map<string, Entry>()
-  const keysByCwd = new Map<string, Set<string>>()
-  const inflight = new Map<string, Promise<SnapshotValue>>()
-  /**
-   * 每个键的世代号：`invalidate` 加一。
-   *
-   * `compute` 在多个 await 之后才写回 `entries`，指纹是**失效之前**取的。没有世代号时，
-   * 一次在飞的 refresh 会把改动前的旧值连同旧指纹写回缓存，之后所有 refresh 因为指纹
-   * 没变而一直命中它——保存策略后永久不生效，直到文件字节数或 mtime 变化。
-   */
-  const epochs = new Map<string, number>()
-  /** 让某个键的在飞计算作废。 */
-  const bump = (key: string): void => {
-    epochs.set(key, (epochs.get(key) ?? 0) + 1)
-  }
-  let hits = 0
-  let misses = 0
-  let reads = 0
-  let refreshes = 0
 
-  const remember = (cwdKey: string, key: string): void => {
-    let keys = keysByCwd.get(cwdKey)
-    if (keys === undefined) {
-      keys = new Set()
-      keysByCwd.set(cwdKey, keys)
-    }
-    keys.add(key)
-  }
+  return createSnapshotCache<SnapshotValue>({
+    fingerprint,
+    async compute(cwd) {
+      const loaded = await deps.load(cwd)
+      const scan = deps.scan()
+      const merged = mergeOwnedRows(scan.rows, loaded.owned, [
+        ...loaded.policy.warnings,
+        ...loaded.warnings,
+        ...scan.warnings,
+      ])
+      const evaluated = effective({ policy: loaded.policy, rows: merged.rows, complete: scan.complete })
 
-  const compute = async (
-    cwd: string | null,
-    cwdKey: string,
-    key: string,
-    force: boolean,
-  ): Promise<SnapshotValue> => {
-    const cached = entries.get(key)
-    const epoch = epochs.get(key) ?? 0
-    const stamp = await fingerprint(cwd)
-    if (!force && cached !== undefined && cached.fingerprint === stamp) return cached.value
-
-    reads += 1
-    const loaded = await deps.load(cwd)
-    const scan = deps.scan()
-    const merged = mergeOwnedRows(scan.rows, loaded.owned, [
-      ...loaded.policy.warnings,
-      ...loaded.warnings,
-      ...scan.warnings,
-    ])
-    const evaluated = effective({ policy: loaded.policy, rows: merged.rows, complete: scan.complete })
-
-    const targets = new Map<string, ToolTarget>()
-    const policies = new Map<string, { enabled: boolean; mode: Mode }>()
-    const inventory: InventoryRow[] = []
-    for (const [index, row] of merged.rows.entries()) {
-      const result = evaluated.rows[index]
-      if (result === undefined) continue
-      policies.set(row.serverName, { enabled: result.open, mode: result.mode })
-      if (!result.open) continue
-      const spec = connectionSpecOf(row)
-      if (spec === null) continue
-      targets.set(row.rowKey, {
-        rowKey: row.rowKey,
-        serverName: row.serverName,
-        spec,
-        filter: parseToolFilter(result.tools),
-        mode: result.mode,
-      })
-      if (result.mode === 'eager') continue
-      inventory.push({ serverName: row.serverName, description: result.description })
-    }
-
-    const value: SnapshotValue = {
-      rows: merged.rows,
-      effective: evaluated,
-      inventory,
-      targets,
-      policies,
-      policy: loaded.policy,
-      owned: loaded.owned,
-      complete: scan.complete,
-      warnings: merged.warnings,
-    }
-    // 计算期间被失效过：这一份是旧策略，不能写回缓存。
-    if ((epochs.get(key) ?? 0) === epoch) entries.set(key, { value, fingerprint: stamp })
-    remember(cwdKey, key)
-    return value
-  }
-
-  return {
-    read(cwd, scope) {
-      const key = `${cwdKeyOf(cwd)}|${scopeKeyOf(scope)}`
-      const entry = entries.get(key)
-      if (entry === undefined) {
-        misses += 1
-        return null
+      const targets = new Map<string, ToolTarget>()
+      const policies = new Map<string, { enabled: boolean; mode: Mode }>()
+      const inventory: InventoryRow[] = []
+      for (const [index, row] of merged.rows.entries()) {
+        const result = evaluated.rows[index]
+        if (result === undefined) continue
+        policies.set(row.serverName, { enabled: result.open, mode: result.mode })
+        if (!result.open) continue
+        const spec = connectionSpecOf(row)
+        if (spec === null) continue
+        targets.set(row.rowKey, {
+          rowKey: row.rowKey,
+          serverName: row.serverName,
+          spec,
+          filter: parseToolFilter(result.tools),
+          mode: result.mode,
+        })
+        if (result.mode === 'eager') continue
+        inventory.push({ serverName: row.serverName, description: result.description })
       }
-      hits += 1
-      return entry.value
-    },
-    async refresh(cwd, scope, options = {}) {
-      const cwdKey = cwdKeyOf(cwd)
-      const key = `${cwdKey}|${scopeKeyOf(scope)}`
-      const running = inflight.get(key)
-      if (running !== undefined) return await running
-      refreshes += 1
-      const task = compute(cwd, cwdKey, key, options.force === true)
-      inflight.set(key, task)
-      try {
-        return await task
-      } finally {
-        inflight.delete(key)
+
+      return {
+        rows: merged.rows,
+        effective: evaluated,
+        inventory,
+        targets,
+        policies,
+        policy: loaded.policy,
+        owned: loaded.owned,
+        complete: scan.complete,
+        warnings: merged.warnings,
       }
     },
-    invalidate(cwd, scope) {
-      if (cwd === undefined) {
-        // 全量失效：所有在飞的 refresh 都作废，且不能再写回缓存。
-        for (const key of entries.keys()) bump(key)
-        for (const key of inflight.keys()) bump(key)
-        entries.clear()
-        keysByCwd.clear()
-        return
-      }
-      const cwdKey = cwdKeyOf(cwd)
-      const prefix = cwdKey + '|'
-      if (scope !== undefined) {
-        const key = `${cwdKey}|${scopeKeyOf(scope)}`
-        bump(key)
-        entries.delete(key)
-        const scoped = keysByCwd.get(cwdKey)
-        if (scoped === undefined) return
-        scoped.delete(key)
-        if (scoped.size === 0) keysByCwd.delete(cwdKey)
-        return
-      }
-      // 在飞的 refresh 还没 remember，keysByCwd 里查不到它；按前缀扫 inflight 补上，
-      // 否则「首次刷新途中保存」会让失效落空，旧值照样写回缓存。
-      for (const key of inflight.keys()) {
-        if (key.startsWith(prefix)) bump(key)
-      }
-      const keys = keysByCwd.get(cwdKey)
-      if (keys === undefined) return
-      for (const key of keys) {
-        bump(key)
-        entries.delete(key)
-      }
-      keysByCwd.delete(cwdKey)
-    },
-    stats() {
-      return { hits, misses, reads, refreshes, size: entries.size }
-    },
-  }
+  })
 }
