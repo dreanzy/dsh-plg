@@ -225,11 +225,17 @@ function describeChoice(choice: BindChoice, view: BindView): string {
   return parts.join(' · ')
 }
 
-/** 总览里当前绑定那一格。 */
+/**
+ * 总览与补全里「当前」那一格。
+ *
+ * 未绑定与绑到 `default` 是同一件事（服务端把 bind default 当解绑），两者都显示成
+ * 「默认」——原先未绑定显示「未绑定」，用户要先知道「未绑定 = 按默认跑」才能读懂，
+ * 而同一个状态在 pack 清单里本来就标着「默认」。
+ */
 function currentLabel(view: BindView): string {
   const choice = view.choices.find((entry) => !entry.builtin && entry.id === view.packId)
   if (choice !== undefined) return choice.name
-  return view.binding === null ? '未绑定' : DEFAULT_PACK_ID
+  return '默认'
 }
 
 /** 总览里当前 pack 的差异摘要。 */
@@ -474,7 +480,7 @@ async function bindTo(
 
   const head =
     packId === null
-      ? `已解除 ${cwd} 的 ${domain.id} 绑定，改按 ${DEFAULT_PACK_ID} 求值`
+      ? `已解除 ${cwd} 的 ${domain.id} 绑定，改按默认求值`
       : `已把 ${cwd} 绑定到 ${display}（${domain.id}）`
   return {
     kind: 'success',
@@ -528,6 +534,15 @@ export function registerCommandTrees(spec: SpaceCommandSpec): CommandTreesHandle
   let refreshedAt = 0
   let refreshing = false
   let pending = false
+  /**
+   * 缓存的世代号：换工作区（`setCwd`）与显式打补丁（`patch`）都加一。
+   *
+   * `refresh` 要逐个 `await domain.view(cwd)`，期间可能换工作区。没有它时，那一轮
+   * 回来仍然执行 `cache = next` —— **上一个工作区的数据被写进当前工作区的缓存**，
+   * 补全里显示别人的 pack 名，直到下一次 TTL 重读（最长 5 秒）。
+   * 两份快照都有同形的比对（`epochs.get(key) === epoch`），这里原先没有。
+   */
+  let cacheEpoch = 0
 
   /** 菜单每次检索都会调 `children`，缓存超过这个年龄才重读，避免连着敲键就扫盘。 */
   const CACHE_TTL_MS = 5_000
@@ -538,6 +553,8 @@ export function registerCommandTrees(spec: SpaceCommandSpec): CommandTreesHandle
     cacheCwd = cwd
     cache = null
     refreshedAt = 0
+    // 在飞的那一轮属于旧工作区，回来时不许写回。
+    cacheEpoch += 1
   }
 
   const refresh = async (): Promise<void> => {
@@ -546,6 +563,8 @@ export function registerCommandTrees(spec: SpaceCommandSpec): CommandTreesHandle
       return
     }
     refreshing = true
+    // 定下这一轮属于哪一代：任何 `setCwd` / `patch` 都会让它作废。
+    const epoch = cacheEpoch
     try {
       // 命令校准过的工作区优先；没校准过（冷启动）才退回活跃 agent。
       const cwd = cacheCwd ?? cwdFromAgent(activeAgentOf(spec.ctx))
@@ -562,6 +581,9 @@ export function registerCommandTrees(spec: SpaceCommandSpec): CommandTreesHandle
           // 一个域读不到不影响其余域。
         }
       }
+      // 读盘期间换过工作区、或缓存被显式打过补丁：这一份是旧的，不能写回。
+      // `cacheCwd` 此时已经指向新工作区，所以也不能顺手回滚它。
+      if (epoch !== cacheEpoch) return
       cache = next
       refreshedAt = Date.now()
     } catch {
@@ -605,6 +627,8 @@ export function registerCommandTrees(spec: SpaceCommandSpec): CommandTreesHandle
     cache.set(id, view)
     // 视图是刚写盘并回读的，等于此刻刚读过：年龄归零，别让 TTL 立刻又判过期。
     refreshedAt = Date.now()
+    // 在飞的那一轮读到的是写盘之前的数据，比这份旧：回来时不许覆盖。
+    cacheEpoch += 1
   }
 
   /** 切会话（DST 的 `tui/session-switched`）：当前工作区跟着换。 */

@@ -137,7 +137,7 @@ test('注册带命令名、描述与参数提示', () => {
   assert.deepEqual(definitions[0].input, { hint: '<域> <pack 名>' })
 })
 
-test('无参：四域现状，未绑定与关闭各有措辞', async () => {
+test('无参：四域现状，默认与关闭各有措辞', async () => {
   const applied = []
   const open = fakeView({ binding: null, packId: 'default' })
   const bound = fakeView({ binding: 'p1', packId: 'p1' })
@@ -154,7 +154,7 @@ test('无参：四域现状，未绑定与关闭各有措辞', async () => {
   assert.equal(result.kind, 'success')
   assert.match(result.text, /工作区：C:\/work/)
   assert.match(result.text, /mcp\s+美术\s+关闭 a、b 等 3 项/)
-  assert.match(result.text, /skill\s+未绑定/)
+  assert.match(result.text, /skill\s+默认/)
   assert.match(result.text, /plugin\s+域已关闭/)
 })
 
@@ -434,7 +434,7 @@ test('补全：绑定成功后立刻返回新值，不等 TTL', async () => {
   trees.current = registerCommandTrees(spec)
   registerSpaceCommand(spec)
   await tick()
-  assert.match(providers[0].children(['sp'])[0].description, /当前：未绑定/)
+  assert.match(providers[0].children(['sp'])[0].description, /当前：默认/)
 
   const result = await runOf(definitions[0], 'mcp alpha')
   assert.equal(result.kind, 'success')
@@ -469,6 +469,53 @@ test('补全：切会话后读新工作区（tui/session-switched）', async () 
   emit('tui/session-switched', { kind: 'resume', sessionId: 'sess-b' })
   await tick()
   assert.match(providers[0].children(['sp'])[0].description, /当前：C:\/b/)
+})
+
+/**
+ * 在飞的那一轮被换工作区作废。
+ *
+ * `refresh` 要逐个 `await domain.view(cwd)`，期间可能又换一次工作区。没有世代号时，
+ * 那一轮回来仍然执行 `cache = next`——缓存里装的是**上一个工作区**的 pack 名，而
+ * `cacheCwd` 已经指向新的，补全因此显示别人的当前值，直到下一次 TTL 重读。
+ * 两份快照都有这条比对（`epochs.get(key) === epoch`），补全缓存原先没有。
+ */
+test('补全：在飞的重读被换工作区作废，不写回旧工作区的数据', async () => {
+  const byId = new Map([
+    ['sess-b', { session: { header: { cwd: 'C:/b' } } }],
+    ['sess-c', { session: { header: { cwd: 'C:/c' } } }],
+  ])
+  const { ctx, providers, emit } = fakeContext({ trees: true, domains: ['mcp'], byId })
+
+  // b 与 c 的读取都挂起：b 用来制造「在飞」，c 用来保证后续那一轮不会把断言窗口覆盖掉。
+  const gates = new Map()
+  const open = (cwd) => {
+    const resolve = gates.get(cwd)
+    if (resolve !== undefined) resolve()
+  }
+  const gated = async (cwd) => {
+    if (cwd === 'C:/b' || cwd === 'C:/c') await new Promise((resolve) => { gates.set(cwd, resolve) })
+    return { binding: 'p1', packId: 'p1', choices: [{ id: 'p1', name: cwd, builtin: false, summary: '' }] }
+  }
+
+  const trees = { current: null }
+  trees.current = registerCommandTrees(specOf(ctx, [cwdDomain(gated)], { trees }))
+  await tick()
+  assert.match(providers[0].children(['sp'])[0].description, /C:\/work/)
+
+  // 切到 b：缓存作废，重读在飞（挂起）。
+  emit('tui/session-switched', { kind: 'resume', sessionId: 'sess-b' })
+  await tick()
+  assert.equal(gates.has('C:/b'), true, 'b 那一轮应当已经开始且挂起')
+
+  // 在飞期间再切到 c：b 那一轮回来时不许写回，否则缓存装着 b 的数据而 cacheCwd 是 c。
+  emit('tui/session-switched', { kind: 'resume', sessionId: 'sess-c' })
+  open('C:/b')
+  for (let i = 0; i < 6; i += 1) await tick()
+
+  // c 那一轮还挂着，所以此刻唯一的可能答案是「空」；写出 b 的数据就是回填了旧值。
+  const nodes = providers[0].children(['sp'])
+  const shown = nodes.length === 0 ? '' : nodes[0].description
+  assert.doesNotMatch(shown, /C:\/b/, 'b 那一轮读在作废之前，不许写回：' + shown)
 })
 
 test('补全：冷启动首个会话出现后就有候选，不等第一次检索', async () => {
