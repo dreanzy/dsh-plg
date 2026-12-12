@@ -9,6 +9,7 @@ import {
   parseServerDef,
   readOwned,
   removeServer,
+  retryTransientWrite,
   serializeOwned,
   updateOwned,
   upsertServer,
@@ -104,4 +105,30 @@ test('servers 是数组时拒绝覆盖，原文件保持', async () => {
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
+})
+
+test('瞬时占用重试：EPERM 退避后成功，非瞬时错误直接抛', async () => {
+  let calls = 0
+  const value = await retryTransientWrite(async () => {
+    calls += 1
+    if (calls === 1) {
+      const error = new Error('EPERM: operation not permitted, rename')
+      error.code = 'EPERM'
+      throw error
+    }
+    return 'ok'
+  })
+  assert.equal(value, 'ok')
+  assert.equal(calls, 2)
+
+  // 非瞬时错误不重试：坏文件、名字不合法都属于这一类，重试只会拖慢失败。
+  let attempts = 0
+  await assert.rejects(
+    retryTransientWrite(async () => {
+      attempts += 1
+      throw new Error('名字不合法')
+    }),
+    /名字不合法/u,
+  )
+  assert.equal(attempts, 1)
 })

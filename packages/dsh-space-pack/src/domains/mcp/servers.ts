@@ -177,6 +177,30 @@ function assertReadableOwned(text: string | undefined): void {
 }
 
 /**
+ * Windows 上偶发的瞬时占用错误。
+ *
+ * `writeFileAtomic` 自己已经重试 8 次（约 1.1 秒）的同类错误，但杀毒扫描新文件名的
+ * 窗口偶尔更长：实测连续新增第三台 server 时 `rename servers.json.*.tmp` 报 EPERM，
+ * 同一份内容隔几秒再写就成功，文件与目录的权限都没有问题。整个事务在文件锁内、
+ * `mutate` 是纯函数，重跑安全。
+ */
+const TRANSIENT_WRITE_CODES = new Set(['EPERM', 'EACCES', 'EBUSY'])
+const TRANSIENT_WRITE_DELAYS_MS = [300, 800]
+
+/** 跑一次写操作，命中瞬时占用时退避重试。非瞬时错误原样抛，不改变语义。 */
+export async function retryTransientWrite<T>(operation: () => Promise<T>): Promise<T> {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await operation()
+    } catch (error) {
+      const code = (error as { code?: string }).code ?? ''
+      if (attempt >= TRANSIENT_WRITE_DELAYS_MS.length || !TRANSIENT_WRITE_CODES.has(code)) throw error
+      await new Promise((resolve) => setTimeout(resolve, TRANSIENT_WRITE_DELAYS_MS[attempt]))
+    }
+  }
+}
+
+/**
  * 改一次托管定义：建目录 → 拿锁 → 读 → 改 → 原子写。
  *
  * 与策略写入同一套事务形状（先建父目录，再拿锁）。
@@ -187,15 +211,17 @@ export async function updateOwned(
 ): Promise<OwnedServers> {
   const path = serversPath(home)
   await mkdir(dirname(path), { recursive: true, mode: 0o700 })
-  let next: OwnedServers = EMPTY_OWNED
-  await withFileLock(path, async () => {
-    const text = await readText(path)
-    assertReadableOwned(text)
-    const current = parseOwned(text).value
-    next = mutate(current)
-    await writeFileAtomic(path, serializeOwned(next), { mode: 0o600, dirMode: 0o700 })
+  return retryTransientWrite(async () => {
+    let next: OwnedServers = EMPTY_OWNED
+    await withFileLock(path, async () => {
+      const text = await readText(path)
+      assertReadableOwned(text)
+      const current = parseOwned(text).value
+      next = mutate(current)
+      await writeFileAtomic(path, serializeOwned(next), { mode: 0o600, dirMode: 0o700 })
+    })
+    return next
   })
-  return next
 }
 
 /** 新增或覆盖一台。 */
