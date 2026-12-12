@@ -13,22 +13,14 @@ window.__ModuleLoader__.load({
  * 拼接顺序：本文件 → panel-base.js → client/protocol.js → panel.js。
  */
 
-/** 未绑定 pack 时 chip 上的字：mcp 本就是念字母的专名，恰好同形。 */
-const CHIP_LABEL = 'mcp'
-
 /** 残留键里「能力项」这一类的名字：mcp 关的是一行服务器配置。 */
 const STALE_ITEM_LABEL = '服务器'
 
-/** `ui` 段里「显示官方项」的字段名。mcp 没有这个开关。 */
+/** `ui` 段里「显示官方项」的字段名。mcp 没有这个开关，但协议层拼默认 UI 时要这个键名。 */
 const SHOW_OFFICIAL_FIELD = 'showOfficialServers'
 
 /** `ui` 段缺席时的缺省值。 */
 const UI_DEFAULTS = { showChip: true, defaultTab: 'groups' }
-
-/** 本包在共享样式表 `T` 上追加的键。 */
-const T_EXTRA = () => ({
-
-})
 
 /** 本包在共享样式表 `S` 上追加的键。 */
 const S_EXTRA = () => ({
@@ -121,6 +113,10 @@ const RANK_ORDER = {
      *
      * hover 与 focus 只能写在 CSS 里：内联 style 表达不了伪类。两态各抄官方
      * 对应控件——默认态用 ModelSelect trigger 的 hover，绑定态用 PlanChip 的。
+     *
+     * **space-pack 的四域不再用它**（合并 chip 归外壳，用 `shell.js` 的 `SPACE_CSS`）；
+     * 仍然在用它的包（`dsh-attachment-cleanup` 的浮层关闭按钮）走同一条共享层。
+     * 删之前先看清楚谁在消费——这份 CSS 跨越了「四域」的边界。
      */
     const CHIP_CSS =
       '.dsh-space-pack-mcp-chip { border: 1px solid var(--dsw-alias-border-l1, rgba(127,127,127,0.35)); background: transparent; color: var(--dsw-alias-label-secondary, GrayText); font-weight: 400 }' +
@@ -178,7 +174,14 @@ const RANK_ORDER = {
        */
       '.dsh-space-pack-mcp-row { transition: background 120ms ease; cursor: pointer }' +
       '.dsh-space-pack-mcp-row:hover { background: var(--dsw-alias-interactive-bg-hover, rgba(127,127,127,0.08)) }' +
-      '.dsh-space-pack-mcp-row[data-state="current"] { background: rgba(127,127,127,0.16) }' +
+      // 「当前」用一块**实心浅填充**，不是加深边框：边框只差一档，用户看不出哪一行是当前
+      // （官方设置页左栏的选中项也是整块底色）。
+      //
+      // 20% 中灰——与官方「跟随系统」那张卡片的选中底同一个量级。别往深里调：这条规则
+      // 很长一段时间没命中（选择器 `.dsh-space-pack-mcp-row` 与三域硬编码的 `dsh-<域>-pack-row`
+      // 对不上），于是「看着不够明显」被误判成颜色太浅，一度加到 40%，整行发黑。
+      // 2026-12-12 给那些行补了 `dsh-space-pack-mcp-row` 类之后，浅色就够看了。
+      '.dsh-space-pack-mcp-row[data-state="current"] { background: rgba(127,127,127,0.2) }' +
       '.dsh-space-pack-mcp-row[data-state="pending"] { background: ' + PENDING_BG + ' }'
 
     const T = {
@@ -213,8 +216,8 @@ const RANK_ORDER = {
        * 做法（pack 行就是浅底），也不会和任何文字抢位置。
        */
       pendingBg: PENDING_BG,
-      // 各包追加的样式键（见 client/prelude.js 的 T_EXTRA）。
-      ...T_EXTRA(),
+      // 各包追加的样式键（见 client/prelude.js 的 T_EXTRA）。多数域没有，可省略。
+      ...(typeof T_EXTRA === 'function' ? T_EXTRA() : {}),
     }
 
     const S = {
@@ -239,9 +242,16 @@ const RANK_ORDER = {
         padding: '4px 10px',
         cursor: 'pointer',
         borderRadius: '6px',
-        border: '1px solid ' + (active ? T.borderStrong : T.border),
-        background: active ? 'rgba(127, 127, 127, 0.22)' : 'transparent',
-        color: active ? T.text : T.dim,
+        // 选中态照官方设置页的分段控件，与外壳的域 tab（`SPACE_TAB_ACTIVE`）**同一套取值**：
+        // 浅品牌底 + 品牌色文字 + 加粗。不用品牌色实心块（ui-baseline 红线 3）。
+        //
+        // 原先选中只表现为「深一点的灰边 + 22% 灰底」，而顶部域 tab 是浅蓝底——同一屏上
+        // 两种写法，用户看不出分页按钮哪个是当前页。边框留 `transparent` 而不是去掉，
+        // 否则选中/未选中差 1px，切换时整行会抖。
+        border: '1px solid ' + (active ? 'transparent' : T.border),
+        background: active ? 'var(--dsw-alias-state-business-tertiary)' : 'transparent',
+        color: active ? 'var(--dsw-alias-state-business-primary)' : T.dim,
+        fontWeight: active ? 500 : 400,
         fontSize: '12px',
         lineHeight: 1.4,
         whiteSpace: 'nowrap',
@@ -506,9 +516,7 @@ const RANK_ORDER = {
        * 字号 13px、圆角 `--dsw-radius-sm`（8px）。两态尺寸必须一致，否则绑定与
        * 解绑时 chip 会横向跳动。
        *
-       * 颜色为什么不在内联里：内联 style 的优先级压过任何类选择器，写了
-       * `background` 之后 `:hover` 就永远不会生效。内联只留布局，颜色交给
-       * 类选择器，hover 才有机会盖上去。
+       * **space-pack 的四域不再用它**；`dsh-attachment-cleanup` 的浮层关闭按钮仍在用。
        */
       chip: {
         display: 'inline-flex',
@@ -530,8 +538,8 @@ const RANK_ORDER = {
        * 必须落在真正被裁的那个 flex item 上，且 `min-width: 0` 才肯缩。
        */
       chipText: { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
-      // 各包追加的样式键（见 client/prelude.js 的 S_EXTRA）。
-      ...S_EXTRA(),
+      // 各包追加的样式键（见 client/prelude.js 的 S_EXTRA）。多数域没有，可省略。
+      ...(typeof S_EXTRA === 'function' ? S_EXTRA() : {}),
     }
 
     /**
@@ -609,7 +617,12 @@ const RANK_ORDER = {
     }
 
     /** 残留键的种类标签。键空间不同，混着显示用户分不清是能力项还是组。 */
-    const STALE_KIND_LABEL = { item: STALE_ITEM_LABEL, group: '分组', assignment: '归属' }
+    // 残留键的种类名由各域给；没有残留键概念的域（model）可以不定义。
+  const STALE_KIND_LABEL = {
+    item: typeof STALE_ITEM_LABEL === 'string' ? STALE_ITEM_LABEL : '条目',
+    group: '分组',
+    assignment: '归属',
+  }
 
     /**
      * 残留键的提示与清理入口。
@@ -1851,8 +1864,6 @@ const RANK_ORDER = {
      * 量父级永远偏小；往上找祖先又依赖具体层级，两种做法都会误判。
      */
 
-    const chipSessionId = createSignal(undefined)
-
     function McpChevron(props) {
       const open = props && props.open === true
       return h(
@@ -2337,7 +2348,7 @@ const RANK_ORDER = {
                     'div',
                     {
                       key: entry.id,
-                      className: 'dsh-mcp-pack-row',
+                      className: 'dsh-space-pack-mcp-row dsh-mcp-pack-row',
                       'data-state':
                         entry.id === committed ? 'current' : entry.id === bound ? 'pending' : undefined,
                       style: {
@@ -2608,26 +2619,30 @@ const RANK_ORDER = {
             }),
           ),
         ),
+        // 与「默认显示」同属「打开设置就能看到」的全局项，不挂在某一页下面：
+        // 挂在分包页时用户找不到它，而它管的是输入框右侧那个入口。
+        h(
+          'div',
+          { style: { marginTop: '2px' } },
+          h(SettingRow, {
+            label: '在输入框右侧显示入口',
+            hint: '关掉后合并 chip 里不再出现 MCP 那一段；三个域全关掉才隐藏入口。立刻生效。',
+            on: ui.showChip,
+            onChange: (value) =>
+              run([{ op: 'showChip', value: value }]).then((ok) => {
+                if (!ok) return
+                // 合并 chip 由外壳管：它重新读三个开关，决定文案里出现哪几段。
+                // `ctx` 是四域共用的那一个，外壳在上面挂了 `__spacePack`。
+                ctx.__spacePack?.refreshChip?.()
+              }),
+          }),
+        ),
         h('div', { style: { marginTop: '10px' } }, h(Segmented, { value: current, onChange: setTab, options: TABS })),
         state.error ? h('div', { style: { ...S.error, marginTop: '8px' } }, state.error) : null,
         current === 'groups'
           ? h(
               'div',
               null,
-              h(
-                'div',
-                { style: { marginTop: '12px' } },
-                h(SettingRow, {
-                  label: '在输入框右侧显示入口',
-                  hint: '关掉后会话输入框右侧不再出现 MCP chip；pack 绑定仍可在「工作区」页操作。立刻生效。',
-                  on: ui.showChip,
-                  onChange: (value) =>
-                    run([{ op: 'showChip', value: value }]).then((ok) => {
-                      if (!ok) return
-                      if (env.onChipChange) env.onChipChange(value)
-                    }),
-                }),
-              ),
               h(GroupsPage, {
                 data: data,
                 base: base,
@@ -2915,7 +2930,7 @@ const RANK_ORDER = {
               'div',
               {
                 style: S.groupHead,
-                className: 'dsh-mcp-pack-row',
+                className: 'dsh-space-pack-mcp-row dsh-mcp-pack-row',
                 'data-state':
                   bucket.id !== null && pending.keys.has('renameGroup:' + bucket.id) ? 'pending' : undefined,
                 onClick: () => setCollapsed({ ...collapsed, [key]: !isCollapsed }),
@@ -3273,7 +3288,7 @@ const RANK_ORDER = {
           'div',
           {
             style: S.lineHead,
-            className: 'dsh-mcp-pack-row',
+            className: 'dsh-space-pack-mcp-row dsh-mcp-pack-row',
             // 待保存优先于「当前」：这一行更重要的是「还没保存」。
             'data-state': pending.keys.has('packRow:' + pack.id + ':' + rowKey) ? 'pending' : undefined,
             onClick: () => setOpen(!open),
@@ -3717,7 +3732,7 @@ const RANK_ORDER = {
               'div',
               {
                 key: entry.id,
-                className: 'dsh-mcp-pack-row',
+                className: 'dsh-space-pack-mcp-row dsh-mcp-pack-row',
                 // 待保存优先于「当前选中」：这一行更重要的是「还没保存」。
                 'data-state': dirtyOf(entry.id) ? 'pending' : entry.id === pack.id ? 'current' : undefined,
                 style: {
@@ -4026,7 +4041,7 @@ const RANK_ORDER = {
     // ---------- 注册 ----------
 
     /**
-     * chip 上的 pack 名：绑到哪个 pack 就显示哪个，未绑定是 null（由 `CHIP_LABEL` 补字）。
+     * chip 上的 pack 名：绑到哪个 pack 就显示哪个，未绑定是 null（未绑定时由外壳显示默认字）。
      *
      * 判据用 `packId` 而不是 `binding`：`binding` 是原始记录，用户显式绑 `default`
      * 时它是 `'default'` 而非 null，拿它判断会把「显式绑默认」误认成「绑了别的 pack」。
@@ -4061,7 +4076,7 @@ const RANK_ORDER = {
       /** 合并后的 chip 弹层：外壳按 tab 渲染它，本域不再自己注册 overlay。 */
       chipModal: ChipModal,
       chipHost: () => __chipHost,
-      __internals: { pendingKey, createQueue, frozenGroupNames, usePending, orderPacks, listWorkspaceCwds, TABS, GroupsPage, PackSettings, WorkspacePage, SettingsPanel, ServersBlock, PendingBar, CHIP_CSS, landingOf, MountErrorsNotice },
+      __internals: { pendingKey, createQueue, frozenGroupNames, usePending, orderPacks, listWorkspaceCwds, TABS, GroupsPage, PackSettings, WorkspacePage, SettingsPanel, ServersBlock, PendingBar, landingOf, MountErrorsNotice },
       // `remote` 与 `remote.session` 都是独立服务名：只声明 `remote` 拿不到 session。
       // 声明是「服务在不在 ctx 上」的唯一开关；取用仍要 try/catch（ctx.get 对取不到的
       // 已声明服务会抛错）。缺了这两个，工作区页会空着。
@@ -4123,102 +4138,10 @@ const RANK_ORDER = {
           // 匹配。不注册就落到 `navIcon(id)` 的通用齿轮上，那一排分不清谁是谁。
           const SettingsIcon = (props) => h(McpiIcon, { size: props && props.size ? props.size : 16 })
 
-          // ---------- chip ----------
-
-          let chipOpen = false
-          const chipListeners = new Set()
-          const notifyChip = () => {
-            for (const listener of chipListeners) listener()
-          }
-          const subscribeChip = (listener) => {
-            chipListeners.add(listener)
-            return () => chipListeners.delete(listener)
-          }
-          const readChipOpen = () => chipOpen
-
-          const McpChip = (props) => {
-            const sessionId = props && props.sessionId ? props.sessionId : undefined
-            const name = useSyncExternalStore(chipName.subscribe, chipName.read, chipName.read)
-            const isOpen = useSyncExternalStore(subscribeChip, readChipOpen, readChipOpen)
-            useEffect(() => {
-              // 写 env 必须放在 effect 里：渲染期赋值时，并发渲染下被丢弃的那次
-              // 可能后执行，env.sessionId 会停在旧会话。
-              env.sessionId = sessionId
-              chipSessionId.set(sessionId)
-              refreshChipName(sessionId)
-            }, [sessionId])
-            const bound = name !== null
-            const label = bound ? name : CHIP_LABEL
-            return h(
-              React.Fragment,
-              null,
-              // 容器查询的规则随组件一起挂载：没有 `container-type` 的祖先时它不生效，
-              // 结果就是一直显示文字——降级方向是「多显示」，不是「永远只有图标」。
-              h('style', { key: 'chip-css' }, CHIP_CSS),
-              h(
-                'button',
-                {
-                  type: 'button',
-                  className: 'dsh-mcp-pack-chip',
-                  'data-bound': bound ? 'true' : 'false',
-                  style: S.chip,
-                  title: bound ? 'mcp pack：' + label : 'mcp pack：未绑定（使用默认）',
-                  onClick: () => {
-                    chipOpen = !isOpen
-                    notifyChip()
-                  },
-                },
-                h(McpiIcon, { size: 14 }),
-                h('span', { key: 'chip-text', className: 'dsh-mcp-pack-chip-text', style: S.chipText }, label),
-              ),
-            )
-          }
-
-          const ChipOverlay = () => {
-            const isOpen = useSyncExternalStore(subscribeChip, readChipOpen, readChipOpen)
-            const sessionId = useSyncExternalStore(chipSessionId.subscribe, chipSessionId.read, chipSessionId.read)
-            return h(ChipModal, {
-              open: isOpen,
-              sessionId: sessionId,
-              onClose: () => {
-                chipOpen = false
-                notifyChip()
-              },
-            })
-          }
-
-          /**
-           * `ui.showChip === false` 时不注册这个槽位。
-           * 记住 disposer：拨回去要真的重挂，不能只读一次配置。
-           */
-          let chipDisposers = []
-          const unmountChip = () => {
-            for (const dispose of chipDisposers) {
-              try {
-                dispose()
-              } catch {
-                // 槽位可能已随视图卸载，忽略。
-              }
-            }
-            chipDisposers = []
-          }
-          const registerChip = () => {
-            if (chipDisposers.length > 0) return
-          }
-          env.onChipChange = (visible) => {
-            if (visible) registerChip()
-            else unmountChip()
-          }
-
-          // 读一次 UI 开关决定挂不挂 chip。失败按缺省（显示）处理，不让入口整体缺失。
-          api.global(env.sessionId).then(
-            (view) => {
-              env.onChipChange(uiOf(view).showChip)
-            },
-            () => {
-              env.onChipChange(true)
-            },
-          )
+          // chip 与弹层已由外壳统一注册（见 shell.js 的 `space-pack-chip`）：本域只交出
+          // `chipModal` / `chipHost` 两个出口，不再自己挂槽位、不再维护一份开关状态。
+          // 2026-12-12 删掉的是 `McpChip`、`ChipOverlay`、`notifyChip` 那套订阅，以及
+          // 只为算 `ui.showChip` 而多发的一次 `api.global()`——它已经没有消费者。
         } catch (error) {
           console.error('dsh-mcp-pack: 客户端初始化失败', error)
         }
@@ -4234,22 +4157,14 @@ const RANK_ORDER = {
  * 拼接顺序：本文件 → panel-base.js → client/protocol.js → panel.js。
  */
 
-/** 未绑定 pack 时 chip 上的字：model → mdl。 */
-const CHIP_LABEL = 'mdl'
-
-/** 残留键里「能力项」这一类的名字。model 没有残留键的概念，这里只为满足共享层。 */
+/** 残留键里「能力项」这一类的名字。model 没有残留键的概念，但协议层拼默认段时要这个键。 */
 const STALE_ITEM_LABEL = '条目'
 
-/** `ui` 段里「显示官方项」的字段名。model 没有这个开关。 */
+/** `ui` 段里「显示官方项」的字段名。model 没有这个开关，但协议层拼默认 UI 时要这个键名。 */
 const SHOW_OFFICIAL_FIELD = 'showOfficialModels'
 
 /** `ui` 段缺席时的缺省值。 */
 const UI_DEFAULTS = { showChip: true, defaultTab: 'packs' }
-
-/** 本包在共享样式表 `T` 上追加的键。 */
-const T_EXTRA = () => ({
-
-})
 
 /** 本包在共享样式表 `S` 上追加的键。 */
 const S_EXTRA = () => ({
@@ -4376,6 +4291,10 @@ const RANK_ORDER = {
      *
      * hover 与 focus 只能写在 CSS 里：内联 style 表达不了伪类。两态各抄官方
      * 对应控件——默认态用 ModelSelect trigger 的 hover，绑定态用 PlanChip 的。
+     *
+     * **space-pack 的四域不再用它**（合并 chip 归外壳，用 `shell.js` 的 `SPACE_CSS`）；
+     * 仍然在用它的包（`dsh-attachment-cleanup` 的浮层关闭按钮）走同一条共享层。
+     * 删之前先看清楚谁在消费——这份 CSS 跨越了「四域」的边界。
      */
     const CHIP_CSS =
       '.dsh-space-pack-model-chip { border: 1px solid var(--dsw-alias-border-l1, rgba(127,127,127,0.35)); background: transparent; color: var(--dsw-alias-label-secondary, GrayText); font-weight: 400 }' +
@@ -4433,7 +4352,14 @@ const RANK_ORDER = {
        */
       '.dsh-space-pack-model-row { transition: background 120ms ease; cursor: pointer }' +
       '.dsh-space-pack-model-row:hover { background: var(--dsw-alias-interactive-bg-hover, rgba(127,127,127,0.08)) }' +
-      '.dsh-space-pack-model-row[data-state="current"] { background: rgba(127,127,127,0.16) }' +
+      // 「当前」用一块**实心浅填充**，不是加深边框：边框只差一档，用户看不出哪一行是当前
+      // （官方设置页左栏的选中项也是整块底色）。
+      //
+      // 20% 中灰——与官方「跟随系统」那张卡片的选中底同一个量级。别往深里调：这条规则
+      // 很长一段时间没命中（选择器 `.dsh-space-pack-model-row` 与三域硬编码的 `dsh-<域>-pack-row`
+      // 对不上），于是「看着不够明显」被误判成颜色太浅，一度加到 40%，整行发黑。
+      // 2026-12-12 给那些行补了 `dsh-space-pack-model-row` 类之后，浅色就够看了。
+      '.dsh-space-pack-model-row[data-state="current"] { background: rgba(127,127,127,0.2) }' +
       '.dsh-space-pack-model-row[data-state="pending"] { background: ' + PENDING_BG + ' }'
 
     const T = {
@@ -4468,8 +4394,8 @@ const RANK_ORDER = {
        * 做法（pack 行就是浅底），也不会和任何文字抢位置。
        */
       pendingBg: PENDING_BG,
-      // 各包追加的样式键（见 client/prelude.js 的 T_EXTRA）。
-      ...T_EXTRA(),
+      // 各包追加的样式键（见 client/prelude.js 的 T_EXTRA）。多数域没有，可省略。
+      ...(typeof T_EXTRA === 'function' ? T_EXTRA() : {}),
     }
 
     const S = {
@@ -4494,9 +4420,16 @@ const RANK_ORDER = {
         padding: '4px 10px',
         cursor: 'pointer',
         borderRadius: '6px',
-        border: '1px solid ' + (active ? T.borderStrong : T.border),
-        background: active ? 'rgba(127, 127, 127, 0.22)' : 'transparent',
-        color: active ? T.text : T.dim,
+        // 选中态照官方设置页的分段控件，与外壳的域 tab（`SPACE_TAB_ACTIVE`）**同一套取值**：
+        // 浅品牌底 + 品牌色文字 + 加粗。不用品牌色实心块（ui-baseline 红线 3）。
+        //
+        // 原先选中只表现为「深一点的灰边 + 22% 灰底」，而顶部域 tab 是浅蓝底——同一屏上
+        // 两种写法，用户看不出分页按钮哪个是当前页。边框留 `transparent` 而不是去掉，
+        // 否则选中/未选中差 1px，切换时整行会抖。
+        border: '1px solid ' + (active ? 'transparent' : T.border),
+        background: active ? 'var(--dsw-alias-state-business-tertiary)' : 'transparent',
+        color: active ? 'var(--dsw-alias-state-business-primary)' : T.dim,
+        fontWeight: active ? 500 : 400,
         fontSize: '12px',
         lineHeight: 1.4,
         whiteSpace: 'nowrap',
@@ -4761,9 +4694,7 @@ const RANK_ORDER = {
        * 字号 13px、圆角 `--dsw-radius-sm`（8px）。两态尺寸必须一致，否则绑定与
        * 解绑时 chip 会横向跳动。
        *
-       * 颜色为什么不在内联里：内联 style 的优先级压过任何类选择器，写了
-       * `background` 之后 `:hover` 就永远不会生效。内联只留布局，颜色交给
-       * 类选择器，hover 才有机会盖上去。
+       * **space-pack 的四域不再用它**；`dsh-attachment-cleanup` 的浮层关闭按钮仍在用。
        */
       chip: {
         display: 'inline-flex',
@@ -4785,8 +4716,8 @@ const RANK_ORDER = {
        * 必须落在真正被裁的那个 flex item 上，且 `min-width: 0` 才肯缩。
        */
       chipText: { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
-      // 各包追加的样式键（见 client/prelude.js 的 S_EXTRA）。
-      ...S_EXTRA(),
+      // 各包追加的样式键（见 client/prelude.js 的 S_EXTRA）。多数域没有，可省略。
+      ...(typeof S_EXTRA === 'function' ? S_EXTRA() : {}),
     }
 
     /**
@@ -4864,7 +4795,12 @@ const RANK_ORDER = {
     }
 
     /** 残留键的种类标签。键空间不同，混着显示用户分不清是能力项还是组。 */
-    const STALE_KIND_LABEL = { item: STALE_ITEM_LABEL, group: '分组', assignment: '归属' }
+    // 残留键的种类名由各域给；没有残留键概念的域（model）可以不定义。
+  const STALE_KIND_LABEL = {
+    item: typeof STALE_ITEM_LABEL === 'string' ? STALE_ITEM_LABEL : '条目',
+    group: '分组',
+    assignment: '归属',
+  }
 
     /**
      * 残留键的提示与清理入口。
@@ -5916,8 +5852,6 @@ const RANK_ORDER = {
     /** 外壳渲染合并弹层时把本域的 host 交出去（只有 model 的弹层用它）。 */
     let __chipHost = null
     const PANEL_ID = 'model-pack'
-    const CHIP_ID = 'model-pack-chip'
-    const MODAL_ID = 'model-pack-chip-modal'
 
     /**
      * 默认 pack 的 id：`packs.json` 里真实存在的一项（见 src/pack.ts 的 DEFAULT_PACK_ID）。
@@ -7702,7 +7636,7 @@ const RANK_ORDER = {
             h(
               'div',
               {
-                className: 'dsh-model-pack-row',
+                className: 'dsh-space-pack-model-row dsh-model-pack-row',
                 'data-state': dirty ? 'pending' : undefined,
                 style: { ...S.packRow, flexWrap: 'wrap', borderColor: open ? T.borderStrong : T.border },
                 onClick: () => onToggle(entry.id),
@@ -8473,9 +8407,6 @@ const RANK_ORDER = {
     }
 
 
-    const chipOpen = createSignal(false)
-
-    /** chip 上的名字：绑到哪张 pack 就显示哪个，未绑定是 null（由 `CHIP_LABEL` 补字）。 */
     /** chip 的请求序号：两段串行（列工作区 → 读策略）窗口最大，旧响应必须丢弃。 */
     let chipSeq = 0
 
@@ -8673,7 +8604,7 @@ const RANK_ORDER = {
                     'div',
                     {
                       key: entry.id,
-                      className: 'dsh-model-pack-row',
+                      className: 'dsh-space-pack-model-row dsh-model-pack-row',
                       'data-state': entry.id === committed ? 'current' : entry.id === bound ? 'pending' : undefined,
                       style: {
                         ...S.packRow,
@@ -8767,7 +8698,7 @@ const RANK_ORDER = {
       /** 合并后的 chip 弹层：外壳按 tab 渲染它，本域不再自己注册 overlay。 */
       chipModal: ChipModal,
       chipHost: () => __chipHost,
-      __internals: { pendingKey, createQueue, frozenRank, packListOf, usePending, listWorkspaces, TABS, PackRoster, WorkspaceBoard, SettingsPanel, ChipModal, CHIP_CSS, catalogSettled, providerUnsettled, missingRoutesOf, MissingRoutes },
+      __internals: { pendingKey, createQueue, frozenRank, packListOf, usePending, listWorkspaces, TABS, PackRoster, WorkspaceBoard, SettingsPanel, ChipModal, catalogSettled, providerUnsettled, missingRoutesOf, MissingRoutes },
       // 依赖声明照抄官方 settings-subagent：remote.session 是独立服务名，
       // 只声明 remote 拿不到它（ctx.remote.session 会是空的，模型目录读不到）。
       // 声明里少一个 → 插件停在 pending → 整个设置分区连入口都不出现。
@@ -8808,47 +8739,9 @@ const RANK_ORDER = {
       const SettingsSection = (sectionProps) => h(PanelBoundary, null, h(SettingsPanel, { host: host, embedded: sectionProps?.embedded === true }))
           __settingsView = { section: SettingsSection, title: TITLE, order: 63 }
           __chipHost = host
-      const ChipOverlay = () => {
-        const open = useSyncExternalStore(chipOpen.subscribe, chipOpen.read, chipOpen.read)
-        return h(
-          PanelBoundary,
-          null,
-          h(ChipModal, { host: host, open: open, sessionId: env.sessionId, onClose: () => chipOpen.set(false) }),
-        )
-      }
-      const ModelChip = (props) => {
-        const sessionId = props && typeof props.sessionId === 'string' ? props.sessionId : undefined
-        const name = useSyncExternalStore(chipName.subscribe, chipName.read, chipName.read)
-        const open = useSyncExternalStore(chipOpen.subscribe, chipOpen.read, chipOpen.read)
-        useEffect(() => {
-          // 写 env 必须放在 effect 里：渲染期赋值时，并发渲染下被丢弃的那次
-          // 可能后执行，env.sessionId 会停在旧会话，弹层读到错误目录。
-          env.sessionId = sessionId
-          refreshChipName(host, sessionId)
-        }, [sessionId])
-        const bound = name !== null
-        const label = bound ? name : CHIP_LABEL
-        return h(
-          React.Fragment,
-          null,
-          // 容器查询的规则随组件一起挂载：没有 `container-type` 的祖先时它不生效，
-          // 结果就是一直显示文字——降级方向是「多显示」，不是「永远只有图标」。
-          h('style', { key: 'chip-css' }, CHIP_CSS),
-          h(
-            'button',
-            {
-              type: 'button',
-              className: 'dsh-model-pack-chip',
-              'data-bound': bound ? 'true' : 'false',
-              style: S.chip,
-              title: bound ? 'model pack：' + label : 'model pack：未绑定（使用默认）',
-              onClick: () => chipOpen.set(!open),
-            },
-            h(ModelIcon, { size: 14 }),
-            h('span', { key: 'chip-text', className: 'dsh-model-pack-chip-text', style: S.chipText }, label),
-          ),
-        )
-      }
+      // chip 与弹层已由外壳统一注册（见 shell.js 的 `space-pack-chip`）：本域只交出
+      // `chipModal` / `chipHost` 两个出口。2026-12-12 删掉的是 `ModelChip` 与
+      // `ChipOverlay`——它们从来没被注册过，外壳读的是 `chipModal` 出口。
 
       // 入口与另外三个包一致：只挂设置页的 settings.section，不注册 plugins.item 卡片。
       // order 63 排在三者之后，四个领域的分区按 skill → plugin → mcp → model 固定。
@@ -8898,9 +8791,6 @@ const RANK_ORDER = {
  *
  * 拼接顺序：本文件 → panel-base.js → panel.js。
  */
-
-/** 未绑定 pack 时 chip 上的字：plugin → plg。 */
-const CHIP_LABEL = 'plg'
 
 /** 残留键里「能力项」这一类的名字：plugin 关的是插件，所以叫插件。 */
 const STALE_ITEM_LABEL = '插件'
@@ -9043,6 +8933,10 @@ const RANK_ORDER = {
      *
      * hover 与 focus 只能写在 CSS 里：内联 style 表达不了伪类。两态各抄官方
      * 对应控件——默认态用 ModelSelect trigger 的 hover，绑定态用 PlanChip 的。
+     *
+     * **space-pack 的四域不再用它**（合并 chip 归外壳，用 `shell.js` 的 `SPACE_CSS`）；
+     * 仍然在用它的包（`dsh-attachment-cleanup` 的浮层关闭按钮）走同一条共享层。
+     * 删之前先看清楚谁在消费——这份 CSS 跨越了「四域」的边界。
      */
     const CHIP_CSS =
       '.dsh-space-pack-plugin-chip { border: 1px solid var(--dsw-alias-border-l1, rgba(127,127,127,0.35)); background: transparent; color: var(--dsw-alias-label-secondary, GrayText); font-weight: 400 }' +
@@ -9100,7 +8994,14 @@ const RANK_ORDER = {
        */
       '.dsh-space-pack-plugin-row { transition: background 120ms ease; cursor: pointer }' +
       '.dsh-space-pack-plugin-row:hover { background: var(--dsw-alias-interactive-bg-hover, rgba(127,127,127,0.08)) }' +
-      '.dsh-space-pack-plugin-row[data-state="current"] { background: rgba(127,127,127,0.16) }' +
+      // 「当前」用一块**实心浅填充**，不是加深边框：边框只差一档，用户看不出哪一行是当前
+      // （官方设置页左栏的选中项也是整块底色）。
+      //
+      // 20% 中灰——与官方「跟随系统」那张卡片的选中底同一个量级。别往深里调：这条规则
+      // 很长一段时间没命中（选择器 `.dsh-space-pack-plugin-row` 与三域硬编码的 `dsh-<域>-pack-row`
+      // 对不上），于是「看着不够明显」被误判成颜色太浅，一度加到 40%，整行发黑。
+      // 2026-12-12 给那些行补了 `dsh-space-pack-plugin-row` 类之后，浅色就够看了。
+      '.dsh-space-pack-plugin-row[data-state="current"] { background: rgba(127,127,127,0.2) }' +
       '.dsh-space-pack-plugin-row[data-state="pending"] { background: ' + PENDING_BG + ' }'
 
     const T = {
@@ -9135,8 +9036,8 @@ const RANK_ORDER = {
        * 做法（pack 行就是浅底），也不会和任何文字抢位置。
        */
       pendingBg: PENDING_BG,
-      // 各包追加的样式键（见 client/prelude.js 的 T_EXTRA）。
-      ...T_EXTRA(),
+      // 各包追加的样式键（见 client/prelude.js 的 T_EXTRA）。多数域没有，可省略。
+      ...(typeof T_EXTRA === 'function' ? T_EXTRA() : {}),
     }
 
     const S = {
@@ -9161,9 +9062,16 @@ const RANK_ORDER = {
         padding: '4px 10px',
         cursor: 'pointer',
         borderRadius: '6px',
-        border: '1px solid ' + (active ? T.borderStrong : T.border),
-        background: active ? 'rgba(127, 127, 127, 0.22)' : 'transparent',
-        color: active ? T.text : T.dim,
+        // 选中态照官方设置页的分段控件，与外壳的域 tab（`SPACE_TAB_ACTIVE`）**同一套取值**：
+        // 浅品牌底 + 品牌色文字 + 加粗。不用品牌色实心块（ui-baseline 红线 3）。
+        //
+        // 原先选中只表现为「深一点的灰边 + 22% 灰底」，而顶部域 tab 是浅蓝底——同一屏上
+        // 两种写法，用户看不出分页按钮哪个是当前页。边框留 `transparent` 而不是去掉，
+        // 否则选中/未选中差 1px，切换时整行会抖。
+        border: '1px solid ' + (active ? 'transparent' : T.border),
+        background: active ? 'var(--dsw-alias-state-business-tertiary)' : 'transparent',
+        color: active ? 'var(--dsw-alias-state-business-primary)' : T.dim,
+        fontWeight: active ? 500 : 400,
         fontSize: '12px',
         lineHeight: 1.4,
         whiteSpace: 'nowrap',
@@ -9428,9 +9336,7 @@ const RANK_ORDER = {
        * 字号 13px、圆角 `--dsw-radius-sm`（8px）。两态尺寸必须一致，否则绑定与
        * 解绑时 chip 会横向跳动。
        *
-       * 颜色为什么不在内联里：内联 style 的优先级压过任何类选择器，写了
-       * `background` 之后 `:hover` 就永远不会生效。内联只留布局，颜色交给
-       * 类选择器，hover 才有机会盖上去。
+       * **space-pack 的四域不再用它**；`dsh-attachment-cleanup` 的浮层关闭按钮仍在用。
        */
       chip: {
         display: 'inline-flex',
@@ -9452,8 +9358,8 @@ const RANK_ORDER = {
        * 必须落在真正被裁的那个 flex item 上，且 `min-width: 0` 才肯缩。
        */
       chipText: { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
-      // 各包追加的样式键（见 client/prelude.js 的 S_EXTRA）。
-      ...S_EXTRA(),
+      // 各包追加的样式键（见 client/prelude.js 的 S_EXTRA）。多数域没有，可省略。
+      ...(typeof S_EXTRA === 'function' ? S_EXTRA() : {}),
     }
 
     /**
@@ -9531,7 +9437,12 @@ const RANK_ORDER = {
     }
 
     /** 残留键的种类标签。键空间不同，混着显示用户分不清是能力项还是组。 */
-    const STALE_KIND_LABEL = { item: STALE_ITEM_LABEL, group: '分组', assignment: '归属' }
+    // 残留键的种类名由各域给；没有残留键概念的域（model）可以不定义。
+  const STALE_KIND_LABEL = {
+    item: typeof STALE_ITEM_LABEL === 'string' ? STALE_ITEM_LABEL : '条目',
+    group: '分组',
+    assignment: '归属',
+  }
 
     /**
      * 残留键的提示与清理入口。
@@ -11174,7 +11085,7 @@ const RANK_ORDER = {
                     'div',
                     {
                       key: entry.id,
-                      className: 'dsh-plugin-pack-row',
+                      className: 'dsh-space-pack-plugin-row dsh-plugin-pack-row',
                       'data-state':
                         entry.id === committed ? 'current' : entry.id === bound ? 'pending' : undefined,
                       style: {
@@ -11435,6 +11346,24 @@ const RANK_ORDER = {
             }),
           ),
         ),
+        // 与「默认显示」同属「打开设置就能看到」的全局项，不挂在某一页下面：
+        // 挂在分包页时用户找不到它，而它管的是输入框右侧那个入口。
+        h(
+          'div',
+          { style: { marginTop: '2px' } },
+          h(SettingRow, {
+            label: '在输入框右侧显示入口',
+            hint: '关掉后合并 chip 里不再出现插件那一段；三个域全关掉才隐藏入口。立刻生效。',
+            on: ui.showChip,
+            onChange: (value) =>
+              run([{ op: 'showChip', value: value }]).then((ok) => {
+                if (!ok) return
+                // 合并 chip 由外壳管：它重新读三个开关，决定文案里出现哪几段。
+                // `ctx` 是四域共用的那一个，外壳在上面挂了 `__spacePack`。
+                ctx.__spacePack?.refreshChip?.()
+              }),
+          }),
+        ),
         h('div', { style: { marginTop: '10px' } }, h(Segmented, { value: current, onChange: setTab, options: TABS })),
         state.error ? h('div', { style: { ...S.error, marginTop: '8px' } }, state.error) : null,
         // 「显示官方插件」只影响列表：分组页要它才看得见官方插件，分包页要靠它
@@ -11451,20 +11380,6 @@ const RANK_ORDER = {
           ? h(
               'div',
               null,
-              h(
-                'div',
-                { style: { marginTop: '12px' } },
-                h(SettingRow, {
-                  label: '在输入框右侧显示入口',
-                  hint: '关掉后会话输入框右侧不再出现 Plugins chip；pack 绑定仍可在「工作区」页操作。立刻生效。',
-                  on: ui.showChip,
-                  onChange: (value) =>
-                    run([{ op: 'showChip', value: value }]).then((ok) => {
-                      if (!ok) return
-                      if (env.onChipChange) env.onChipChange(value)
-                    }),
-                }),
-              ),
               h(GroupsPage, {
                 data: data,
                 base: base,
@@ -11707,7 +11622,7 @@ const RANK_ORDER = {
               'div',
               {
                 style: S.groupHead,
-                className: 'dsh-plugin-pack-row',
+                className: 'dsh-space-pack-plugin-row dsh-plugin-pack-row',
                 'data-state':
                   bucket.id !== null && props.pending && props.pending.keys.has('renameGroup:' + bucket.id)
                     ? 'pending'
@@ -12086,7 +12001,7 @@ const RANK_ORDER = {
               'div',
               {
                 key: entry.id,
-                className: 'dsh-plugin-pack-row',
+                className: 'dsh-space-pack-plugin-row dsh-plugin-pack-row',
                 // 待保存优先于「当前选中」：这一行更重要的是「还没保存」。
                 'data-state': dirtyOf(entry.id) ? 'pending' : entry.id === pack.id ? 'current' : undefined,
                 style: {
@@ -12184,6 +12099,8 @@ const RANK_ORDER = {
               onChange: (event) => setNewName(event.target.value),
               onKeyDown: (event) => {
                 if (event.key === 'Enter') createPack()
+                // 不拦住冒泡，宿主的设置弹层会把这次 Esc 当成「关闭面板」，用户刚输入的名字一起没了。
+                stopEscape(event)
               },
             }),
             h(Button, { onClick: createPack }, '新建 pack'),
@@ -12495,7 +12412,7 @@ const RANK_ORDER = {
       /** 合并后的 chip 弹层：外壳按 tab 渲染它，本域不再自己注册 overlay。 */
       chipModal: ChipModal,
       chipHost: () => __chipHost,
-      __internals: { pendingKey, createQueue, frozenGroupNames, usePending, orderPacks, listWorkspaceCwds, TABS, GroupsPage, PackSettings, WorkspacePage, PendingBar, CHIP_CSS, OwnershipNotices, StuckBadge },
+      __internals: { pendingKey, createQueue, frozenGroupNames, usePending, orderPacks, listWorkspaceCwds, TABS, GroupsPage, PackSettings, WorkspacePage, PendingBar, OwnershipNotices, StuckBadge },
       // `remote` 与 `remote.session` 都是独立服务名：只声明 `remote` 拿不到 session。
       // 声明是「服务在不在 ctx 上」的唯一开关；取用仍要 try/catch（ctx.get 对取不到的
       // 已声明服务会抛错）。缺了这两个，工作区页读不到任何目录。
@@ -12556,101 +12473,10 @@ const RANK_ORDER = {
           // 匹配。不注册就落到 `navIcon(id)` 的通用齿轮上，那一排分不清谁是谁。
           const SettingsIcon = (props) => h(GridIcon, { size: props && props.size ? props.size : 16 })
 
-          // ---------- chip ----------
-
-          let chipOpen = false
-          const chipListeners = new Set()
-          const notifyChip = () => {
-            for (const listener of chipListeners) listener()
-          }
-          const subscribeChip = (listener) => {
-            chipListeners.add(listener)
-            return () => chipListeners.delete(listener)
-          }
-          const readChipOpen = () => chipOpen
-
-          const PluginChip = (props) => {
-            const sessionId = props && props.sessionId ? props.sessionId : undefined
-            const name = useSyncExternalStore(chipName.subscribe, chipName.read, chipName.read)
-            const isOpen = useSyncExternalStore(subscribeChip, readChipOpen, readChipOpen)
-            useEffect(() => {
-              // 写 env 必须放在 effect 里：渲染期赋值时，并发渲染下被丢弃的那次
-              // 可能后执行，env.sessionId 会停在旧会话。
-              env.sessionId = sessionId
-              refreshChipName(sessionId)
-            }, [sessionId])
-            const bound = name !== null
-            const label = bound ? name : CHIP_LABEL
-            return h(
-              React.Fragment,
-              null,
-              // 容器查询的规则随组件一起挂载：没有 `container-type` 的祖先时它不生效，
-              // 结果就是一直显示文字——降级方向是「多显示」，不是「永远只有图标」。
-              h('style', { key: 'chip-css' }, CHIP_CSS),
-              h(
-                'button',
-                {
-                  type: 'button',
-                  className: 'dsh-plugin-pack-chip',
-                  'data-bound': bound ? 'true' : 'false',
-                  style: S.chip,
-                  title: bound ? 'plugin pack：' + label : 'plugin pack：未绑定（使用默认）',
-                  onClick: () => {
-                    chipOpen = !isOpen
-                    notifyChip()
-                  },
-                },
-                h(GridIcon, { size: 14 }),
-                h('span', { key: 'chip-text', className: 'dsh-plugin-pack-chip-text', style: S.chipText }, label),
-              ),
-            )
-          }
-
-          const ChipOverlay = () => {
-            const isOpen = useSyncExternalStore(subscribeChip, readChipOpen, readChipOpen)
-            return h(ChipModal, {
-              open: isOpen,
-              host: host,
-              sessionId: env.sessionId,
-              onClose: () => {
-                chipOpen = false
-                notifyChip()
-              },
-            })
-          }
-
-          /**
-           * `ui.showChip === false` 时不注册这个槽位。
-           * 记住 disposer：拨回去要真的重挂，不能只读一次配置。
-           */
-          let chipDisposers = []
-          const unmountChip = () => {
-            for (const dispose of chipDisposers) {
-              try {
-                dispose()
-              } catch {
-                // 槽位可能已随视图卸载，忽略。
-              }
-            }
-            chipDisposers = []
-          }
-          const registerChip = () => {
-            if (chipDisposers.length > 0) return
-          }
-          env.onChipChange = (visible) => {
-            if (visible) registerChip()
-            else unmountChip()
-          }
-
-          // 读一次 UI 开关决定挂不挂 chip。失败按缺省（显示）处理，不让入口整体缺失。
-          api.global(env.sessionId).then(
-            (view) => {
-              env.onChipChange(uiOf(view).showChip)
-            },
-            () => {
-              env.onChipChange(true)
-            },
-          )
+          // chip 与弹层已由外壳统一注册（见 shell.js 的 `space-pack-chip`）：本域只交出
+          // `chipModal` / `chipHost` 两个出口，不再自己挂槽位、不再维护一份开关状态。
+          // 2026-12-12 删掉的是 `PluginChip`、`ChipOverlay`、`notifyChip` 那套订阅，以及
+          // 只为算 `ui.showChip` 而多发的一次 `api.global()`——它已经没有消费者。
         } catch (error) {
           console.error('dsh-plugin-pack: 客户端初始化失败', error)
         }
@@ -12670,29 +12496,19 @@ const RANK_ORDER = {
  * 不放业务代码。
  */
 
-/**
- * 未绑定 pack 时 chip 上的字。
- *
- * 固定英文小写、三字母、去元音（skill→skl、plugin→plg、model→mdl；mcp 本就是
- * 念字母的专名，恰好同形）。不随宿主语言：这四个是领域标识符，不是句子，
- * 中文界面下缩写比中文译名更准，四个 chip 也等长。全名留在 title 里。
- */
-const CHIP_LABEL = 'skl'
-
 /** 残留键里「能力项」这一类的名字：skill 叫技能、plugin 叫插件、mcp 叫行。 */
 const STALE_ITEM_LABEL = '技能'
 
-/** `ui` 段里「显示官方项」的字段名。四包的开关语义相同，只是历史键名不同。 */
+/**
+ * `ui` 段里「显示官方项」的字段名，以及 `ui` 段缺席时的缺省值。
+ *
+ * 两个都是**真参数**，不是占位：协议层用 `{ [SHOW_OFFICIAL_FIELD]: false, ...UI_DEFAULTS }`
+ * 拼默认 UI，而各域的历史键名不同（skill 用 `showOfficialSkills`、plugin 用
+ * `showOfficialPlugins`），`defaultTab` 也不一致（model 是 `packs`）。
+ */
 const SHOW_OFFICIAL_FIELD = 'showOfficialSkills'
 
-/** `ui` 段缺席时的缺省值。 */
 const UI_DEFAULTS = { showChip: true, defaultTab: 'groups' }
-
-/** 本包在共享样式表 `T` 上追加的键。函数形式避免在 `T` 初始化前引用它。 */
-const T_EXTRA = () => ({})
-
-/** 本包在共享样式表 `S` 上追加的键。 */
-const S_EXTRA = () => ({})
 
 
 /**
@@ -12742,6 +12558,10 @@ const RANK_ORDER = {
      *
      * hover 与 focus 只能写在 CSS 里：内联 style 表达不了伪类。两态各抄官方
      * 对应控件——默认态用 ModelSelect trigger 的 hover，绑定态用 PlanChip 的。
+     *
+     * **space-pack 的四域不再用它**（合并 chip 归外壳，用 `shell.js` 的 `SPACE_CSS`）；
+     * 仍然在用它的包（`dsh-attachment-cleanup` 的浮层关闭按钮）走同一条共享层。
+     * 删之前先看清楚谁在消费——这份 CSS 跨越了「四域」的边界。
      */
     const CHIP_CSS =
       '.dsh-space-pack-skill-chip { border: 1px solid var(--dsw-alias-border-l1, rgba(127,127,127,0.35)); background: transparent; color: var(--dsw-alias-label-secondary, GrayText); font-weight: 400 }' +
@@ -12799,7 +12619,14 @@ const RANK_ORDER = {
        */
       '.dsh-space-pack-skill-row { transition: background 120ms ease; cursor: pointer }' +
       '.dsh-space-pack-skill-row:hover { background: var(--dsw-alias-interactive-bg-hover, rgba(127,127,127,0.08)) }' +
-      '.dsh-space-pack-skill-row[data-state="current"] { background: rgba(127,127,127,0.16) }' +
+      // 「当前」用一块**实心浅填充**，不是加深边框：边框只差一档，用户看不出哪一行是当前
+      // （官方设置页左栏的选中项也是整块底色）。
+      //
+      // 20% 中灰——与官方「跟随系统」那张卡片的选中底同一个量级。别往深里调：这条规则
+      // 很长一段时间没命中（选择器 `.dsh-space-pack-skill-row` 与三域硬编码的 `dsh-<域>-pack-row`
+      // 对不上），于是「看着不够明显」被误判成颜色太浅，一度加到 40%，整行发黑。
+      // 2026-12-12 给那些行补了 `dsh-space-pack-skill-row` 类之后，浅色就够看了。
+      '.dsh-space-pack-skill-row[data-state="current"] { background: rgba(127,127,127,0.2) }' +
       '.dsh-space-pack-skill-row[data-state="pending"] { background: ' + PENDING_BG + ' }'
 
     const T = {
@@ -12834,8 +12661,8 @@ const RANK_ORDER = {
        * 做法（pack 行就是浅底），也不会和任何文字抢位置。
        */
       pendingBg: PENDING_BG,
-      // 各包追加的样式键（见 client/prelude.js 的 T_EXTRA）。
-      ...T_EXTRA(),
+      // 各包追加的样式键（见 client/prelude.js 的 T_EXTRA）。多数域没有，可省略。
+      ...(typeof T_EXTRA === 'function' ? T_EXTRA() : {}),
     }
 
     const S = {
@@ -12860,9 +12687,16 @@ const RANK_ORDER = {
         padding: '4px 10px',
         cursor: 'pointer',
         borderRadius: '6px',
-        border: '1px solid ' + (active ? T.borderStrong : T.border),
-        background: active ? 'rgba(127, 127, 127, 0.22)' : 'transparent',
-        color: active ? T.text : T.dim,
+        // 选中态照官方设置页的分段控件，与外壳的域 tab（`SPACE_TAB_ACTIVE`）**同一套取值**：
+        // 浅品牌底 + 品牌色文字 + 加粗。不用品牌色实心块（ui-baseline 红线 3）。
+        //
+        // 原先选中只表现为「深一点的灰边 + 22% 灰底」，而顶部域 tab 是浅蓝底——同一屏上
+        // 两种写法，用户看不出分页按钮哪个是当前页。边框留 `transparent` 而不是去掉，
+        // 否则选中/未选中差 1px，切换时整行会抖。
+        border: '1px solid ' + (active ? 'transparent' : T.border),
+        background: active ? 'var(--dsw-alias-state-business-tertiary)' : 'transparent',
+        color: active ? 'var(--dsw-alias-state-business-primary)' : T.dim,
+        fontWeight: active ? 500 : 400,
         fontSize: '12px',
         lineHeight: 1.4,
         whiteSpace: 'nowrap',
@@ -13127,9 +12961,7 @@ const RANK_ORDER = {
        * 字号 13px、圆角 `--dsw-radius-sm`（8px）。两态尺寸必须一致，否则绑定与
        * 解绑时 chip 会横向跳动。
        *
-       * 颜色为什么不在内联里：内联 style 的优先级压过任何类选择器，写了
-       * `background` 之后 `:hover` 就永远不会生效。内联只留布局，颜色交给
-       * 类选择器，hover 才有机会盖上去。
+       * **space-pack 的四域不再用它**；`dsh-attachment-cleanup` 的浮层关闭按钮仍在用。
        */
       chip: {
         display: 'inline-flex',
@@ -13151,8 +12983,8 @@ const RANK_ORDER = {
        * 必须落在真正被裁的那个 flex item 上，且 `min-width: 0` 才肯缩。
        */
       chipText: { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
-      // 各包追加的样式键（见 client/prelude.js 的 S_EXTRA）。
-      ...S_EXTRA(),
+      // 各包追加的样式键（见 client/prelude.js 的 S_EXTRA）。多数域没有，可省略。
+      ...(typeof S_EXTRA === 'function' ? S_EXTRA() : {}),
     }
 
     /**
@@ -13230,7 +13062,12 @@ const RANK_ORDER = {
     }
 
     /** 残留键的种类标签。键空间不同，混着显示用户分不清是能力项还是组。 */
-    const STALE_KIND_LABEL = { item: STALE_ITEM_LABEL, group: '分组', assignment: '归属' }
+    // 残留键的种类名由各域给；没有残留键概念的域（model）可以不定义。
+  const STALE_KIND_LABEL = {
+    item: typeof STALE_ITEM_LABEL === 'string' ? STALE_ITEM_LABEL : '条目',
+    group: '分组',
+    assignment: '归属',
+  }
 
     /**
      * 残留键的提示与清理入口。
@@ -14590,7 +14427,7 @@ const RANK_ORDER = {
                     'div',
                     {
                       key: entry.id,
-                      className: 'dsh-skill-pack-row',
+                      className: 'dsh-space-pack-skill-row dsh-skill-pack-row',
                       'data-state':
                         entry.id === committed ? 'current' : entry.id === bound ? 'pending' : undefined,
                       style: {
@@ -14812,6 +14649,24 @@ const RANK_ORDER = {
             }),
           ),
         ),
+        // 与「默认显示」同属「打开设置就能看到」的全局项，不挂在某一页下面：
+        // 挂在分包页时用户找不到它，而它管的是输入框右侧那个入口。
+        h(
+          'div',
+          { style: { marginTop: '2px' } },
+          h(SettingRow, {
+            label: '在输入框右侧显示入口',
+            hint: '关掉后合并 chip 里不再出现技能那一段；三个域全关掉才隐藏入口。立刻生效。',
+            on: ui.showChip !== false,
+            onChange: (value) =>
+              run([{ op: 'showChip', value: value }]).then((ok) => {
+                if (!ok) return
+                // 合并 chip 由外壳管：它重新读三个开关，决定文案里出现哪几段。
+                // `ctx` 是四域共用的那一个，外壳在上面挂了 `__spacePack`。
+                ctx.__spacePack?.refreshChip?.()
+              }),
+          }),
+        ),
         h(
           'div',
           { style: { marginTop: '10px' } },
@@ -14832,20 +14687,6 @@ const RANK_ORDER = {
           ? h(
               'div',
               null,
-              h(
-                'div',
-                { style: { marginTop: '12px' } },
-                h(SettingRow, {
-                  label: '在输入框右侧显示入口',
-                  hint: '关掉后会话输入框右侧不再出现 Skills chip；pack 绑定仍可在「工作区」页操作。立刻生效。',
-                  on: ui.showChip !== false,
-                  onChange: (value) =>
-                    run([{ op: 'showChip', value: value }]).then((ok) => {
-                      if (!ok) return
-                      if (env.onChipChange) env.onChipChange(value)
-                    }),
-                }),
-              ),
               h(GroupsPage, {
                 data: data,
                 base: base,
@@ -15086,7 +14927,7 @@ const RANK_ORDER = {
               'div',
               {
                 style: S.groupHead,
-                className: 'dsh-skill-pack-row',
+                className: 'dsh-space-pack-skill-row dsh-skill-pack-row',
                 'data-state':
                   bucket.id !== null && props.pending && props.pending.keys.has('renameGroup:' + bucket.id)
                     ? 'pending'
@@ -15388,7 +15229,7 @@ const RANK_ORDER = {
               'div',
               {
                 key: entry.id,
-                className: 'dsh-skill-pack-row',
+                className: 'dsh-space-pack-skill-row dsh-skill-pack-row',
                 // 待保存优先于「当前选中」：这一行更重要的是「还没保存」。
                 'data-state': dirtyOf(entry.id) ? 'pending' : entry.id === pack.id ? 'current' : undefined,
                 style: {
@@ -15485,6 +15326,8 @@ const RANK_ORDER = {
               onChange: (event) => setNewName(event.target.value),
               onKeyDown: (event) => {
                 if (event.key === 'Enter') createPack()
+                // 不拦住冒泡，宿主的设置弹层会把这次 Esc 当成「关闭面板」，用户刚输入的名字一起没了。
+                stopEscape(event)
               },
             }),
             h(Button, { onClick: createPack }, '新建 pack'),
@@ -15730,7 +15573,7 @@ const RANK_ORDER = {
     // ---------- 注册 ----------
 
     /**
-     * chip 上的 pack 名：绑到哪个 pack 就显示哪个，未绑定是 null（由 `CHIP_LABEL` 补字）。
+     * chip 上的 pack 名：绑到哪个 pack 就显示哪个，未绑定是 null（未绑定时由外壳显示默认字）。
      *
      * 判据用 `packId` 而不是 `binding`：`binding` 是原始记录，用户显式绑 `default`
      * 时它是 `'default'` 而非 null，拿它判断会把「显式绑默认」误认成「绑了别的 pack」。
@@ -15763,7 +15606,7 @@ const RANK_ORDER = {
       /** 合并后的 chip 弹层：外壳按 tab 渲染它，本域不再自己注册 overlay。 */
       chipModal: ChipModal,
       chipHost: () => __chipHost,
-      __internals: { pendingKey, createQueue, frozenGroupNames, usePending, orderPacks, listWorkspaceCwds, TABS, GroupsPage, PackSettings, WorkspacePage, PendingBar, CHIP_CSS },
+      __internals: { pendingKey, createQueue, frozenGroupNames, usePending, orderPacks, listWorkspaceCwds, TABS, GroupsPage, PackSettings, WorkspacePage, PendingBar },
       // `remote` 与 `remote.session` 都是独立服务名：只声明 `remote` 拿不到 session。
       // 声明是「服务在不在 ctx 上」的唯一开关；取用仍要 try/catch（ctx.get 对取不到的
       // 已声明服务会抛错）。缺了这两个，工作区页会空着。
@@ -15824,104 +15667,10 @@ const RANK_ORDER = {
           // 匹配。不注册就落到 `navIcon(id)` 的通用齿轮上，那一排分不清谁是谁。
           const SettingsIcon = (props) => h(ChipIcon, { size: props && props.size ? props.size : 16 })
 
-          // ---------- chip ----------
-
-          let chipOpen = false
-          const chipListeners = new Set()
-          const notifyChip = () => {
-            for (const listener of chipListeners) listener()
-          }
-          const subscribeChip = (listener) => {
-            chipListeners.add(listener)
-            return () => chipListeners.delete(listener)
-          }
-          const readChipOpen = () => chipOpen
-
-          const SkillChip = (props) => {
-            const sessionId = props && props.sessionId ? props.sessionId : undefined
-            const name = useSyncExternalStore(chipName.subscribe, chipName.read, chipName.read)
-            const isOpen = useSyncExternalStore(subscribeChip, readChipOpen, readChipOpen)
-            useEffect(() => {
-              // 写 env 必须放在 effect 里：渲染期赋值时，并发渲染下被丢弃的那次
-              // 可能后执行，env.sessionId 会停在旧会话。
-              env.sessionId = sessionId
-              refreshChipName(sessionId)
-            }, [sessionId])
-            const bound = name !== null
-            const label = bound ? name : CHIP_LABEL
-            return h(
-              React.Fragment,
-              null,
-              // 容器查询的规则随组件一起挂载：没有 `container-type` 的祖先时它不生效，
-              // 结果就是一直显示文字——降级方向是「多显示」，不是「永远只有图标」。
-              h('style', { key: 'chip-css' }, CHIP_CSS),
-              h(
-                'button',
-                {
-                  type: 'button',
-                  className: 'dsh-skill-pack-chip',
-                  'data-bound': bound ? 'true' : 'false',
-                  style: S.chip,
-                  title: bound ? 'skill pack：' + label : 'skill pack：未绑定（使用默认）',
-                  onClick: () => {
-                    chipOpen = !isOpen
-                    notifyChip()
-                  },
-                },
-                h(ChipIcon),
-                h('span', { key: 'chip-text', className: 'dsh-skill-pack-chip-text', style: S.chipText }, label),
-              ),
-            )
-          }
-
-          const ChipOverlay = () => {
-            const isOpen = useSyncExternalStore(subscribeChip, readChipOpen, readChipOpen)
-            return h(ChipModal, {
-              open: isOpen,
-              host: host,
-              sessionId: env.sessionId,
-              onClose: () => {
-                chipOpen = false
-                notifyChip()
-              },
-            })
-          }
-
-          /**
-           * `ui.showChip === false` 时不注册这个槽位。
-           * 记住 disposer：拨回去要真的重挂，不能只读一次配置。
-           */
-          let chipDisposers = []
-          const unmountChip = () => {
-            for (const dispose of chipDisposers) {
-              try {
-                dispose()
-              } catch {
-                // 槽位可能已随视图卸载，忽略。
-              }
-            }
-            chipDisposers = []
-          }
-          const registerChip = () => {
-            if (chipDisposers.length > 0) return
-          }
-
-          env.onChipChange = (visible) => {
-            if (visible) registerChip()
-            else unmountChip()
-          }
-
-          // 读一次 UI 开关决定挂不挂 chip。失败按缺省（显示）处理，不让入口整体缺失。
-          api.global().then(
-            (view) => {
-              const ui = uiOf(view)
-              const chip = !ui || ui.showChip !== false
-              env.onChipChange(chip)
-            },
-            () => {
-              env.onChipChange(true)
-            },
-          )
+          // chip 与弹层已由外壳统一注册（见 shell.js 的 `space-pack-chip`）：本域只交出
+          // `chipModal` / `chipHost` 两个出口，不再自己挂槽位、不再维护一份开关状态。
+          // 2026-12-12 删掉的是 `SkillChip`、`ChipOverlay`、`notifyChip` 那套订阅，以及
+          // 只为算 `ui.showChip` 而多发的一次 `api.global()`——它已经没有消费者。
         } catch (error) {
           console.error('dsh-skill-pack: 客户端初始化失败', error)
         }
@@ -15945,14 +15694,29 @@ const RANK_ORDER = {
     const SPACE_SECTION_ID = 'space-pack'
     const SPACE_TITLE = 'Space Pack'
 
-    /** 与协议层同一个形状：HTTP 恒 200，结论在信封里。 */
+    /**
+     * POST 一个信封路由，返回 `value`。
+     *
+     * 与协议层 `post`（`panel-protocol.js`）同一个约定：HTTP 恒 200，结论在信封里；
+     * `ok === false` **抛错**，调用方只写成功分支，失败落到 `.catch`。
+     *
+     * 原先这里直接 `response.json()`、把整个信封交出去，四个调用点各自解包
+     * `payload?.value?.x`——`ok: false` 时静默拿到 `undefined`，界面停在「加载中…」
+     * 或「没有可用的域」，而错误被吞掉。同一个 IIFE 里两套传输约定，调用者必须
+     * 记住自己站在哪一边。
+     */
     async function spacePost(path, body) {
       const response = await fetch(path, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(body ?? {}),
+        cache: 'no-store',
       })
-      return response.json()
+      const payload = await response.json()
+      if (payload === null || typeof payload !== 'object' || payload.ok !== true) {
+        throw new Error((payload && payload.error && payload.error.message) || '请求失败')
+      }
+      return payload.value
     }
 
     /** tab 顺序：启用优先，同组内 模型 > 技能 > MCP > 插件。 */
@@ -15998,8 +15762,8 @@ const RANK_ORDER = {
       const [busy, setBusy] = useState('')
 
       /** 用一份 settings 重建 tab 列表：启用优先，组内 模型 > 技能 > MCP > 插件。 */
-      const rebuild = (payload) => {
-        const enabled = payload?.value?.settings?.domains ?? {}
+      const rebuild = (value) => {
+        const enabled = value?.settings?.domains ?? {}
         setDomains(enabled)
         const list = []
         for (const [id, panel] of __DOMAINS) {
@@ -16019,8 +15783,8 @@ const RANK_ORDER = {
       useEffect(() => {
         let alive = true
         spacePost('/api/space-pack/settings', {})
-          .then((payload) => {
-            if (alive) rebuild(payload)
+          .then((value) => {
+            if (alive) rebuild(value)
           })
           .catch(() => {
             if (alive) setTabs([])
@@ -16037,7 +15801,7 @@ const RANK_ORDER = {
         const next = domains[id] === false
         spacePost('/api/space-pack/apply', { domains: { [id]: next } })
           .then(() => spacePost('/api/space-pack/settings', {}))
-          .then((payload) => rebuild(payload))
+          .then((value) => rebuild(value))
           .catch(() => undefined)
           .then(() => setBusy(''))
       }
@@ -16125,6 +15889,39 @@ const RANK_ORDER = {
     /** chip 渲染时把会话 id 记下来：弹层挂在另一棵 DOM 上，拿不到 chip 的 props。 */
     let spaceSessionId = ''
 
+    /** 有「在输入框右侧显示入口」开关的域。model 没有这个开关，只受域开关控制。 */
+    const CHIP_SWITCH_DOMAINS = ['skill', 'mcp', 'plugin']
+
+    /**
+     * 哪些域的这个开关被关掉了（`ui.showChip === false`）。
+     *
+     * 三个开关**各管各的**：关掉一个，chip 文案里就少它那一段，不牵连另外两个。
+     * 三个都关掉才隐藏 chip——那时没有域还想要入口了。
+     */
+    let spaceChipMuted = new Set()
+    const spaceChipMutedListeners = new Set()
+    function subscribeSpaceChipMuted(listener) {
+      spaceChipMutedListeners.add(listener)
+      return () => spaceChipMutedListeners.delete(listener)
+    }
+    function readSpaceChipMuted() {
+      return spaceChipMuted
+    }
+    function allChipSwitchesOff() {
+      return CHIP_SWITCH_DOMAINS.every((id) => spaceChipMuted.has(id))
+    }
+    function setSpaceChipMuted(next) {
+      const same = next.size === spaceChipMuted.size && [...next].every((id) => spaceChipMuted.has(id))
+      if (same) return
+      spaceChipMuted = next
+      if (allChipSwitchesOff()) {
+        // 藏掉入口时顺手关掉已经打开的弹层：它会停在屏幕上，而没有开关能点。
+        spaceChipOpen = false
+        for (const listener of spaceChipListeners) listener()
+      }
+      for (const listener of spaceChipMutedListeners) listener()
+    }
+
     /** 拼 chip 文本：关闭的域省略，default 的域省略，全省略时退化回产品名。 */
     /**
      * chip 文本：标记 + 该域**此刻生效的 pack 名**，不是固定文案。
@@ -16132,11 +15929,12 @@ const RANK_ORDER = {
      * 例：`🅢 标准 | 🅿 前端`。default pack 的域整段省略、被关掉的域整段省略；
      * 全部省略时显示产品名——用户看到「Space Pack」就知道四个域都在默认上。
      */
-    function spaceLabelOf(domains) {
+    function spaceLabelOf(domains, muted) {
       const parts = []
       for (const domain of domains) {
         if (!domain.enabled) continue
         if (domain.packId === 'default') continue
+        if (muted.has(domain.id)) continue
         parts.push((SPACE_EMOJI[domain.id] || '') + ' ' + domain.packName)
       }
       return parts.length === 0 ? SPACE_TITLE : parts.join(' | ')
@@ -16172,6 +15970,7 @@ const RANK_ORDER = {
     }
 
     function SpaceChip(props) {
+      const muted = useSyncExternalStore(subscribeSpaceChipMuted, readSpaceChipMuted, readSpaceChipMuted)
       const sessionId = props && typeof props.sessionId === 'string' ? props.sessionId : ''
       const open = useSyncExternalStore(subscribeSpaceChip, readSpaceChip, readSpaceChip)
       const [domains, setDomains] = useState(null)
@@ -16184,8 +15983,8 @@ const RANK_ORDER = {
         }
         let alive = true
         spacePost('/api/space-pack/state', { sessionId }).then(
-          (payload) => {
-            if (alive) setDomains(Array.isArray(payload?.value?.domains) ? payload.value.domains : [])
+          (value) => {
+            if (alive) setDomains(Array.isArray(value?.domains) ? value.domains : [])
           },
           () => {
             if (alive) setDomains([])
@@ -16196,8 +15995,9 @@ const RANK_ORDER = {
         }
       }, [sessionId])
 
-      const label = domains === null ? SPACE_TITLE : spaceLabelOf(domains)
+      const label = domains === null ? SPACE_TITLE : spaceLabelOf(domains, muted)
       const bound = label !== SPACE_TITLE
+      if (CHIP_SWITCH_DOMAINS.every((id) => muted.has(id))) return null
       return h(
         'button',
         {
@@ -16220,6 +16020,7 @@ const RANK_ORDER = {
      * 原样嵌进来，只加一排 tab。
      */
     function SpaceChipOverlay() {
+      const muted = useSyncExternalStore(subscribeSpaceChipMuted, readSpaceChipMuted, readSpaceChipMuted)
       const open = useSyncExternalStore(subscribeSpaceChip, readSpaceChip, readSpaceChip)
       const [domains, setDomains] = useState([])
       const [active, setActive] = useState(null)
@@ -16238,9 +16039,9 @@ const RANK_ORDER = {
         if (!open || spaceSessionId === '') return undefined
         let alive = true
         spacePost('/api/space-pack/state', { sessionId: spaceSessionId }).then(
-          (payload) => {
+          (value) => {
             if (!alive) return
-            const list = Array.isArray(payload?.value?.domains) ? payload.value.domains : []
+            const list = Array.isArray(value?.domains) ? value.domains : []
             setDomains(list)
             setActive(initialTabOf(list))
           },
@@ -16253,7 +16054,7 @@ const RANK_ORDER = {
         }
       }, [open])
 
-      if (!open) return null
+      if (!open || CHIP_SWITCH_DOMAINS.every((id) => muted.has(id))) return null
       const panels = __DOMAINS.filter(([, panel]) => typeof panel.chipModal === 'function')
       if (panels.length === 0) return null
       const current = panels.find(([id]) => id === active) ?? panels[0]
@@ -16325,6 +16126,28 @@ const RANK_ORDER = {
       ['plugin', __D_plugin],
     ]
 
+    /**
+     * 读三域自己的「显示入口」开关。
+     *
+     * `ui.showChip` 是各域 policy 里的字段，只有全局视图带它。读不到或读失败一律
+     * 按「开着」处理：宁可多一段文案，也不要让面板整个少一块。
+     */
+    async function readChipMuted() {
+      const muted = new Set()
+      await Promise.all(
+        CHIP_SWITCH_DOMAINS.map(async (id) => {
+          try {
+            const value = await spacePost('/api/' + id + '-pack/global', {})
+            const ui = value !== null && typeof value === 'object' ? value.ui : null
+            if (ui !== null && ui !== undefined && ui.showChip === false) muted.add(id)
+          } catch {
+            // 读不到就当开着。
+          }
+        }),
+      )
+      return muted
+    }
+
     /** 四域 inject 的并集。宿主按它决定何时调用 apply。 */
     const __INJECT = [...new Set(__DOMAINS.flatMap(([, panel]) => (Array.isArray(panel?.inject) ? panel.inject : [])))]
 
@@ -16336,6 +16159,9 @@ const RANK_ORDER = {
         skill: __D_skill.__internals,
         mcp: __D_mcp.__internals,
         plugin: __D_plugin.__internals,
+        // 外壳自己的：chip 文案的逐域裁剪与「哪些域的入口被关了」的读取。
+        // 见 test/shell.test.js——这两段在闭包里，不给出口就只能靠人眼看 chip。
+        shell: { spaceLabelOf, CHIP_SWITCH_DOMAINS, readChipMuted },
       },
       apply(ctx) {
         for (const [id, panel] of __DOMAINS) {
@@ -16365,6 +16191,16 @@ const RANK_ORDER = {
             // 同上。
           }
         }
+
+        // 三域设置页改「显示入口」后要立刻反映到 chip 上。四域拿到的是同一个 `ctx`，
+        // 那是外壳与它们之间唯一现成的通道——各域是独立 IIFE，共享层传不过去。
+        ctx.__spacePack = {
+          refreshChip() {
+            void readChipMuted().then(setSpaceChipMuted, () => setSpaceChipMuted(new Set()))
+          },
+        }
+        // 装配时也读一次：插件重载后 chip 该显示哪几段，取决于盘上那三个开关。
+        void readChipMuted().then(setSpaceChipMuted, () => undefined)
 
         // 设置页分区由外壳统一注册：四域各自的那一份已在 B2b 里摘掉。
         try {

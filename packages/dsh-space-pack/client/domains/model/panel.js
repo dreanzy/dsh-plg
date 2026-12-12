@@ -13,8 +13,6 @@
     /** 外壳渲染合并弹层时把本域的 host 交出去（只有 model 的弹层用它）。 */
     let __chipHost = null
     const PANEL_ID = 'model-pack'
-    const CHIP_ID = 'model-pack-chip'
-    const MODAL_ID = 'model-pack-chip-modal'
 
     /**
      * 默认 pack 的 id：`packs.json` 里真实存在的一项（见 src/pack.ts 的 DEFAULT_PACK_ID）。
@@ -1799,7 +1797,7 @@
             h(
               'div',
               {
-                className: 'dsh-model-pack-row',
+                className: '__PREFIX__-row dsh-model-pack-row',
                 'data-state': dirty ? 'pending' : undefined,
                 style: { ...S.packRow, flexWrap: 'wrap', borderColor: open ? T.borderStrong : T.border },
                 onClick: () => onToggle(entry.id),
@@ -2570,9 +2568,6 @@
     }
 
 
-    const chipOpen = createSignal(false)
-
-    /** chip 上的名字：绑到哪张 pack 就显示哪个，未绑定是 null（由 `CHIP_LABEL` 补字）。 */
     /** chip 的请求序号：两段串行（列工作区 → 读策略）窗口最大，旧响应必须丢弃。 */
     let chipSeq = 0
 
@@ -2770,7 +2765,7 @@
                     'div',
                     {
                       key: entry.id,
-                      className: 'dsh-model-pack-row',
+                      className: '__PREFIX__-row dsh-model-pack-row',
                       'data-state': entry.id === committed ? 'current' : entry.id === bound ? 'pending' : undefined,
                       style: {
                         ...S.packRow,
@@ -2864,7 +2859,7 @@
       /** 合并后的 chip 弹层：外壳按 tab 渲染它，本域不再自己注册 overlay。 */
       chipModal: ChipModal,
       chipHost: () => __chipHost,
-      __internals: { pendingKey, createQueue, frozenRank, packListOf, usePending, listWorkspaces, TABS, PackRoster, WorkspaceBoard, SettingsPanel, ChipModal, CHIP_CSS, catalogSettled, providerUnsettled, missingRoutesOf, MissingRoutes },
+      __internals: { pendingKey, createQueue, frozenRank, packListOf, usePending, listWorkspaces, TABS, PackRoster, WorkspaceBoard, SettingsPanel, ChipModal, catalogSettled, providerUnsettled, missingRoutesOf, MissingRoutes },
       // 依赖声明照抄官方 settings-subagent：remote.session 是独立服务名，
       // 只声明 remote 拿不到它（ctx.remote.session 会是空的，模型目录读不到）。
       // 声明里少一个 → 插件停在 pending → 整个设置分区连入口都不出现。
@@ -2905,47 +2900,9 @@
       const SettingsSection = (sectionProps) => h(PanelBoundary, null, h(SettingsPanel, { host: host, embedded: sectionProps?.embedded === true }))
           __settingsView = { section: SettingsSection, title: TITLE, order: 63 }
           __chipHost = host
-      const ChipOverlay = () => {
-        const open = useSyncExternalStore(chipOpen.subscribe, chipOpen.read, chipOpen.read)
-        return h(
-          PanelBoundary,
-          null,
-          h(ChipModal, { host: host, open: open, sessionId: env.sessionId, onClose: () => chipOpen.set(false) }),
-        )
-      }
-      const ModelChip = (props) => {
-        const sessionId = props && typeof props.sessionId === 'string' ? props.sessionId : undefined
-        const name = useSyncExternalStore(chipName.subscribe, chipName.read, chipName.read)
-        const open = useSyncExternalStore(chipOpen.subscribe, chipOpen.read, chipOpen.read)
-        useEffect(() => {
-          // 写 env 必须放在 effect 里：渲染期赋值时，并发渲染下被丢弃的那次
-          // 可能后执行，env.sessionId 会停在旧会话，弹层读到错误目录。
-          env.sessionId = sessionId
-          refreshChipName(host, sessionId)
-        }, [sessionId])
-        const bound = name !== null
-        const label = bound ? name : CHIP_LABEL
-        return h(
-          React.Fragment,
-          null,
-          // 容器查询的规则随组件一起挂载：没有 `container-type` 的祖先时它不生效，
-          // 结果就是一直显示文字——降级方向是「多显示」，不是「永远只有图标」。
-          h('style', { key: 'chip-css' }, CHIP_CSS),
-          h(
-            'button',
-            {
-              type: 'button',
-              className: 'dsh-model-pack-chip',
-              'data-bound': bound ? 'true' : 'false',
-              style: S.chip,
-              title: bound ? 'model pack：' + label : 'model pack：未绑定（使用默认）',
-              onClick: () => chipOpen.set(!open),
-            },
-            h(ModelIcon, { size: 14 }),
-            h('span', { key: 'chip-text', className: 'dsh-model-pack-chip-text', style: S.chipText }, label),
-          ),
-        )
-      }
+      // chip 与弹层已由外壳统一注册（见 shell.js 的 `space-pack-chip`）：本域只交出
+      // `chipModal` / `chipHost` 两个出口。2026-12-12 删掉的是 `ModelChip` 与
+      // `ChipOverlay`——它们从来没被注册过，外壳读的是 `chipModal` 出口。
 
       // 入口与另外三个包一致：只挂设置页的 settings.section，不注册 plugins.item 卡片。
       // order 63 排在三者之后，四个领域的分区按 skill → plugin → mcp → model 固定。

@@ -289,7 +289,7 @@
                     'div',
                     {
                       key: entry.id,
-                      className: 'dsh-skill-pack-row',
+                      className: '__PREFIX__-row dsh-skill-pack-row',
                       'data-state':
                         entry.id === committed ? 'current' : entry.id === bound ? 'pending' : undefined,
                       style: {
@@ -511,6 +511,24 @@
             }),
           ),
         ),
+        // 与「默认显示」同属「打开设置就能看到」的全局项，不挂在某一页下面：
+        // 挂在分包页时用户找不到它，而它管的是输入框右侧那个入口。
+        h(
+          'div',
+          { style: { marginTop: '2px' } },
+          h(SettingRow, {
+            label: '在输入框右侧显示入口',
+            hint: '关掉后合并 chip 里不再出现技能那一段；三个域全关掉才隐藏入口。立刻生效。',
+            on: ui.showChip !== false,
+            onChange: (value) =>
+              run([{ op: 'showChip', value: value }]).then((ok) => {
+                if (!ok) return
+                // 合并 chip 由外壳管：它重新读三个开关，决定文案里出现哪几段。
+                // `ctx` 是四域共用的那一个，外壳在上面挂了 `__spacePack`。
+                ctx.__spacePack?.refreshChip?.()
+              }),
+          }),
+        ),
         h(
           'div',
           { style: { marginTop: '10px' } },
@@ -531,20 +549,6 @@
           ? h(
               'div',
               null,
-              h(
-                'div',
-                { style: { marginTop: '12px' } },
-                h(SettingRow, {
-                  label: '在输入框右侧显示入口',
-                  hint: '关掉后会话输入框右侧不再出现 Skills chip；pack 绑定仍可在「工作区」页操作。立刻生效。',
-                  on: ui.showChip !== false,
-                  onChange: (value) =>
-                    run([{ op: 'showChip', value: value }]).then((ok) => {
-                      if (!ok) return
-                      if (env.onChipChange) env.onChipChange(value)
-                    }),
-                }),
-              ),
               h(GroupsPage, {
                 data: data,
                 base: base,
@@ -785,7 +789,7 @@
               'div',
               {
                 style: S.groupHead,
-                className: 'dsh-skill-pack-row',
+                className: '__PREFIX__-row dsh-skill-pack-row',
                 'data-state':
                   bucket.id !== null && props.pending && props.pending.keys.has('renameGroup:' + bucket.id)
                     ? 'pending'
@@ -1087,7 +1091,7 @@
               'div',
               {
                 key: entry.id,
-                className: 'dsh-skill-pack-row',
+                className: '__PREFIX__-row dsh-skill-pack-row',
                 // 待保存优先于「当前选中」：这一行更重要的是「还没保存」。
                 'data-state': dirtyOf(entry.id) ? 'pending' : entry.id === pack.id ? 'current' : undefined,
                 style: {
@@ -1184,6 +1188,8 @@
               onChange: (event) => setNewName(event.target.value),
               onKeyDown: (event) => {
                 if (event.key === 'Enter') createPack()
+                // 不拦住冒泡，宿主的设置弹层会把这次 Esc 当成「关闭面板」，用户刚输入的名字一起没了。
+                stopEscape(event)
               },
             }),
             h(Button, { onClick: createPack }, '新建 pack'),
@@ -1429,7 +1435,7 @@
     // ---------- 注册 ----------
 
     /**
-     * chip 上的 pack 名：绑到哪个 pack 就显示哪个，未绑定是 null（由 `CHIP_LABEL` 补字）。
+     * chip 上的 pack 名：绑到哪个 pack 就显示哪个，未绑定是 null（未绑定时由外壳显示默认字）。
      *
      * 判据用 `packId` 而不是 `binding`：`binding` 是原始记录，用户显式绑 `default`
      * 时它是 `'default'` 而非 null，拿它判断会把「显式绑默认」误认成「绑了别的 pack」。
@@ -1462,7 +1468,7 @@
       /** 合并后的 chip 弹层：外壳按 tab 渲染它，本域不再自己注册 overlay。 */
       chipModal: ChipModal,
       chipHost: () => __chipHost,
-      __internals: { pendingKey, createQueue, frozenGroupNames, usePending, orderPacks, listWorkspaceCwds, TABS, GroupsPage, PackSettings, WorkspacePage, PendingBar, CHIP_CSS },
+      __internals: { pendingKey, createQueue, frozenGroupNames, usePending, orderPacks, listWorkspaceCwds, TABS, GroupsPage, PackSettings, WorkspacePage, PendingBar },
       // `remote` 与 `remote.session` 都是独立服务名：只声明 `remote` 拿不到 session。
       // 声明是「服务在不在 ctx 上」的唯一开关；取用仍要 try/catch（ctx.get 对取不到的
       // 已声明服务会抛错）。缺了这两个，工作区页会空着。
@@ -1523,104 +1529,10 @@
           // 匹配。不注册就落到 `navIcon(id)` 的通用齿轮上，那一排分不清谁是谁。
           const SettingsIcon = (props) => h(ChipIcon, { size: props && props.size ? props.size : 16 })
 
-          // ---------- chip ----------
-
-          let chipOpen = false
-          const chipListeners = new Set()
-          const notifyChip = () => {
-            for (const listener of chipListeners) listener()
-          }
-          const subscribeChip = (listener) => {
-            chipListeners.add(listener)
-            return () => chipListeners.delete(listener)
-          }
-          const readChipOpen = () => chipOpen
-
-          const SkillChip = (props) => {
-            const sessionId = props && props.sessionId ? props.sessionId : undefined
-            const name = useSyncExternalStore(chipName.subscribe, chipName.read, chipName.read)
-            const isOpen = useSyncExternalStore(subscribeChip, readChipOpen, readChipOpen)
-            useEffect(() => {
-              // 写 env 必须放在 effect 里：渲染期赋值时，并发渲染下被丢弃的那次
-              // 可能后执行，env.sessionId 会停在旧会话。
-              env.sessionId = sessionId
-              refreshChipName(sessionId)
-            }, [sessionId])
-            const bound = name !== null
-            const label = bound ? name : CHIP_LABEL
-            return h(
-              React.Fragment,
-              null,
-              // 容器查询的规则随组件一起挂载：没有 `container-type` 的祖先时它不生效，
-              // 结果就是一直显示文字——降级方向是「多显示」，不是「永远只有图标」。
-              h('style', { key: 'chip-css' }, CHIP_CSS),
-              h(
-                'button',
-                {
-                  type: 'button',
-                  className: 'dsh-skill-pack-chip',
-                  'data-bound': bound ? 'true' : 'false',
-                  style: S.chip,
-                  title: bound ? 'skill pack：' + label : 'skill pack：未绑定（使用默认）',
-                  onClick: () => {
-                    chipOpen = !isOpen
-                    notifyChip()
-                  },
-                },
-                h(ChipIcon),
-                h('span', { key: 'chip-text', className: 'dsh-skill-pack-chip-text', style: S.chipText }, label),
-              ),
-            )
-          }
-
-          const ChipOverlay = () => {
-            const isOpen = useSyncExternalStore(subscribeChip, readChipOpen, readChipOpen)
-            return h(ChipModal, {
-              open: isOpen,
-              host: host,
-              sessionId: env.sessionId,
-              onClose: () => {
-                chipOpen = false
-                notifyChip()
-              },
-            })
-          }
-
-          /**
-           * `ui.showChip === false` 时不注册这个槽位。
-           * 记住 disposer：拨回去要真的重挂，不能只读一次配置。
-           */
-          let chipDisposers = []
-          const unmountChip = () => {
-            for (const dispose of chipDisposers) {
-              try {
-                dispose()
-              } catch {
-                // 槽位可能已随视图卸载，忽略。
-              }
-            }
-            chipDisposers = []
-          }
-          const registerChip = () => {
-            if (chipDisposers.length > 0) return
-          }
-
-          env.onChipChange = (visible) => {
-            if (visible) registerChip()
-            else unmountChip()
-          }
-
-          // 读一次 UI 开关决定挂不挂 chip。失败按缺省（显示）处理，不让入口整体缺失。
-          api.global().then(
-            (view) => {
-              const ui = uiOf(view)
-              const chip = !ui || ui.showChip !== false
-              env.onChipChange(chip)
-            },
-            () => {
-              env.onChipChange(true)
-            },
-          )
+          // chip 与弹层已由外壳统一注册（见 shell.js 的 `space-pack-chip`）：本域只交出
+          // `chipModal` / `chipHost` 两个出口，不再自己挂槽位、不再维护一份开关状态。
+          // 2026-12-12 删掉的是 `SkillChip`、`ChipOverlay`、`notifyChip` 那套订阅，以及
+          // 只为算 `ui.showChip` 而多发的一次 `api.global()`——它已经没有消费者。
         } catch (error) {
           console.error('dsh-skill-pack: 客户端初始化失败', error)
         }

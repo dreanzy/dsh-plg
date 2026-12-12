@@ -129,6 +129,16 @@
 - 判据：比对 `dsh-api-workspace-controller/lib/types/client/model.d.ts` 的 `WorkspaceSnapshot` 仍有 `items` / `state` / `phase`，`items[]` 仍有 `path`，`phase` 取值仍是 `'pending' | 'ready'`；比对 `dsh-cordis` 的 `ctx.get` 仍标注不要求 inject
 - 退役：宿主在 `@deepseek-ai/dsh-api-workspace-controller/client` 导出可运行时校验的快照读取物，或提供「按已注册工作区过滤会话 cwd」的现成接口
 
+### client-ctx-cross-domain-channel
+
+- 包：`@deepseek-ai/cordis`（client boot 传给插件 `apply` 的 `ctx`）
+- 依赖面：同一个 entry 内的面板与外壳之间**没有**现成的通信通道。外壳往共用的 `ctx` 上挂私有属性 `__spacePack.refreshChip()`，三域设置页的「显示入口」开关写盘成功后调它
+- 位置：`packages/dsh-space-pack/client/shell.js`（挂载）、`client/domains/{skill,plugin,mcp}/panel.js`（调用）
+- 起始版本：0.2.2-rc.5（2026-12-12 实装）
+- 为什么：合并 chip 之后，「在输入框右侧显示入口」要靠外壳重算可见性，而四个域是**独立 IIFE**（构建期文本拼接，共享层传不过去）——它们拿到的同一个 `ctx` 是唯一现成的共享对象。宿主一旦冻结 `ctx`、换成按插件隔离的实例，或改成不可扩展的代理，这条通道就静默失效：`ctx.__spacePack` 是 `undefined`，可选链把它跳过，表现是「关了开关 chip 还在」，两边都不报错
+- 判据：`test/shell.test.js` 断言 `apply` 之后 `ctx.__spacePack.refreshChip` 是函数、且调用不抛（通道被吞时那条会红）。真实宿主里还要手工验一次：改一次开关，chip 立刻消失/出现
+- 退役：宿主提供 client 插件间的通信（事件总线、共享状态容器），或允许同一 entry 的多个模块互相注入服务之后，改用它并删除本条
+
 ### lsp-session-header-fields
 
 - 包：`@deepseek-ai/dsh-agent`
@@ -226,11 +236,12 @@
 
 - 包：`@deepseek-ai/dsh-agent`
 - 依赖面：`ctx.get('agents')` 在插件 `apply` 阶段常常返回 `undefined`，必须用 `ctx.inject(['agents'], …)` 等就绪
-- 位置：`packages/dsh-space-pack/src/domains/mcp/index.ts`（`context.inject(['agents'], …)`）、`packages/dsh-space-pack/src/domains/mcp/hooks.ts`（`bootstrap`）
+- 位置：四个域的 `index.ts`（`context.inject(['agents'], …)` 里挂 `bootstrap`）与各域 `hooks.ts` 的 `bootstrap`
 - 起始版本：0.2.2-rc.5（本机实测）
 - 为什么：恢复的会话不会再收到 `agent/created`，补施加只能靠 `agents.list()`。同步 `get` 拿到 `undefined` 时若直接 `return`，补施加整段静默跳过——插件装上了但老会话没有工具。详见 `packages/dsh-space-pack/docs/mcp/host-pitfalls.md` 的「`ctx.get('agents')` 在 apply 时可能未就绪」。
-- 判据：确认 `ctx.inject` 的回调在服务就绪后才跑；确认 `agents.list()` 能枚举当前全部活跃 agent。
+- 判据：确认 `ctx.inject` 的回调在服务就绪后才跑；确认 `agents.list()` 能枚举当前全部活跃 agent。四域各有一条装配层用例钉住「`apply` 期不枚举、`inject` 回调触发后才枚举」（`test/domains/{skill,model}/…`，mcp 由 `plugin.test.js` 覆盖）。
 - 退役：宿主保证 `apply` 阶段所有声明依赖的服务已就绪后，本条删除。
+- 备注（2026-12-12）：此前只有 mcp 用 `inject` 形态，skill / model / plugin 在 `apply` 期直接调 `bootstrap()`。那一步实际上空跑（`get` 拿到 `undefined`），而三处注释都写着「重载后补一次施加」——承诺没有兑现，也没有第二次机会。现已统一成 mcp 的形态；三域原先静默的降级分支（服务在册却没有 `list()`、枚举抛错）也各补了一条 warn。
 
 
 ### tui-command-trees

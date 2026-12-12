@@ -116,6 +116,10 @@ const RANK_ORDER = {
      *
      * hover 与 focus 只能写在 CSS 里：内联 style 表达不了伪类。两态各抄官方
      * 对应控件——默认态用 ModelSelect trigger 的 hover，绑定态用 PlanChip 的。
+     *
+     * **space-pack 的四域不再用它**（合并 chip 归外壳，用 `shell.js` 的 `SPACE_CSS`）；
+     * 仍然在用它的包（`dsh-attachment-cleanup` 的浮层关闭按钮）走同一条共享层。
+     * 删之前先看清楚谁在消费——这份 CSS 跨越了「四域」的边界。
      */
     const CHIP_CSS =
       '.dsh-attachment-cleanup-chip { border: 1px solid var(--dsw-alias-border-l1, rgba(127,127,127,0.35)); background: transparent; color: var(--dsw-alias-label-secondary, GrayText); font-weight: 400 }' +
@@ -173,7 +177,14 @@ const RANK_ORDER = {
        */
       '.dsh-attachment-cleanup-row { transition: background 120ms ease; cursor: pointer }' +
       '.dsh-attachment-cleanup-row:hover { background: var(--dsw-alias-interactive-bg-hover, rgba(127,127,127,0.08)) }' +
-      '.dsh-attachment-cleanup-row[data-state="current"] { background: rgba(127,127,127,0.16) }' +
+      // 「当前」用一块**实心浅填充**，不是加深边框：边框只差一档，用户看不出哪一行是当前
+      // （官方设置页左栏的选中项也是整块底色）。
+      //
+      // 20% 中灰——与官方「跟随系统」那张卡片的选中底同一个量级。别往深里调：这条规则
+      // 很长一段时间没命中（选择器 `.dsh-attachment-cleanup-row` 与三域硬编码的 `dsh-<域>-pack-row`
+      // 对不上），于是「看着不够明显」被误判成颜色太浅，一度加到 40%，整行发黑。
+      // 2026-12-12 给那些行补了 `dsh-attachment-cleanup-row` 类之后，浅色就够看了。
+      '.dsh-attachment-cleanup-row[data-state="current"] { background: rgba(127,127,127,0.2) }' +
       '.dsh-attachment-cleanup-row[data-state="pending"] { background: ' + PENDING_BG + ' }'
 
     const T = {
@@ -208,8 +219,8 @@ const RANK_ORDER = {
        * 做法（pack 行就是浅底），也不会和任何文字抢位置。
        */
       pendingBg: PENDING_BG,
-      // 各包追加的样式键（见 client/prelude.js 的 T_EXTRA）。
-      ...T_EXTRA(),
+      // 各包追加的样式键（见 client/prelude.js 的 T_EXTRA）。多数域没有，可省略。
+      ...(typeof T_EXTRA === 'function' ? T_EXTRA() : {}),
     }
 
     const S = {
@@ -234,9 +245,16 @@ const RANK_ORDER = {
         padding: '4px 10px',
         cursor: 'pointer',
         borderRadius: '6px',
-        border: '1px solid ' + (active ? T.borderStrong : T.border),
-        background: active ? 'rgba(127, 127, 127, 0.22)' : 'transparent',
-        color: active ? T.text : T.dim,
+        // 选中态照官方设置页的分段控件，与外壳的域 tab（`SPACE_TAB_ACTIVE`）**同一套取值**：
+        // 浅品牌底 + 品牌色文字 + 加粗。不用品牌色实心块（ui-baseline 红线 3）。
+        //
+        // 原先选中只表现为「深一点的灰边 + 22% 灰底」，而顶部域 tab 是浅蓝底——同一屏上
+        // 两种写法，用户看不出分页按钮哪个是当前页。边框留 `transparent` 而不是去掉，
+        // 否则选中/未选中差 1px，切换时整行会抖。
+        border: '1px solid ' + (active ? 'transparent' : T.border),
+        background: active ? 'var(--dsw-alias-state-business-tertiary)' : 'transparent',
+        color: active ? 'var(--dsw-alias-state-business-primary)' : T.dim,
+        fontWeight: active ? 500 : 400,
         fontSize: '12px',
         lineHeight: 1.4,
         whiteSpace: 'nowrap',
@@ -501,9 +519,7 @@ const RANK_ORDER = {
        * 字号 13px、圆角 `--dsw-radius-sm`（8px）。两态尺寸必须一致，否则绑定与
        * 解绑时 chip 会横向跳动。
        *
-       * 颜色为什么不在内联里：内联 style 的优先级压过任何类选择器，写了
-       * `background` 之后 `:hover` 就永远不会生效。内联只留布局，颜色交给
-       * 类选择器，hover 才有机会盖上去。
+       * **space-pack 的四域不再用它**；`dsh-attachment-cleanup` 的浮层关闭按钮仍在用。
        */
       chip: {
         display: 'inline-flex',
@@ -525,8 +541,8 @@ const RANK_ORDER = {
        * 必须落在真正被裁的那个 flex item 上，且 `min-width: 0` 才肯缩。
        */
       chipText: { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
-      // 各包追加的样式键（见 client/prelude.js 的 S_EXTRA）。
-      ...S_EXTRA(),
+      // 各包追加的样式键（见 client/prelude.js 的 S_EXTRA）。多数域没有，可省略。
+      ...(typeof S_EXTRA === 'function' ? S_EXTRA() : {}),
     }
 
     /**
@@ -604,7 +620,12 @@ const RANK_ORDER = {
     }
 
     /** 残留键的种类标签。键空间不同，混着显示用户分不清是能力项还是组。 */
-    const STALE_KIND_LABEL = { item: STALE_ITEM_LABEL, group: '分组', assignment: '归属' }
+    // 残留键的种类名由各域给；没有残留键概念的域（model）可以不定义。
+  const STALE_KIND_LABEL = {
+    item: typeof STALE_ITEM_LABEL === 'string' ? STALE_ITEM_LABEL : '条目',
+    group: '分组',
+    assignment: '归属',
+  }
 
     /**
      * 残留键的提示与清理入口。

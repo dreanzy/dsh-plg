@@ -9,26 +9,16 @@
  * 不放业务代码。
  */
 
-/**
- * 未绑定 pack 时 chip 上的字。
- *
- * 固定英文小写、三字母、去元音（skill→skl、plugin→plg、model→mdl；mcp 本就是
- * 念字母的专名，恰好同形）。不随宿主语言：这四个是领域标识符，不是句子，
- * 中文界面下缩写比中文译名更准，四个 chip 也等长。全名留在 title 里。
- */
-const CHIP_LABEL = 'skl'
-
 /** 残留键里「能力项」这一类的名字：skill 叫技能、plugin 叫插件、mcp 叫行。 */
 const STALE_ITEM_LABEL = '技能'
 
-/** `ui` 段里「显示官方项」的字段名。四包的开关语义相同，只是历史键名不同。 */
+/**
+ * `ui` 段里「显示官方项」的字段名，以及 `ui` 段缺席时的缺省值。
+ *
+ * 两个都是**真参数**，不是占位：协议层用 `{ [SHOW_OFFICIAL_FIELD]: false, ...UI_DEFAULTS }`
+ * 拼默认 UI，而各域的历史键名不同（skill 用 `showOfficialSkills`、plugin 用
+ * `showOfficialPlugins`），`defaultTab` 也不一致（model 是 `packs`）。
+ */
 const SHOW_OFFICIAL_FIELD = 'showOfficialSkills'
 
-/** `ui` 段缺席时的缺省值。 */
 const UI_DEFAULTS = { showChip: true, defaultTab: 'groups' }
-
-/** 本包在共享样式表 `T` 上追加的键。函数形式避免在 `T` 初始化前引用它。 */
-const T_EXTRA = () => ({})
-
-/** 本包在共享样式表 `S` 上追加的键。 */
-const S_EXTRA = () => ({})

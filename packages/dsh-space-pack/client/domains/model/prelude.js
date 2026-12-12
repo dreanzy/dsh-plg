@@ -4,22 +4,14 @@
  * 拼接顺序：本文件 → panel-base.js → client/protocol.js → panel.js。
  */
 
-/** 未绑定 pack 时 chip 上的字：model → mdl。 */
-const CHIP_LABEL = 'mdl'
-
-/** 残留键里「能力项」这一类的名字。model 没有残留键的概念，这里只为满足共享层。 */
+/** 残留键里「能力项」这一类的名字。model 没有残留键的概念，但协议层拼默认段时要这个键。 */
 const STALE_ITEM_LABEL = '条目'
 
-/** `ui` 段里「显示官方项」的字段名。model 没有这个开关。 */
+/** `ui` 段里「显示官方项」的字段名。model 没有这个开关，但协议层拼默认 UI 时要这个键名。 */
 const SHOW_OFFICIAL_FIELD = 'showOfficialModels'
 
 /** `ui` 段缺席时的缺省值。 */
 const UI_DEFAULTS = { showChip: true, defaultTab: 'packs' }
-
-/** 本包在共享样式表 `T` 上追加的键。 */
-const T_EXTRA = () => ({
-
-})
 
 /** 本包在共享样式表 `S` 上追加的键。 */
 const S_EXTRA = () => ({

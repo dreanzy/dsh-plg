@@ -18,7 +18,7 @@ const CLIENT = new URL('../../../client/client.js', import.meta.url)
 test('factory 暴露测试出口', () => {
   const __internals = loadClient(CLIENT).__internals.model
   assert.ok(__internals, '缺少 __internals 测试出口')
-  for (const name of ["pendingKey","usePending","TABS","PackRoster","WorkspaceBoard","ChipModal","CHIP_CSS","listWorkspaces"]) assert.ok(__internals[name], '测试出口缺少 ' + name)
+  for (const name of ["pendingKey","usePending","TABS","PackRoster","WorkspaceBoard","ChipModal","listWorkspaces"]) assert.ok(__internals[name], '测试出口缺少 ' + name)
 })
 
 test('apply 在服务缺失时只降级，不抛错', () => {

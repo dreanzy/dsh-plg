@@ -14,14 +14,29 @@
     const SPACE_SECTION_ID = 'space-pack'
     const SPACE_TITLE = 'Space Pack'
 
-    /** 与协议层同一个形状：HTTP 恒 200，结论在信封里。 */
+    /**
+     * POST 一个信封路由，返回 `value`。
+     *
+     * 与协议层 `post`（`panel-protocol.js`）同一个约定：HTTP 恒 200，结论在信封里；
+     * `ok === false` **抛错**，调用方只写成功分支，失败落到 `.catch`。
+     *
+     * 原先这里直接 `response.json()`、把整个信封交出去，四个调用点各自解包
+     * `payload?.value?.x`——`ok: false` 时静默拿到 `undefined`，界面停在「加载中…」
+     * 或「没有可用的域」，而错误被吞掉。同一个 IIFE 里两套传输约定，调用者必须
+     * 记住自己站在哪一边。
+     */
     async function spacePost(path, body) {
       const response = await fetch(path, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(body ?? {}),
+        cache: 'no-store',
       })
-      return response.json()
+      const payload = await response.json()
+      if (payload === null || typeof payload !== 'object' || payload.ok !== true) {
+        throw new Error((payload && payload.error && payload.error.message) || '请求失败')
+      }
+      return payload.value
     }
 
     /** tab 顺序：启用优先，同组内 模型 > 技能 > MCP > 插件。 */
@@ -67,8 +82,8 @@
       const [busy, setBusy] = useState('')
 
       /** 用一份 settings 重建 tab 列表：启用优先，组内 模型 > 技能 > MCP > 插件。 */
-      const rebuild = (payload) => {
-        const enabled = payload?.value?.settings?.domains ?? {}
+      const rebuild = (value) => {
+        const enabled = value?.settings?.domains ?? {}
         setDomains(enabled)
         const list = []
         for (const [id, panel] of __DOMAINS) {
@@ -88,8 +103,8 @@
       useEffect(() => {
         let alive = true
         spacePost('/api/space-pack/settings', {})
-          .then((payload) => {
-            if (alive) rebuild(payload)
+          .then((value) => {
+            if (alive) rebuild(value)
           })
           .catch(() => {
             if (alive) setTabs([])
@@ -106,7 +121,7 @@
         const next = domains[id] === false
         spacePost('/api/space-pack/apply', { domains: { [id]: next } })
           .then(() => spacePost('/api/space-pack/settings', {}))
-          .then((payload) => rebuild(payload))
+          .then((value) => rebuild(value))
           .catch(() => undefined)
           .then(() => setBusy(''))
       }
@@ -194,6 +209,39 @@
     /** chip 渲染时把会话 id 记下来：弹层挂在另一棵 DOM 上，拿不到 chip 的 props。 */
     let spaceSessionId = ''
 
+    /** 有「在输入框右侧显示入口」开关的域。model 没有这个开关，只受域开关控制。 */
+    const CHIP_SWITCH_DOMAINS = ['skill', 'mcp', 'plugin']
+
+    /**
+     * 哪些域的这个开关被关掉了（`ui.showChip === false`）。
+     *
+     * 三个开关**各管各的**：关掉一个，chip 文案里就少它那一段，不牵连另外两个。
+     * 三个都关掉才隐藏 chip——那时没有域还想要入口了。
+     */
+    let spaceChipMuted = new Set()
+    const spaceChipMutedListeners = new Set()
+    function subscribeSpaceChipMuted(listener) {
+      spaceChipMutedListeners.add(listener)
+      return () => spaceChipMutedListeners.delete(listener)
+    }
+    function readSpaceChipMuted() {
+      return spaceChipMuted
+    }
+    function allChipSwitchesOff() {
+      return CHIP_SWITCH_DOMAINS.every((id) => spaceChipMuted.has(id))
+    }
+    function setSpaceChipMuted(next) {
+      const same = next.size === spaceChipMuted.size && [...next].every((id) => spaceChipMuted.has(id))
+      if (same) return
+      spaceChipMuted = next
+      if (allChipSwitchesOff()) {
+        // 藏掉入口时顺手关掉已经打开的弹层：它会停在屏幕上，而没有开关能点。
+        spaceChipOpen = false
+        for (const listener of spaceChipListeners) listener()
+      }
+      for (const listener of spaceChipMutedListeners) listener()
+    }
+
     /** 拼 chip 文本：关闭的域省略，default 的域省略，全省略时退化回产品名。 */
     /**
      * chip 文本：标记 + 该域**此刻生效的 pack 名**，不是固定文案。
@@ -201,11 +249,12 @@
      * 例：`🅢 标准 | 🅿 前端`。default pack 的域整段省略、被关掉的域整段省略；
      * 全部省略时显示产品名——用户看到「Space Pack」就知道四个域都在默认上。
      */
-    function spaceLabelOf(domains) {
+    function spaceLabelOf(domains, muted) {
       const parts = []
       for (const domain of domains) {
         if (!domain.enabled) continue
         if (domain.packId === 'default') continue
+        if (muted.has(domain.id)) continue
         parts.push((SPACE_EMOJI[domain.id] || '') + ' ' + domain.packName)
       }
       return parts.length === 0 ? SPACE_TITLE : parts.join(' | ')
@@ -241,6 +290,7 @@
     }
 
     function SpaceChip(props) {
+      const muted = useSyncExternalStore(subscribeSpaceChipMuted, readSpaceChipMuted, readSpaceChipMuted)
       const sessionId = props && typeof props.sessionId === 'string' ? props.sessionId : ''
       const open = useSyncExternalStore(subscribeSpaceChip, readSpaceChip, readSpaceChip)
       const [domains, setDomains] = useState(null)
@@ -253,8 +303,8 @@
         }
         let alive = true
         spacePost('/api/space-pack/state', { sessionId }).then(
-          (payload) => {
-            if (alive) setDomains(Array.isArray(payload?.value?.domains) ? payload.value.domains : [])
+          (value) => {
+            if (alive) setDomains(Array.isArray(value?.domains) ? value.domains : [])
           },
           () => {
             if (alive) setDomains([])
@@ -265,8 +315,9 @@
         }
       }, [sessionId])
 
-      const label = domains === null ? SPACE_TITLE : spaceLabelOf(domains)
+      const label = domains === null ? SPACE_TITLE : spaceLabelOf(domains, muted)
       const bound = label !== SPACE_TITLE
+      if (CHIP_SWITCH_DOMAINS.every((id) => muted.has(id))) return null
       return h(
         'button',
         {
@@ -289,6 +340,7 @@
      * 原样嵌进来，只加一排 tab。
      */
     function SpaceChipOverlay() {
+      const muted = useSyncExternalStore(subscribeSpaceChipMuted, readSpaceChipMuted, readSpaceChipMuted)
       const open = useSyncExternalStore(subscribeSpaceChip, readSpaceChip, readSpaceChip)
       const [domains, setDomains] = useState([])
       const [active, setActive] = useState(null)
@@ -307,9 +359,9 @@
         if (!open || spaceSessionId === '') return undefined
         let alive = true
         spacePost('/api/space-pack/state', { sessionId: spaceSessionId }).then(
-          (payload) => {
+          (value) => {
             if (!alive) return
-            const list = Array.isArray(payload?.value?.domains) ? payload.value.domains : []
+            const list = Array.isArray(value?.domains) ? value.domains : []
             setDomains(list)
             setActive(initialTabOf(list))
           },
@@ -322,7 +374,7 @@
         }
       }, [open])
 
-      if (!open) return null
+      if (!open || CHIP_SWITCH_DOMAINS.every((id) => muted.has(id))) return null
       const panels = __DOMAINS.filter(([, panel]) => typeof panel.chipModal === 'function')
       if (panels.length === 0) return null
       const current = panels.find(([id]) => id === active) ?? panels[0]
@@ -394,6 +446,28 @@
       ['plugin', __D_plugin],
     ]
 
+    /**
+     * 读三域自己的「显示入口」开关。
+     *
+     * `ui.showChip` 是各域 policy 里的字段，只有全局视图带它。读不到或读失败一律
+     * 按「开着」处理：宁可多一段文案，也不要让面板整个少一块。
+     */
+    async function readChipMuted() {
+      const muted = new Set()
+      await Promise.all(
+        CHIP_SWITCH_DOMAINS.map(async (id) => {
+          try {
+            const value = await spacePost('/api/' + id + '-pack/global', {})
+            const ui = value !== null && typeof value === 'object' ? value.ui : null
+            if (ui !== null && ui !== undefined && ui.showChip === false) muted.add(id)
+          } catch {
+            // 读不到就当开着。
+          }
+        }),
+      )
+      return muted
+    }
+
     /** 四域 inject 的并集。宿主按它决定何时调用 apply。 */
     const __INJECT = [...new Set(__DOMAINS.flatMap(([, panel]) => (Array.isArray(panel?.inject) ? panel.inject : [])))]
 
@@ -405,6 +479,9 @@
         skill: __D_skill.__internals,
         mcp: __D_mcp.__internals,
         plugin: __D_plugin.__internals,
+        // 外壳自己的：chip 文案的逐域裁剪与「哪些域的入口被关了」的读取。
+        // 见 test/shell.test.js——这两段在闭包里，不给出口就只能靠人眼看 chip。
+        shell: { spaceLabelOf, CHIP_SWITCH_DOMAINS, readChipMuted },
       },
       apply(ctx) {
         for (const [id, panel] of __DOMAINS) {
@@ -434,6 +511,16 @@
             // 同上。
           }
         }
+
+        // 三域设置页改「显示入口」后要立刻反映到 chip 上。四域拿到的是同一个 `ctx`，
+        // 那是外壳与它们之间唯一现成的通道——各域是独立 IIFE，共享层传不过去。
+        ctx.__spacePack = {
+          refreshChip() {
+            void readChipMuted().then(setSpaceChipMuted, () => setSpaceChipMuted(new Set()))
+          },
+        }
+        // 装配时也读一次：插件重载后 chip 该显示哪几段，取决于盘上那三个开关。
+        void readChipMuted().then(setSpaceChipMuted, () => undefined)
 
         // 设置页分区由外壳统一注册：四域各自的那一份已在 B2b 里摘掉。
         try {

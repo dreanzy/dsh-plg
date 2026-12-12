@@ -18,7 +18,7 @@ const CLIENT = new URL('../../../client/client.js', import.meta.url)
 test('factory 暴露测试出口', () => {
   const __internals = loadClient(CLIENT).__internals.skill
   assert.ok(__internals, '缺少 __internals 测试出口')
-  for (const name of ["pendingKey","usePending","TABS","GroupsPage","PackSettings","WorkspacePage","PendingBar","CHIP_CSS","listWorkspaceCwds"]) assert.ok(__internals[name], '测试出口缺少 ' + name)
+  for (const name of ["pendingKey","usePending","TABS","GroupsPage","PackSettings","WorkspacePage","PendingBar","listWorkspaceCwds"]) assert.ok(__internals[name], '测试出口缺少 ' + name)
 })
 
 test('apply 在服务缺失时只降级，不抛错', () => {

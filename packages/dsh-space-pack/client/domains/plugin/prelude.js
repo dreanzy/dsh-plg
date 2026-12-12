@@ -4,9 +4,6 @@
  * 拼接顺序：本文件 → panel-base.js → panel.js。
  */
 
-/** 未绑定 pack 时 chip 上的字：plugin → plg。 */
-const CHIP_LABEL = 'plg'
-
 /** 残留键里「能力项」这一类的名字：plugin 关的是插件，所以叫插件。 */
 const STALE_ITEM_LABEL = '插件'
 
