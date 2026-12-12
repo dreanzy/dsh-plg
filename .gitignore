@@ -21,3 +21,4 @@ lib/
 /.dsh-scope.json
 /.codegraph/
 /graphify-out/
+*.local.md
