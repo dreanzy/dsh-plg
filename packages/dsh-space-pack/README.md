@@ -2,7 +2,7 @@
 
 把**模型、技能、MCP、插件**四个域的 pack 策略装进一个插件：一个设置页分区、一枚输入栏 chip、一条绑定命令（`/sp`）。
 
-合并前它们是四个独立的包（`dsh-model-pack` / `dsh-skill-pack` / `dsh-mcp-pack` / `dsh-plugin-pack`）。四个包做的是同一件事的四个切面——按工作区把某个领域的可见性交给一张具名策略表。装齐之后设置页侧栏有四行、输入栏有四枚 chip，于是合成一个。决定与取舍见仓库的 [ADR-0023](../../docs/adr/0023-merge-four-packs-into-space-pack.md)。
+合并前它们是四个独立的包（`@dreanzy/dsh-model-pack` / `@dreanzy/dsh-skill-pack` / `@dreanzy/dsh-mcp-pack` / `@dreanzy/dsh-plugin-pack`）。四个包做的是同一件事的四个切面——按工作区把某个领域的可见性交给一张具名策略表。装齐之后设置页侧栏有四行、输入栏有四枚 chip，于是合成一个。决定与取舍见仓库的 [ADR-0023](../../docs/adr/0023-merge-four-packs-into-space-pack.md)。
 
 ## 三个词
 
@@ -72,7 +72,7 @@ $DSH_HOME/packs/plugin/    packs.json  groups.json   workspaces.json
 
 ## 从旧四包迁移
 
-1. 卸载旧包：`dsh plugin remove dsh-model-pack dsh-skill-pack dsh-mcp-pack dsh-plugin-pack`；
+1. 卸载旧包：`dsh plugin remove @dreanzy/dsh-model-pack @dreanzy/dsh-skill-pack @dreanzy/dsh-mcp-pack @dreanzy/dsh-plugin-pack`；
 2. 安装本包。
 
 旧包与新包**不要同装**：会出现五个设置页分区与五枚 chip，命令名也会撞。旧包已 `npm deprecate`，仓库里的旧包目录已删除（ADR-0024）；registry 上的 0.4.0 仍可安装。
