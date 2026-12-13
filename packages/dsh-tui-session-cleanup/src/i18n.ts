@@ -10,6 +10,63 @@ const dict = {
     zh: '删除会话：单个或批量，两次 Ctrl+D 确认',
     en: 'Delete sessions: single or batch, confirm with Ctrl+D twice',
   },
+  'cmd-blank-description': {
+    zh: '清理空会话：从未有过对话的会话，满 {{days}} 天，跨工作区',
+    en: 'Clean blank sessions: no conversation ever, {{days}}+ days old, all workspaces',
+  },
+  'blank-title': { zh: '空会话清理', en: 'Blank session cleanup' },
+  'blank-subtitle': {
+    zh: '只删满 {{days}} 天没动过的 · 跨工作区',
+    en: 'Only untouched for {{days}}+ days · all workspaces',
+  },
+  'blank-summary': {
+    zh: '{{groups}} 个工作区 · {{count}} 个 · {{size}}',
+    en: '{{groups}} workspaces · {{count}} sessions · {{size}}',
+  },
+  'blank-selected': {
+    zh: '已选 {{groups}} 个工作区 · {{count}} 个',
+    en: '{{groups}} workspaces, {{count}} sessions selected',
+  },
+  'blank-no-workspace': { zh: '(未知工作区)', en: '(no workspace)' },
+  'blank-count': { zh: '{{count}} 个', en: '{{count}}' },
+  'blank-protected': { zh: '{{count}} 个受保护', en: '{{count}} protected' },
+  'blank-oldest': { zh: '最旧 {{ago}}', en: 'oldest {{ago}}' },
+  'blank-empty': {
+    zh: '没有满 {{days}} 天的空会话',
+    en: 'No blank session older than {{days}} days',
+  },
+  'blank-armed': {
+    zh: '将删除 {{count}} 个空会话（{{size}}），涉及 {{groups}} 个工作区',
+    en: 'Delete {{count}} blank sessions ({{size}}) across {{groups}} workspaces',
+  },
+  'blank-done': {
+    zh: '已删除 {{count}} 个空会话（{{size}}）',
+    en: 'Deleted {{count}} blank sessions ({{size}})',
+  },
+  'blank-remaining': {
+    zh: '另有 {{count}} 个空会话未满 {{days}} 天，本次不动',
+    en: '{{count}} more blank sessions are younger than {{days}} days; left alone',
+  },
+  'blank-hint': {
+    zh: '↑↓ 移动 · 空格 选择/取消 · O 孤儿投影 · Ctrl+D 删除 · Esc 退出',
+    en: '↑↓ move · Space select · O orphan cache · Ctrl+D delete · Esc exit',
+  },
+  'orphan-title': { zh: '孤儿投影', en: 'Orphan projections' },
+  'orphan-note': {
+    zh: '会话已不在、缓存行还在（纯缓存，删了只多一次冷读重放）',
+    en: 'cache rows for sessions that no longer exist (pure cache; a cold read just replays)',
+  },
+  'orphan-summary': { zh: '{{count}} 条 · {{size}}', en: '{{count}} rows · {{size}}' },
+  'orphan-chosen': { zh: '已选', en: 'selected' },
+  'orphan-none': { zh: '没有孤儿投影', en: 'no orphan rows' },
+  'orphan-armed': {
+    zh: '并清理 {{count}} 条孤儿投影（{{size}}）',
+    en: 'plus {{count}} orphan cache rows ({{size}})',
+  },
+  'orphan-done': {
+    zh: '已清理 {{count}} 条孤儿投影（{{size}}）',
+    en: 'cleaned {{count}} orphan cache rows ({{size}})',
+  },
   'title': { zh: '会话清理', en: 'Session cleanup' },
   'subtitle': { zh: '删除会话 · 再次 Ctrl+D 进入确认', en: 'Delete sessions · Ctrl+D again to confirm' },
   'session-count': { zh: '共 {{count}}', en: '{{count}} total' },
@@ -42,6 +99,7 @@ const dict = {
   'deleting': { zh: '删除中 {{done}}/{{total}}', en: 'Deleting {{done}}/{{total}}' },
   'failed-header': { zh: '失败 {{count}} 个：', en: '{{count}} failed:' },
   'skipped-blocked': { zh: '已被占用或正在运行，跳过', en: 'now held or running, skipped' },
+  'skipped-not-blank': { zh: '已经有对话了，跳过', en: 'now has a conversation, skipped' },
   'deleted-toast': { zh: '已删除 {{count}} 个会话', en: 'Deleted {{count}} sessions' },
   'current-badge': { zh: '当前', en: 'current' },
   'running-badge': { zh: '运行中', en: 'running' },

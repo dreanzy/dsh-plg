@@ -1,15 +1,16 @@
 {
   "name": "@dreanzy/dsh-tui-session-cleanup",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
-  "description": "在 dsh-tui 里删除会话：单个或批量，两次 Ctrl+D 确认，删除动作借 archive-manager 的 workspaceRegistry.deleteSession。",
+  "description": "在 dsh-tui 里删除会话：/session-cleanup 逐条删，/session-blank-cleanup 跨工作区清空会话，删除动作借 archive-manager 的 workspaceRegistry.deleteSession。",
   "keywords": [
     "dsh",
     "dsh-tui",
     "dsh-plugin",
     "session",
     "delete",
-    "cleanup"
+    "cleanup",
+    "blank"
   ],
   "license": "MIT",
   "author": "dreanzy <dreanzy@outlook.com>",

@@ -18,6 +18,8 @@ export interface SummaryLike {
   readonly hasPrompt?: unknown
   readonly branch?: unknown
   readonly model?: unknown
+  /** 会话工件体积；空会话清理用它给「一共占了多大」一个数。 */
+  readonly bytes?: unknown
 }
 
 /** 列表一行。时间只留排序用的原始值，显示时再格式化。 */

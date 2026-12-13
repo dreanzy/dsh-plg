@@ -62,6 +62,13 @@ export interface SceneRuntime {
   readonly readOccupied: () => ReadonlyMap<string, number> | undefined
   readonly notify: (text: string) => void
   readonly now: () => number
+  /**
+   * 投影缓存里的行；只给空会话清理那一屏用。
+   * 读不到（目录不存在）给空数组，不抛。
+   */
+  readonly projectionRows?: () => readonly import('./orphans.js').ProjectionRow[]
+  /** 删一条投影行；服务不可用时回退到删 per-record 文件。 */
+  readonly projectionRemove?: () => ((key: string) => Promise<void>) | undefined
 }
 
 const FALLBACK_SIZE = { columns: 80, rows: 24 }

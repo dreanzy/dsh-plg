@@ -406,6 +406,26 @@
 - 退役：dst 把占用查询作为公开 API 交出来（`channel` 上的 `occupancyOf`、或导出的 `readSessionOwners`）；那时改用 API 并删除本条
 - 备注：与 [`tui-session-mounts`](#tui-session-mounts) 是同一文件的两个用途，**不要合并**——那条关心本进程挂着谁（`pid === process.pid` 的记录），本条关心别的进程是否还占着（`pid !== process.pid` 且活着）；两块读取面先后公开时只删对应的一条
 
+### tui-session-summary-updated-at
+
+- 包：`@deepseek-harness-tui/dsh-tui`
+- 依赖面：`SessionSummary.updatedAt` = `Math.max(事件日志 mtime 或 derived.modifiedAt, ~/.dsh-tui/last-used.json 的 MRU 记账, createdAt)`——空会话清理拿它当「多久没动过」的判据
+- 位置：`packages/dsh-tui-session-cleanup/src/blank.ts`（`BLANK_MIN_AGE_MS` / `isBlankCandidate`）
+- 起始版本：0.20.2
+- 为什么：`hasPrompt === false` 的会话在 `/resume` 里被过滤掉，基本不会被 MRU 记账 touch，所以这条口径只会「多留」，是删空会话时唯一安全的现成时间。一旦 dst 把记账改成「每次枚举都写」，所有空会话的 `updatedAt` 都会变成当下，7 天阈值等于永不命中——表现是「一个都清不掉」，不报错
+- 判据：读装机 `dsh-tui` 的 `src/dsh-adapter/sessions/list.ts` 的 `summaryOf`，确认 `updatedAt` 仍是那三项的 `Math.max`（含 `lastUsed[id]` 与 `createdAt`）；再读 `src/sessionHistory.ts`，确认 `last-used.json` 仍只由 `/resume` 的选择写入，不是枚举时写
+- 退役：dst 公开「最后一次真人活动时间」（如 `lastPromptAt`）后改用该字段并删除本条
+
+### projcache-per-record-layout
+
+- 包：`@deepseek-ai/dsh-session-projection-cache`
+- 依赖面：`<DSH_HOME>/storages/session_projcache/sessions/<key>.json`，**一个会话一个文档**（per-record），表键 = 文件名去掉 `.json`；两种键形态都见过（裸 uuid 与 `session-` 前缀）
+- 位置：`packages/dsh-tui-session-cleanup/src/orphans.ts`
+- 起始版本：dsh 0.2.2-rc.5
+- 为什么：孤儿投影没有官方的「列出/清理」入口，只能读这个目录判断哪一行没有会话了。删除优先走 `sessionProjectionCache.requireTable().delete(key)`，但 `requireTable` 是 **private**，取不到就退回删 per-record 文件；两条路都依赖包内布局。删错了也不会丢数据（缓存自愈），所以它是 `fragile` 而不是 `replica`
+- 判据：读装机 `dsh-session-projection-cache/lib/index.js` 的 `projectionCacheDomainSpec`，确认仍是 `tables: { sessions: domainTable(...) }` 且注释仍写 per-record；确认文件仍在 `<root>/session_projcache/sessions/` 下按会话分文件；并在跑起来的 ctx 上确认 `ctx.sessionProjectionCache` 仍有 `requireTable`
+- 退役：内核提供「列出并清理孤儿投影」的公开 API（或把 `requireTable` 变成公开面）后改用它并删除本条
+
 ## blocked
 
 当前无条目。
