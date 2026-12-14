@@ -19,7 +19,7 @@
 
 宿主侧的逻辑解释了为什么拒：`tuiStatus.setField` 走 `requirePluginCaller` → `assertLiveContext`，后者检查 `AsyncLocalStorage` 里的 activation token 是否属于调用 fiber。会话事件派发跑在**事件源**的 activation 作用域里，插件监听器在被包进那个作用域的栈上执行，token 对不上 → 判成 `stale activation` → 只 `logger.warn` 并返回空 disposer。
 
-同一份代码从定时器回调（`ctx.effect` 里创建的 `setInterval`）或取数的异步续体里调用则成功——这正是为什么"等一会儿会自己出来"：下一次 60 秒轮询走了那条能成功的路径。
+同一份代码从 `ctx.effect` 里创建的定时器回调里调用则成功——这正是为什么"等一会儿会自己出来"：下一次 60 秒轮询走了那条能成功的路径。判据是**发起链的起点**，不是调用点离事件有多远：事件回调里发起的 `await` 续体、`queueMicrotask`、新建的 `setTimeout` 都带着事件源的 token，同样会被拒。
 
 ## 决定
 

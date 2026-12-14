@@ -219,9 +219,9 @@ export function apply(ctx: any): void {
     fromProjection(session) ?? fromAgents(session)
 
   /**
-   * 真正落笔一次。**只在插件自己的上下文里调用**（flush 定时器、对账定时器、
-   * 取数的异步续体）——会话事件回调里的同步写入会被宿主的 activation 守卫拒掉，
-   * 见 `dirty` 的说明。事件路径一律走 `markDirty()`。
+   * 真正落笔一次。**只在插件自己的上下文里调用**（effect 或对账定时器的回调、
+   * 以及由它们发起的取数续体）——会话事件回调里的同步写入会被宿主的 activation
+   * 守卫拒掉，见 `dirty` 的说明。事件路径一律走 `markDirty()`。
    */
   const render = (): void => {
     const plan = planFields({
