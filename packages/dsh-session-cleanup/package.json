@@ -1,0 +1,75 @@
+{
+  "name": "@dreanzy/dsh-session-cleanup",
+  "version": "0.4.0",
+  "private": true,
+  "description": "清理 DSH 的会话与无人引用的附件：/session-cleanup session|blank-session|attachment|status，短名 /sc；提醒走命令回执、TUI 底栏一格与 GUI toast。",
+  "keywords": [
+    "dsh",
+    "dsh-tui",
+    "dsh-plugin",
+    "session",
+    "attachment",
+    "cleanup",
+    "blank"
+  ],
+  "license": "MIT",
+  "author": "dreanzy <dreanzy@outlook.com>",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/dreanzy/dsh-plg.git",
+    "directory": "packages/dsh-session-cleanup"
+  },
+  "bugs": {
+    "url": "https://github.com/dreanzy/dsh-plg/issues"
+  },
+  "type": "module",
+  "main": "./lib/index.js",
+  "exports": {
+    ".": {
+      "types": "./lib/index.d.ts",
+      "import": "./lib/index.js"
+    },
+    "./client": "./client/client.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib",
+    "client/client.js",
+    "cordis.patch.yml",
+    "README.md",
+    "GLOSSARY.md"
+  ],
+  "sideEffects": false,
+  "engines": {
+    "node": ">=22"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-connection",
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-settings"
+      ]
+    }
+  },
+  "dependencies": {
+    "@deepseek-ai/dsh-atomic-write": "^0.2.0-rc.2 || ^0.2.1-0 || ^0.2.2-rc.0",
+    "@deepseek-ai/dsh-home-paths": "^0.2.0-rc.2 || ^0.2.1-0 || ^0.2.2-rc.0",
+    "@deepseek-ai/schemastery": "~3.19.0"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "build:client": "node ../../scripts/build-client.mjs dsh-session-cleanup",
+    "test": "tsc -p tsconfig.json && node ../../scripts/build-client.mjs dsh-session-cleanup && node --test --test-isolation=none test/",
+    "prepare": "tsc -p tsconfig.json"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.0.0"
+  }
+}

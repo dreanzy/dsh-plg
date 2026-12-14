@@ -253,8 +253,8 @@
   2.2 **`children` 每个渲染帧都会被调**（`PromptInput.js` 里草稿以 `/` 开头时在组件体内重算候选，`command-completions.js:199` → `childrenFor`，无前端缓存；2026-12-11 源码取证）。所以 `children` 里**不准读盘、不准写日志**——同步 `appendFileSync` 一次都不行，它按帧节奏跑。缓存怎么更新见 [ADR-0031](./adr/0031-completion-cache-patched-on-bind.md)。
   2.1 子项候选还要过 `isArgumentCompletionToken`（`commands.js`）：只接受 `[a-z0-9_.:@/-]`，其余字符的候选被它**静默丢掉**。所以本地把非法字符换成 `_` 再给候选，命令解析按别名兜底（`completionName` / `matchChoice`）。
   3. 注册走 `requirePluginCaller` + `activationFiber`，但校验的是 service 自己的 ctx，第三方插件在激活期调用能通过。2026-12-06 在真实 profile 实测：拿到 service、register、两层 `children`、`dispose` 后返回空，全部正常。
-  3.1 **取服务要试两条路，不能只信 `ctx.get`**。2026-12-08 在 dsh-tui 0.20.2 实测（插件加载顺序排在 dsh-tui bundle 之后）：`apply` 期 `ctx.get('tuiCommandTrees')` 返回 `undefined`；挂 `inject(['tuiCommandTrees'])` 之后，回调里 `ctx.get('tuiCommandTrees')` 返回的壳**没有 `register` 方法**，而同一回调拿到的 ctx 上 `ctx.tuiCommandTrees` 属性访问是真服务，`register` 成功、Tab 出候选。所以 `packages/dsh-attachment-cleanup/src/tree.ts` 先当场试一次，取不到就挂 inject 兜底，每条来源都试「属性访问」与 `get()` 两种形态，结果写进 `/attachment-cleanup` 输出末行。
-- 位置：`packages/dsh-space-pack/src/core/bindCommand.ts`（`registerCommandTrees`）、`packages/dsh-attachment-cleanup/src/tree.ts`（带 inject 兜底与双路取值）
+  3.1 **取服务要试两条路，不能只信 `ctx.get`**。2026-12-08 在 dsh-tui 0.20.2 实测（插件加载顺序排在 dsh-tui bundle 之后）：`apply` 期 `ctx.get('tuiCommandTrees')` 返回 `undefined`；挂 `inject(['tuiCommandTrees'])` 之后，回调里 `ctx.get('tuiCommandTrees')` 返回的壳**没有 `register` 方法**，而同一回调拿到的 ctx 上 `ctx.tuiCommandTrees` 属性访问是真服务，`register` 成功、Tab 出候选。所以 `packages/dsh-session-cleanup/src/tree.ts` 先当场试一次，取不到就挂 inject 兜底，每条来源都试「属性访问」与 `get()` 两种形态，结果写进 `/session-cleanup status` 输出末行。
+- 位置：`packages/dsh-space-pack/src/core/bindCommand.ts`（`registerCommandTrees`）、`packages/dsh-session-cleanup/src/tree.ts`（带 inject 兜底与双路取值）
 - 起始版本：0.20.2
 - 为什么：DSH 官方的命令注册表只有 `name` / `description` / `input.hint`，没有参数枚举或子命令。`/sp <域> <pack>` 要能 Tab 出 pack 名，只能借 TUI 这个非官方服务；它一变，表现是补全消失而不是报错，最难发现。
 - 判据：从装机 `dsh-tui` 读 `lib/types/dsh-adapter/command-trees.d.ts` 的 `TuiCommandTreeProvider`（`root` / `children` / `descriptions`）与 `CommandCompletionNode`（`name` / `description` / `aliases` / `example`）字段集；确认 `command-trees.js` 的 `register` 仍校验 root 正则、`children` 仍同步返回数组；跑 `node --test test/core/bindCommand.test.js` 的「补全树」三条
@@ -290,13 +290,13 @@
   1. **方法签名**（`status.d.ts:213`）：`setField(key: string, text: string | number | boolean | undefined, options?: TuiStatusFieldOptions, identity?: Context): () => void`。`text` 传 `undefined` 或空文本是清除，`identity` 省略记 `undeclared`，返回值是按 token 判定的 disposer（本插件不用它，清除走 effect 清理）。参数增删是 `TypeError`。
   2. **`TuiStatusFieldOptions` 的字段名**：本插件传 `slot` / `tone` / `maxCells` / `detail`；宿主另有 `minColumns` / `onClick`。这个对象是可选参数，**字段改名或写错不会报错**，宿主按默认值渲染——静默失准。
   3. **六个上限常量**（`status.js:25-35`）：`TEXT_CELLS 200` / `MAX_FIELDS 6` / `MAX_FIELDS_PER_OWNER 2` / `FIELD_CELLS_DEFAULT 16` / `FIELD_CELLS_MAX 32` / `FIELD_DETAIL_CELLS 160`。超字段数（6 或每插件 2）是**整次调用被拒**，只留一行 warn；`maxCells` 超 32 被 `Math.min` 夹到 32；文本与 `detail` 超限被截断。另外宿主在**相邻插件字段之间硬插 ` · `**（`FieldLine`，不可配置），所以本插件只用一个字段把整串拼好。
-- 位置：`packages/dsh-tui-opencode-usage/src/index.ts`（`write`、effect 清理、`FIELD_CELLS`、`inject`）、`packages/dsh-attachment-cleanup/src/status.ts`（运行时 inject + 双路取值）
+- 位置：`packages/dsh-tui-opencode-usage/src/index.ts`（`write`、effect 清理、`FIELD_CELLS`、`inject`）、`packages/dsh-session-cleanup/src/status-field.ts`（运行时 inject + 双路取值）
 - 起始版本：0.20.2
 - 为什么：整个底栏只有这一个外部依赖，而它是最安静的一类——上限被拒只留一行 warn，签名一变整个 TUI 起不来
 - 判据：从装机 `dsh-tui` 读 `lib/types/dsh-adapter/status.d.ts` 的 `TuiStatusRuntime.setField` 签名与 `TuiStatusFieldOptions` 字段集；从 `lib/types/dsh-adapter/status.js:25-35` 确认 `TEXT_CELLS === 200`、`MAX_FIELDS === 6`、`MAX_FIELDS_PER_OWNER === 2`、`FIELD_CELLS_DEFAULT === 16`、`FIELD_CELLS_MAX === 32`、`FIELD_DETAIL_CELLS === 160`；复跑 `DSH_TUI_HOME=<dsh-tui> node --test test/admission.test.js`（未设 `DSH_TUI_HOME` 时整条 skip，看到 skip 不等于通过）
 - 上游在哪查：npm `@deepseek-harness-tui/dsh-tui` 的 dist-tag，与 `api.github.com/repos/ccch1mneyyy/dsh-TUI/releases`；两者都只作「有新版本」的信号，形状仍以装机文件为准
 - 退役：宿主提供"同一激活多段字段"或段内着色的公开面，本插件不再需要拆两段时删除
-- 备注（2026-12-08）：**取服务要试两条路**。只把 `tuiStatus` 写进 `export const inject` 再 `ctx.tuiStatus.setField(...)` 的做法依赖「插件与 TUI 服务在同一棵树且依赖已声明」；用运行时 `ctx.inject(['tuiStatus'], cb)` 的场景下，`ctx.get('tuiStatus')` 可能只给一个没有 `setField` 的壳，而 `cb` 参数上的 `ctx.tuiStatus` 属性访问才是本体。`packages/dsh-attachment-cleanup` 先试属性访问、再试 `get()`，两条都失败也不抛，把原因交给 `/attachment-cleanup` 输出的末行。
+- 备注（2026-12-08）：**取服务要试两条路**。只把 `tuiStatus` 写进 `export const inject` 再 `ctx.tuiStatus.setField(...)` 的做法依赖「插件与 TUI 服务在同一棵树且依赖已声明」；用运行时 `ctx.inject(['tuiStatus'], cb)` 的场景下，`ctx.get('tuiStatus')` 可能只给一个没有 `setField` 的壳，而 `cb` 参数上的 `ctx.tuiStatus` 属性访问才是本体。`packages/dsh-attachment-cleanup` 先试属性访问、再试 `get()`，两条都失败也不抛，把原因交给 `/session-cleanup status` 输出的末行。
 
 ### attachment-cleanup-client-overlay
 
@@ -305,7 +305,7 @@
   1. 槽名 `shell.overlay` 与注册签名 `ctx.slots.inject(name, () => ctx.slots.register({ name, id, order }, Component))`（`dsh-space-pack/client/client.js` 同形）。
   2. manifest 的 `dsh.client.inject` 包名清单：漏一个，对应的 `ctx.slots` 就是 `undefined`（`inject` 决定服务在不在 `ctx` 上）。
   3. 只有声明了 `dsh.client` 的包才会被编进 `__DSH_BOOT__`。
-- 位置：`packages/dsh-attachment-cleanup/client/panel.js`、`packages/dsh-attachment-cleanup/package.json`（`dsh.client`）
+- 位置：`packages/dsh-session-cleanup/client/panel.js`、`packages/dsh-session-cleanup/package.json`（`dsh.client`）
 - 起始版本：0.2.2-rc.5
 - 为什么：宿主**没有** UI 通知服务（全量服务名里无 notify / notification / toast / banner / hint），GUI 提醒只能自己画一个 overlay。槽名或注册签名一变，表现是「提醒永远不出现」——不报错、不打日志，最难发现。
 - 判据：`node --test test/client.test.js` 的槽位契约三条；`node scripts/e2e-cleanup.mjs` 断言包名进了 boot 图的 HTML；从装机 `dsh-client-ui-layout` 读槽名清单确认 `shell.overlay` 仍在
@@ -316,7 +316,7 @@
 
 - 包：`@deepseek-ai/cordis-plugin-loader`
 - 依赖面：`ctx.loader.await(): Promise<void>`。「启动完成后跑一次」只有这一个入口：宿主没有 `ready` / `app/boot` / `before-ready` 事件，唯一应用级事件 `app-boot/config-reload` 只在配置重载时触发。官方先例 `dsh-settings/src/index.ts:235`。
-- 位置：`packages/dsh-attachment-cleanup/src/index.ts`（`context.inject(['loader'], ...)` 里 `await loader.await()` 后延时 3 秒刷底栏）
+- 位置：`packages/dsh-session-cleanup/src/index.ts`（`context.inject(['loader'], ...)` 里 `await loader.await()` 后延时 3 秒刷底栏）
 - 起始版本：0.2.2-rc.5
 - 为什么：本仓库此前没有 `loader.await` 先例。它一变，底栏字段就停在不刷新——静默，且只在 TUI 里看得出。
 - 判据：确认 `cordis-plugin-loader` 的 `Tree.await` 仍导出且返回 Promise；`node --test test/apply.test.js` 在假 ctx 缺 `loader` 时仍不抛（降级路径）
@@ -327,10 +327,10 @@
 
 - 包：`@deepseek-ai/dsh-connection`
 - 依赖面：`ctx.get('connection').fetch.register({ path, methods, requestBody: 'buffered', fetch })`，返回 disposer；**HTTP 状态恒为 200**，结论在 `{ ok, value }` / `{ ok, error }` 信封里（非 2xx 会让客户端丢掉 body）。另外 `ctx.get` 对取不到的**已声明**服务会抛错，不返回 `undefined`。
-- 位置：`packages/dsh-attachment-cleanup/src/routes.ts`、`packages/dsh-space-pack/src/core/routes.ts`
+- 位置：`packages/dsh-session-cleanup/src/routes.ts`、`packages/dsh-space-pack/src/core/routes.ts`
 - 起始版本：0.2.2-rc.5
 - 为什么：GUI 提醒的**唯一记账点**是这条路由；它一变，toast 不出现而命令与底栏都正常，症状看起来像客户端的问题。
-- 判据：`node scripts/e2e-cleanup.mjs` 断言 `POST /api/attachment-cleanup/reminder` 返回 200、`ok: true`、同日第二次 `remind: false`、`settings.json` 落在 `DSH_CLEANUP_ROOT`
+- 判据：`node scripts/e2e-session-cleanup.mjs` 断言 `POST /api/session-cleanup/reminder` 返回 200、`ok: true`、同日第二次 `show: null`、`state.json` 落在 `$DSH_HOME/dsh-cleanup`
 - 上游在哪查：npm `@deepseek-ai/dsh-connection` 的 dist-tag；形状以 `dsh-connection/lib/types` 为准
 - 退役：宿主导出路由注册的公开类型，本插件改为 import 类型约束
 
@@ -410,7 +410,7 @@
 
 - 包：`@deepseek-harness-tui/dsh-tui`（同一份私有文件 `~/.dsh-tui/session-mounts.json`，**另一个读取面**）
 - 依赖面：`owners: [{ pid, startedAt, sessionIds }]` 里的**其他** owner——取 pid ≠ 本进程、且 `process.kill(pid, 0)` 仍成功的那些记录，其 `sessionIds` 即「被占用的会话」
-- 位置：`packages/dsh-tui-session-cleanup/src/guards.ts`
+- 位置：`packages/dsh-session-cleanup/src/session/guards.ts`
 - 起始版本：0.20.2
 - 为什么：删会话前必须知道「另一个 dst 终端是否正在写这份追加日志」。`deleteSessionCore` 只处理本进程的 live 会话，对别的进程按冷会话直接 `rm`，对方还拿着已删目录里的 fd 继续写。dst 没有公开的占用查询（`package.json` exports 里没有 `sessionMounts`，`readSessionOwners` 不可 import），只能手读这份私有 ledger
 - 判据：`session-mounts.json` 的顶层仍是 `{ version, owners: [...] }`，`owners[]` 仍带 `pid` 与 `sessionIds`；且 `pair two dst terminals` 时删除端能从文件里认出对方 pid 为活。形状变了的表现是「读不出 owner、全部判为空闲」——静默失效，不报错
@@ -421,7 +421,7 @@
 
 - 包：`@deepseek-harness-tui/dsh-tui`
 - 依赖面：`SessionSummary.updatedAt` = `Math.max(事件日志 mtime 或 derived.modifiedAt, ~/.dsh-tui/last-used.json 的 MRU 记账, createdAt)`——空会话清理拿它当「多久没动过」的判据
-- 位置：`packages/dsh-tui-session-cleanup/src/blank.ts`（`BLANK_MIN_AGE_MS` / `isBlankCandidate`）
+- 位置：`packages/dsh-session-cleanup/src/session/blank.ts`（`BLANK_MIN_AGE_MS` / `isBlankCandidate`）
 - 起始版本：0.20.2
 - 为什么：`hasPrompt === false` 的会话在 `/resume` 里被过滤掉，基本不会被 MRU 记账 touch，所以这条口径只会「多留」，是删空会话时唯一安全的现成时间。一旦 dst 把记账改成「每次枚举都写」，所有空会话的 `updatedAt` 都会变成当下，7 天阈值等于永不命中——表现是「一个都清不掉」，不报错
 - 判据：读装机 `dsh-tui` 的 `src/dsh-adapter/sessions/list.ts` 的 `summaryOf`，确认 `updatedAt` 仍是那三项的 `Math.max`（含 `lastUsed[id]` 与 `createdAt`）；再读 `src/sessionHistory.ts`，确认 `last-used.json` 仍只由 `/resume` 的选择写入，不是枚举时写
@@ -431,11 +431,33 @@
 
 - 包：`@deepseek-ai/dsh-session-projection-cache`
 - 依赖面：`<DSH_HOME>/storages/session_projcache/sessions/<key>.json`，**一个会话一个文档**（per-record），表键 = 文件名去掉 `.json`；两种键形态都见过（裸 uuid 与 `session-` 前缀）
-- 位置：`packages/dsh-tui-session-cleanup/src/orphans.ts`
+- 位置：`packages/dsh-session-cleanup/src/session/orphans.ts`
 - 起始版本：dsh 0.2.2-rc.5
 - 为什么：孤儿投影没有官方的「列出/清理」入口，只能读这个目录判断哪一行没有会话了。删除优先走 `sessionProjectionCache.requireTable().delete(key)`，但 `requireTable` 是 **private**，取不到就退回删 per-record 文件；两条路都依赖包内布局。删错了也不会丢数据（缓存自愈），所以它是 `fragile` 而不是 `replica`
 - 判据：读装机 `dsh-session-projection-cache/lib/index.js` 的 `projectionCacheDomainSpec`，确认仍是 `tables: { sessions: domainTable(...) }` 且注释仍写 per-record；确认文件仍在 `<root>/session_projcache/sessions/` 下按会话分文件；并在跑起来的 ctx 上确认 `ctx.sessionProjectionCache` 仍有 `requireTable`
 - 退役：内核提供「列出并清理孤儿投影」的公开 API（或把 `requireTable` 变成公开面）后改用它并删除本条
+
+### dst-session-index-hasprompt
+
+- 包：`@deepseek-harness-tui/dsh-tui`
+- 依赖面：`<DSH_TUI_HOME>/session-index.json` 里每个会话的 `derived.hasPrompt`（schema v4），与 Host 的 `sessionPersistence.list()` 合起来才能算出「空会话候选数」
+- 位置：`packages/dsh-session-cleanup/src/session/host-sessions.ts`
+- 起始版本：0.20.2
+- 为什么：`hasPrompt`（这条会话有没有过真人消息）**没有** Host 服务。dst 自己解析日志后缓存在这个私有索引里，scene 侧的 `channel.cachedSessions()` 是唯一权威来源，而底栏与提醒路由拿不到 scene props。未命中索引的会话一律按 **有** prompt 处理——这条偏保守的判据只会让候选数偏小，不会误报空
+- 判据：读装机 `dsh-tui` 的 `src/dsh-adapter/sessions/store.ts`，确认索引仍是 `{ version: 4, … }` 且条目里仍有 `derived.hasPrompt`；再确认 `src/dsh-adapter/sessions/list.ts` 的 `hasPrompt = derived?.hasPrompt ?? true` 没有反转为 `?? false`。形状变了的表现是「底栏永远不报空会话」——静默偏小，不报错
+- 退役：Host 或 dst 给出「空会话候选」的直接投影（不需要插件读私有索引）后，改用它并删除本条
+- 类型：`probe`
+
+### tui-settings-section-write-op
+
+- 包：`@deepseek-harness-tui/dsh-tui`（`tuiSettingsSections`）+ `@deepseek-ai/dsh-settings`（`settings.mutate`）
+- 依赖面：`register({ ns, title, fields: [{ path, label, kind }] })` 声明式设置节；表单初值来自 Host `settings.describe()` 的 `value`，保存走 `settings.mutate(ns, [{ op:'set', path:[...], value }])`
+- 位置：`packages/dsh-session-cleanup/src/index.ts`（注册设置节）、`src/settings.ts`（Config 的四项）
+- 起始版本：0.20.2 / dsh 0.2.2-rc.5
+- 为什么：`TuiSettingsFieldWrite` 只有 `{kind:'set'|'clear'}`，**没有**自定义 get/set 钩子；`tuiSettings` 服务在 dst 进程内、第三方插件拿不到。所以设置只能声明成插件的 `Config`（schemastery + `.volatile()`）交给 Host，插件侧靠 `config.field.get()` 读活值。若上游改掉 volatile 的活引用语义（或只投影非 volatile 字段），表现是「设置页改了不生效」
+- 判据：`node --test` 的 `readConfig` 用例覆盖 `{get()}` 活引用；上线前在真机上改一次 `candidateDays` 并确认 `/session-cleanup status` 立刻反映新值（不重启）。变了的表现是改完仍是旧值
+- 退役：dst 或 Host 提供「插件自管的设置读写钩子」（Section 上出现自定义 read/write）后，改用钩子并删除本条
+- 类型：`probe`
 
 ## blocked
 

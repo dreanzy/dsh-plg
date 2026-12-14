@@ -1,0 +1,17 @@
+# 会话与附件清理：/session-cleanup session|blank-session|attachment|status，短名 /sc。
+#
+# 三个清理屏各自借已有的服务：
+#   - session / blank-session 走 archive-manager 挂在 workspaceRegistry 上的 deleteSession
+#   - attachment 直接删 $DSH_HOME/attachments/v1/objects 下的孤儿对象（不可回滚）
+# 提醒三面共用一段判定：命令回执、TUI 底栏一格（key session-cleanup）、GUI toast 每日一次。
+# 可配项注册进 dst 的设置页（ns session-cleanup），值存 $DSH_TUI_HOME/settings.json。
+#
+# 唯一的静态依赖是命令表（commands）：没有 dst 的纯 web profile 里插件也要激活，
+# 提醒路由与 web 设置块都属于 web 面，不该因为没有 TUI 就整包 pending。
+# 其余服务（tuiScenes / tuiStatus / tuiSettingsSections / tuiCommandTrees / connection / loader）
+# 一律运行时现取，取不到只降级，不进静态 inject。
+- insert:
+    - id: session-cleanup
+      name: '@dreanzy/dsh-session-cleanup'
+      inject: [commands]
+      config: {}

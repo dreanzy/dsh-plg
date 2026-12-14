@@ -14,9 +14,7 @@
 - [dsh-tui-opencode-usage](./packages/dsh-tui-opencode-usage/GLOSSARY.md): 在 dsh-tui 底栏常显 opencode-go 订阅用量的终端插件领域词汇（底栏字段、字段槽、用量窗口、峰谷档、重显、会话挂载）
 - [dsh-tui-web-gate](./packages/dsh-tui-web-gate/GLOSSARY.md): 在 dsh-tui 里按需打开本进程 Web GUI 的领域词汇（Web GUI 门、本进程 Web GUI、登录 URL、按需打开、宿主终端、宿主浏览器块、浏览器块通道、终端内打开、失败退化）
 
-- [dsh-attachment-cleanup](./packages/dsh-attachment-cleanup/GLOSSARY.md): 把无人引用的附件对象搬进 `~/.dsh-cleanup` 并按天数回收的领域词汇（孤儿附件、引用、仅提及、清理天数、销毁天数、提醒开关、清理批次、安全垫）
-
-- [dsh-tui-session-cleanup](./packages/dsh-tui-session-cleanup/GLOSSARY.md): 在 dsh-tui 里删除会话的领域词汇（删除、归档、待删态、受保护会话、被占用的会话、运行中的会话、工作区范围、清理命令）
+- [dsh-session-cleanup](./packages/dsh-session-cleanup/GLOSSARY.md): 一条命令四个域的清理插件——会话（逐条删 / 空会话批量）、孤儿附件（扫描后直接删）、状态与设置；术语覆盖可删判据、提醒的三个面、设置与记账的分工（合并自旧的 dsh-attachment-cleanup 与 dsh-tui-session-cleanup）
 
 ## Relationships
 

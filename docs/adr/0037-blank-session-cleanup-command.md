@@ -1,6 +1,6 @@
 # 空会话清理另立一条命令，按工作区汇总、只收满 7 天的
 
-生效版本 0.2.0（待发布）。`/session-cleanup` 与 `/resume` 同源，而 `/resume` 把空会话过滤掉了（`hasPrompt === false`），所以那个取值为「清理」的界面上一个空会话都看不见。空会话是本机会话堆积的主要成分：实测 1360 个会话里 495 个（36%）没有过任何 `user/message`，合计 423 KB，散在 31 个工作区。它们不会因为时间长而消失，只会每天新增——dst 每次启动与 `/new` 都建一个（[dsh-TUI#2228](https://github.com/ccch1mneyyy/dsh-TUI/issues/2228)）。
+生效版本 0.2.0（待发布）。**第 1、5 条已被 [ADR-0039](./0039-merge-cleanup-packages.md) 修订**：空会话清理不再是一条独立命令，改为 `/session-cleanup blank-session`；7 天门槛改成可配，默认仍是 7 天。其余决定（跨工作区、按工作区分组、孤儿投影可选、默认全选、分批删除）继续有效。`/session-cleanup` 与 `/resume` 同源，而 `/resume` 把空会话过滤掉了（`hasPrompt === false`），所以那个取值为「清理」的界面上一个空会话都看不见。空会话是本机会话堆积的主要成分：实测 1360 个会话里 495 个（36%）没有过任何 `user/message`，合计 423 KB，散在 31 个工作区。它们不会因为时间长而消失，只会每天新增——dst 每次启动与 `/new` 都建一个（[dsh-TUI#2228](https://github.com/ccch1mneyyy/dsh-TUI/issues/2228)）。
 
 ## 决定
 

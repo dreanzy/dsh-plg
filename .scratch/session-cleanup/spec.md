@@ -2,7 +2,7 @@
 
 Status: ready-for-agent
 
-一条 `/session-cleanup` 命令 + 一个全屏 scene，在 dst 里删除会话：单个或批量，两次 `Ctrl+D` 确认。删除动作借 archive-manager 挂在 `workspaceRegistry` 上的 `deleteSession`。动机与取舍见 [ADR-0030](../../docs/adr/0030-session-cleanup-as-own-entry.md)，术语见 [GLOSSARY.md](../../packages/dsh-tui-session-cleanup/GLOSSARY.md)。
+一条 `/session-cleanup` 命令 + 一个全屏 scene，在 dst 里删除会话：单个或批量，两次 `Ctrl+D` 确认。删除动作借 archive-manager 挂在 `workspaceRegistry` 上的 `deleteSession`。动机与取舍见 [ADR-0030](../../docs/adr/0030-session-cleanup-as-own-entry.md)，术语见 [GLOSSARY.md](../../packages/dsh-session-cleanup/GLOSSARY.md)（已并入 [ADR-0039](../../docs/adr/0039-merge-cleanup-packages.md)）。
 
 ## 目标
 

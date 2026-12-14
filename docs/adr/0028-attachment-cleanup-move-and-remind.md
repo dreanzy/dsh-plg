@@ -1,6 +1,6 @@
 # 孤儿附件只搬移、三面提醒，不做自动清理
 
-生效版本 0.1.0（2026-12-08）。**第 3、4 条已被 [ADR-0029](./0029-attachment-cleanup-rename-and-remind-switch.md) 修订**：提醒的三个面不变，但「提醒」从独立天数改成开关、间隔复用清理天数；包名与命令也一并改了。其余决定继续有效。**本文按 0.1.0 当时的名字记录（包 `@dreanzy/dsh-attachment-gc`、命令 `/agc`），改名与提醒模型的变更见 0029。**
+生效版本 0.1.0（2026-12-08）。**第 3、4 条已被 [ADR-0029](./0029-attachment-cleanup-rename-and-remind-switch.md) 修订**：提醒的三个面不变，但「提醒」从独立天数改成开关、间隔复用清理天数；包名与命令也一并改了。其余决定继续有效。**第 1、2、5、6 条（只搬移不销毁、批次与 journal、双天数）已被 [ADR-0039](./0039-merge-cleanup-packages.md) 修订：附件改为屏上确认后直接删、批次概念取消。本文按 0.1.0 当时的名字记录（包 `@dreanzy/dsh-attachment-gc`、命令 `/agc`），改名与提醒模型的变更见 0029。**
 
 ## 背景
 
@@ -51,7 +51,7 @@ DSH 的附件存储不回收：会话删掉后图片仍留在 `~/.dsh/attachment
 - 判定逻辑从脚本移植进 `src/scan.ts` + `src/collect.ts`，脚本本身删除；6.5 秒基线写进包 README 的性能注记。
 - 引用源读不全（`filesFail > 0`）时整次中止、零移动、不更新**上次清理日**——这是唯一能保证「孤儿判定可信」的闸门，因此没有 `--force`。
 - 清理与写设置共用 `~/.dsh-cleanup/.cleanup.lock`（`withFileLock`），抢锁 1 秒失败就跳过。
-- 术语表首次成文，见 [GLOSSARY.md](../../packages/dsh-attachment-cleanup/GLOSSARY.md)。
+- 术语表首次成文，见 [GLOSSARY.md](../../packages/dsh-session-cleanup/GLOSSARY.md)（合并后）。
 
 ## 何时重新考虑
 
