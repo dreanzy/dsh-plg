@@ -20,8 +20,12 @@ const modelsBody = {
   ],
 }
 
-const flush = async () => {
-  for (let index = 0; index < 6; index += 1) await new Promise((resolve) => setImmediate(resolve))
+/** 等插件把标脏的变更落到宿主 store：多轮「推过落笔定时器 + 排空微任务」。 */
+const flush = async (t) => {
+  for (let round = 0; round < 4; round += 1) {
+    t.mock.timers.tick(130)
+    for (let index = 0; index < 4; index += 1) await new Promise((resolve) => setImmediate(resolve))
+  }
 }
 
 function setup(options = {}) {
@@ -33,11 +37,14 @@ function setup(options = {}) {
     selection: options.selection ?? { provider: 'dsh-opencode-go', model: 'glm-5.4' },
     noProjection: options.noProjection === true,
     fetchFails: false,
+    /** 模拟宿主拒绝写入：setField 不落 store、不 emit。 */
+    rejectField: options.rejectField === true,
     otherSelection: { provider: 'dsh-opencode-go', model: 'deepseek-v4.1-flash' },
     defaultSelection: { provider: 'dsh-opencode-go', model: 'glm-5.4' },
     sessions: options.sessions ?? [session],
   }
   let onChange
+  let statusListener
   let dispose = () => {}
   const previousFetch = globalThis.fetch
   const previousKey = process.env.OPENCODE_API_KEY
@@ -90,8 +97,16 @@ function setup(options = {}) {
     },
     tuiStatus: {
       setField(key, text, opts) {
+        // 宿主的拒绝路径：不抛错，只是不落 store、不 emit。插件用 store 是否 emit
+        // 判定写入有没有生效，所以这个假实现必须同样只在成功时通知订阅者。
+        if (state.rejectField === true) return () => {}
         writes.push({ key, text, tone: opts?.tone, detail: opts?.detail })
+        statusListener?.()
         return () => {}
+      },
+      subscribe(listener) {
+        statusListener = listener
+        return () => { statusListener = undefined }
       },
     },
     sessionProjections: {
@@ -147,7 +162,7 @@ function setup(options = {}) {
 test('启动即显示，不必等第一条消息', async (t) => {
   t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: new Date('2026-12-07T02:00:00Z') })
   const harness = setup({ mounted: 'root-1' })
-  await flush()
+  await flush(t)
   assert.deepEqual(harness.live().map((write) => [write.key, write.text]), [['opencode-usage', '42%|13%|3%']])
   harness.release()
 })
@@ -155,7 +170,7 @@ test('启动即显示，不必等第一条消息', async (t) => {
 test('还没有会话时不猜模型，一步都不显示', async (t) => {
   t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: new Date('2026-12-07T02:00:00Z') })
   const harness = setup({ sessions: [] })
-  await flush()
+  await flush(t)
   assert.equal(harness.live().length, 0)
   harness.release()
 })
@@ -163,7 +178,7 @@ test('还没有会话时不猜模型，一步都不显示', async (t) => {
 test('有峰谷倍率的模型把峰谷档拼在同一段前面', async (t) => {
   t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: new Date('2026-12-07T02:00:00Z') })
   const harness = setup({ mounted: 'root-1', selection: { provider: 'dsh-opencode-go', model: 'deepseek-v4.1-flash' } })
-  await flush()
+  await flush(t)
   assert.deepEqual(harness.live().map((write) => [write.text, write.tone]), [['on|42%|13%|3%', 'error']])
   harness.release()
 })
@@ -171,10 +186,10 @@ test('有峰谷倍率的模型把峰谷档拼在同一段前面', async (t) => {
 test('切到非 opencode-go 的模型时字段消失', async (t) => {
   t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: new Date('2026-12-07T02:00:00Z') })
   const harness = setup({ mounted: 'root-1' })
-  await flush()
+  await flush(t)
   harness.reset()
   harness.change({ provider: 'deepseek', model: 'deepseek-v4.1-flash' })
-  await flush()
+  await flush(t)
   assert.deepEqual(harness.writes.map((write) => [write.key, write.text]), [['opencode-usage', undefined]])
   harness.release()
 })
@@ -183,12 +198,12 @@ test('resume 到另一个会话时跟着挂载账本换', async (t) => {
   t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: new Date('2026-12-07T02:00:00Z') })
   const other = { id: 'root-2', header: {} }
   const harness = setup({ mounted: 'root-1', sessions: [{ id: 'root-1', header: {} }] })
-  await flush()
+  await flush(t)
   harness.reset()
   harness.state.sessions = [harness.state.session, other]
   harness.setMounted('root-2')
   t.mock.timers.tick(3000)
-  await flush()
+  await flush(t)
   assert.deepEqual(harness.live().map((write) => write.text).slice(-1), ['on|42%|13%|3%'])
   harness.release()
 })
@@ -196,10 +211,10 @@ test('resume 到另一个会话时跟着挂载账本换', async (t) => {
 test('会话有 Agent 却读不到模型时隐藏，不拿默认模型冒充', async (t) => {
   t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: new Date('2026-12-07T02:00:00Z') })
   const harness = setup({ mounted: 'root-1' })
-  await flush()
+  await flush(t)
   harness.reset()
   harness.change(undefined)
-  await flush()
+  await flush(t)
   assert.deepEqual(harness.writes.map((write) => [write.key, write.text]), [['opencode-usage', undefined]])
   harness.release()
 })
@@ -207,12 +222,12 @@ test('会话有 Agent 却读不到模型时隐藏，不拿默认模型冒充', a
 test('后台会话出现在名单里也不抢底栏', async (t) => {
   t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: new Date('2026-12-07T02:00:00Z') })
   const harness = setup({ mounted: 'root-1', selection: { provider: 'deepseek', model: 'deepseek-v4.1-flash' } })
-  await flush()
+  await flush(t)
   harness.reset()
   harness.state.sessions = [harness.state.session, { id: 'root-2', header: {} }]
   t.mock.timers.tick(3000)
   t.mock.timers.tick(3000)
-  await flush()
+  await flush(t)
   assert.equal(harness.writes.length, 0)
   harness.release()
 })
@@ -220,11 +235,11 @@ test('后台会话出现在名单里也不抢底栏', async (t) => {
 test('挂载切换到不在册的会话时先清空，不继续显示上一个', async (t) => {
   t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: new Date('2026-12-07T02:00:00Z') })
   const harness = setup({ mounted: 'root-1' })
-  await flush()
+  await flush(t)
   harness.reset()
   harness.setMounted('root-9')
   t.mock.timers.tick(3000)
-  await flush()
+  await flush(t)
   assert.deepEqual(harness.writes.map((write) => [write.key, write.text]), [['opencode-usage', undefined]])
   harness.release()
 })
@@ -234,7 +249,7 @@ test('同时挂着多个会话时不猜屏幕上是哪个', async (t) => {
   const harness = setup({ recentless: true, selection: { provider: 'deepseek', model: 'deepseek-v4.1-flash' } })
   harness.setMounted('root-1', 'root-2')
   t.mock.timers.tick(3000)
-  await flush()
+  await flush(t)
   assert.equal(harness.live().length, 0)
   harness.release()
 })
@@ -242,13 +257,13 @@ test('同时挂着多个会话时不猜屏幕上是哪个', async (t) => {
 test('投影压过 Agent 的旧路由：切到 opencode-go 后不必等重启', async (t) => {
   t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: new Date('2026-12-07T02:00:00Z') })
   const harness = setup({ mounted: 'root-1', selection: { provider: 'local-gpt-2', model: 'gpt-6.2-sol' } })
-  await flush()
+  await flush(t)
   assert.equal(harness.live().length, 0)
   // 会话切到了 opencode-go：投影已记录，Agent 的 live 路由还报旧 provider。
   harness.state.projectionSelection = { provider: 'dsh-opencode-go', model: 'glm-5.4' }
   harness.state.agentSelection = { provider: 'local-gpt-2', model: 'gpt-6.2-sol' }
   t.mock.timers.tick(3000)
-  await flush()
+  await flush(t)
   assert.deepEqual(harness.live().map((write) => write.text).slice(-1), ['42%|13%|3%'])
   harness.release()
 })
@@ -256,13 +271,13 @@ test('投影压过 Agent 的旧路由：切到 opencode-go 后不必等重启', 
 test('切到别的 provider 再切回来，用量重新出现', async (t) => {
   t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: new Date('2026-12-07T02:00:00Z') })
   const harness = setup({ mounted: 'root-1' })
-  await flush()
+  await flush(t)
   harness.reset()
   harness.change({ provider: 'deepseek', model: 'deepseek-v4.1-flash' })
-  await flush()
+  await flush(t)
   assert.equal(harness.live().length, 0)
   harness.change({ provider: 'dsh-opencode-go', model: 'glm-5.4' })
-  await flush()
+  await flush(t)
   assert.deepEqual(harness.live().map((write) => write.text), ['42%|13%|3%'])
   harness.release()
 })
@@ -270,7 +285,7 @@ test('切到别的 provider 再切回来，用量重新出现', async (t) => {
 test('投影还没有记录时用 Agent 的路由兜底', async (t) => {
   t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: new Date('2026-12-07T02:00:00Z') })
   const harness = setup({ mounted: 'root-1', noProjection: true })
-  await flush()
+  await flush(t)
   assert.deepEqual(harness.live().map((write) => write.text), ['42%|13%|3%'])
   harness.release()
 })
@@ -281,7 +296,7 @@ test('挂载账本里同一会话出现两次仍当作一个挂载', async (t) =
   // model switch 会让 registry 里同一个 SessionId 出现两个 agent，账本就记两遍。
   harness.setMounted('root-1', 'root-1')
   t.mock.timers.tick(3000)
-  await flush()
+  await flush(t)
   assert.deepEqual(harness.live().map((write) => write.text), ['42%|13%|3%'])
   harness.release()
 })
@@ -289,14 +304,14 @@ test('挂载账本里同一会话出现两次仍当作一个挂载', async (t) =
 test('新会话还没有模型时不显示，不拿默认模型顶替', async (t) => {
   t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: new Date('2026-12-07T02:00:00Z') })
   const harness = setup({ mounted: 'root-1' })
-  await flush()
+  await flush(t)
   harness.reset()
   // 切到一个刚建、还没有 Agent 也没有投影的会话
   harness.state.sessions = [harness.state.session, { id: 'root-9', header: {} }]
   harness.state.agentSelection = undefined
   harness.state.projectionSelection = undefined
   harness.switchTo('root-9')
-  await flush()
+  await flush(t)
   assert.equal(harness.live().length, 0)
   harness.release()
 })
@@ -304,23 +319,54 @@ test('新会话还没有模型时不显示，不拿默认模型顶替', async (t
 test('状态没变就不重复写', async (t) => {
   t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: new Date('2026-12-07T02:00:00Z') })
   const harness = setup({ mounted: 'root-1' })
-  await flush()
+  await flush(t)
   harness.reset()
   harness.change({ provider: 'dsh-opencode-go', model: 'glm-5.4' })
-  await flush()
+  await flush(t)
   assert.equal(harness.writes.length, 0)
+  harness.release()
+})
+
+test('事件回调里不直接写底栏，由插件上下文里的落笔定时器写', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: new Date('2026-12-07T02:00:00Z') })
+  // 事件派发跑在事件源的 activation 作用域里，那里调用宿主的 tuiStatus.setField 会被
+  // 拒掉（不抛错、只留一行宿主 warn），表现就是底栏要等下一次轮询才更新。
+  const harness = setup({ mounted: 'root-1', selection: { provider: 'deepseek', model: 'deepseek-v4.1-flash' } })
+  await flush(t)
+  assert.equal(harness.live().length, 0)
+  harness.reset()
+  harness.change({ provider: 'dsh-opencode-go', model: 'glm-5.4' })
+  await new Promise((resolve) => setImmediate(resolve))
+  // 事件已经处理完，但还没轮到落笔：这一步必须是 0 次写入。
+  assert.equal(harness.writes.length, 0)
+  t.mock.timers.tick(120)
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.deepEqual(harness.live().map((write) => write.text), ['42%|13%|3%'])
+  harness.release()
+})
+
+test('落笔被宿主拒时不算成功，下一轮重试而不是等 60 秒轮询', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: new Date('2026-12-07T02:00:00Z') })
+  // 事件路径之外的写入也可能被拒（例如同一进程里旧 activation 还占着这个 key）。
+  // 那时不能把结果记成"屏幕上已经是它"，否则要等下一次 60 秒轮询才自愈。
+  const harness = setup({ mounted: 'root-1', rejectField: true })
+  await flush(t)
+  assert.equal(harness.live().length, 0)
+  harness.state.rejectField = false
+  await flush(t)
+  assert.deepEqual(harness.live().map((write) => write.text), ['42%|13%|3%'])
   harness.release()
 })
 
 test('切到 opencode-go 时立刻取一次数，不等轮询', async (t) => {
   t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: new Date('2026-12-07T02:00:00Z') })
   const harness = setup({ mounted: 'root-1', selection: { provider: 'local-gpt-2', model: 'gpt-6.2-sol' } })
-  await flush()
+  await flush(t)
   const before = harness.fetchCount('/usage')
   harness.state.projectionSelection = { provider: 'dsh-opencode-go', model: 'glm-5.4' }
   harness.state.agentSelection = { provider: 'local-gpt-2', model: 'gpt-6.2-sol' }
   t.mock.timers.tick(3000)
-  await flush()
+  await flush(t)
   assert.equal(harness.fetchCount('/usage'), before + 1)
   harness.release()
 })
@@ -328,14 +374,14 @@ test('切到 opencode-go 时立刻取一次数，不等轮询', async (t) => {
 test('连续取数失败时每轮仍重写一次，缓存不与屏幕脱钩', async (t) => {
   t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: new Date('2026-12-07T02:00:00Z') })
   const harness = setup({ mounted: 'root-1' })
-  await flush()
+  await flush(t)
   harness.state.fetchFails = true
   t.mock.timers.tick(60000)
-  await flush()
+  await flush(t)
   harness.reset()
   // 第二次失败：快照与失败标记都没变，详情与上一次逐字相同。
   t.mock.timers.tick(60000)
-  await flush()
+  await flush(t)
   assert.equal(harness.live().length, 1)
   harness.release()
 })

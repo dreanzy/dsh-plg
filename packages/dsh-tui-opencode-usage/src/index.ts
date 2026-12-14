@@ -36,13 +36,22 @@ const FIELD_KEY = 'opencode-usage'
 const SLOT = 'left-tail'
 const FIELD_CELLS = 32
 const POLL_MS = 60_000
+/**
+ * 标脏后多久真正写一次底栏。事件不能直接写（见 `dirty`），而人眼对 100ms 级的
+ * 延迟不敏感；取数完成、60 秒轮询这些本来就在插件上下文里的路径不受影响。
+ */
+const FLUSH_MS = 120
 const CATALOG_MS = 6 * 60 * 60_000
 /** 设成文件路径就逐点记录，排查"为什么没出现"时用。 */
 const DEBUG_FILE = process.env.OPENCODE_USAGE_DEBUG ?? ''
+/** 多个 TUI 进程共用一个路径会交错到分不清是谁：按 pid 分文件，排查时不必先关掉别的窗口。 */
+const DEBUG_TARGET = DEBUG_FILE === ''
+  ? ''
+  : DEBUG_FILE.replace(/\.log$/i, '') + '.' + process.pid + '.log'
 
 function debug(message: string): void {
-  if (DEBUG_FILE === '') return
-  try { appendFileSync(DEBUG_FILE, new Date().toISOString() + ' ' + message + '\n') } catch { /* 日志失败不影响主流程 */ }
+  if (DEBUG_TARGET === '') return
+  try { appendFileSync(DEBUG_TARGET, new Date().toISOString() + ' [' + process.pid + '] ' + message + '\n') } catch { /* 日志失败不影响主流程 */ }
 }
 
 function idOf(session: SessionLike | undefined): string | undefined {
@@ -95,16 +104,49 @@ export function apply(ctx: any): void {
   let catalog: Map<string, readonly PeakMultiplier[]> | undefined
   let failed = false
   let rendered: Rendered | undefined
+  /**
+   * 有待重画的变更。
+   *
+   * **不能**在会话事件回调里直接写底栏：事件派发跑在事件源的 activation 作用域里，
+   * 宿主的 `tuiStatus.setField` 会把它认成"不是调用 activation"而拒绝——不抛错、只
+   * 在宿主 logger 留一行 warn，插件侧看起来与写成功一模一样。实测（OPENCODE_USAGE_DEBUG）：
+   * 新会话创建那一次同步写入没进 store，台帐里直到下一次 60 秒轮询才出现这条字段。
+   * 所以事件只标脏，真正落笔交给在插件自己上下文里创建的 flush 定时器。
+   */
+  let dirty = false
   /** 启动那一次采纳不算切换：`refreshUsage()` 本来就会跑，重复请求只会抢在目录之前。 */
   let initializing = true
   /** 取数在飞行中就不再发第二次，避免连续切换时旧响应覆盖新响应。 */
   let fetching = false
+  /** 由 `tuiStatus.subscribe` 计数：写入被拒时 store 不 emit，用来分辨写入有没有真的落地。 */
+  let statusChanges = 0
+  /** 探不到宿主 store 的变更（宿主的 tuiStatus 没有 subscribe）时，只能按写入成功处理。 */
+  let canProbeStore = false
+  /** 连续落笔失败的上限：真的被拒时别每 120ms 打一行宿主 warn，留给 60 秒轮询再试。 */
+  let writeFailures = 0
 
-  const write = (text: string | undefined, tone: Tone, detail: string | undefined): void => {
+  const markDirty = (): void => {
+    dirty = true
+  }
+
+  /**
+   * 写一次底栏，返回是否真的进了宿主 store。宿主的拒绝路径不抛错（只 warn + 返回
+   * 空 disposer），所以以 store 是否 emit 为准；探不到 store 时按成功处理。
+   * @param text - 字段文本；`undefined` 清除。
+   * @param tone - 整段颜色。
+   * @param detail - 悬停详情。
+   * @returns 写入是否生效。
+   */
+  const write = (text: string | undefined, tone: Tone, detail: string | undefined): boolean => {
+    const before = statusChanges
     try {
       ctx.tuiStatus.setField(FIELD_KEY, text, { slot: SLOT, tone, maxCells: FIELD_CELLS, detail }, ctx)
+      const landed = !canProbeStore || statusChanges !== before || text === undefined
+      if (text !== undefined) debug('write text=' + text + ' landed=' + String(landed))
+      return landed
     } catch (error) {
       warn('写底栏字段失败：' + String(error))
+      return false
     }
   }
 
@@ -123,6 +165,7 @@ export function apply(ctx: any): void {
         | Record<string, unknown>
         | undefined
       const view = values?.modelSelection as { readonly lastUsed?: unknown; readonly next?: unknown } | undefined
+      debug('proj id=' + String(idOf(session) ?? '?') + ' view=' + JSON.stringify(view ?? null))
       if (view === undefined || view === null) return undefined
       return toSelection(view.next ?? view.lastUsed)
     } catch (error) {
@@ -175,6 +218,11 @@ export function apply(ctx: any): void {
   const caret = (session: SessionLike | undefined): Selection | undefined =>
     fromProjection(session) ?? fromAgents(session)
 
+  /**
+   * 真正落笔一次。**只在插件自己的上下文里调用**（flush 定时器、对账定时器、
+   * 取数的异步续体）——会话事件回调里的同步写入会被宿主的 activation 守卫拒掉，
+   * 见 `dirty` 的说明。事件路径一律走 `markDirty()`。
+   */
   const render = (): void => {
     const plan = planFields({
       selection,
@@ -184,15 +232,24 @@ export function apply(ctx: any): void {
       failed,
     })
     if (!plan.visible) {
+      debug('render visible=false sel=' + String(selection === undefined ? 'none' : selection.provider + '/' + selection.model) + ' snapshot=' + String(snapshot !== undefined))
       if (rendered !== undefined) {
-        write(undefined, 'dim', undefined)
-        rendered = undefined
+        if (write(undefined, 'dim', undefined)) rendered = undefined
+        else dirty = true
       }
       return
     }
     const next: Rendered = { text: plan.text, tone: plan.tone, detail: plan.detail }
+    debug('render visible=true text=' + next.text)
     if (sameRendered(rendered, next)) return
-    write(next.text, next.tone, next.detail)
+    if (!write(next.text, next.tone, next.detail)) {
+      // 没进 store：别把这次结果记成"屏幕上已经是它"，下一轮再试；连续失败就放弃，
+      // 留给 60 秒轮询（那条路径本来就在插件上下文里）。
+      writeFailures += 1
+      dirty = writeFailures < 25
+      return
+    }
+    writeFailures = 0
     rendered = next
   }
 
@@ -214,20 +271,20 @@ export function apply(ctx: any): void {
       if (next === undefined) {
         if (selection !== undefined) {
           selection = undefined
-          render()
+          markDirty()
         }
         return
       }
       if (selection === undefined || next.provider !== selection.provider || next.model !== selection.model) {
         selection = next
-        render()
+        markDirty()
         refetchOnEnter(next)
       }
       return
     }
     sessionId = id
     selection = next
-    render()
+    markDirty()
     if (next !== undefined) refetchOnEnter(next)
   }
 
@@ -272,7 +329,7 @@ export function apply(ctx: any): void {
       }
       sessionId = undefined
       selection = undefined
-      render()
+      markDirty()
     }
 
     if (mounted.length === 1) {
@@ -286,7 +343,7 @@ export function apply(ctx: any): void {
     if (selection !== undefined) {
       sessionId = undefined
       selection = undefined
-      render()
+      markDirty()
     }
   }
 
@@ -305,23 +362,23 @@ export function apply(ctx: any): void {
       if (!response.ok) {
         failed = true
         warn('用量取数失败：HTTP ' + String(response.status))
-        render()
+        markDirty()
         return
       }
       const parsed = parseUsage(await response.json(), Date.now())
       if (parsed === undefined) {
         failed = true
         warn('用量响应形状不符，保留上一次快照')
-        render()
+        markDirty()
         return
       }
       snapshot = parsed
       failed = false
-      render()
+      markDirty()
     } catch (error) {
       failed = true
       warn('用量取数异常：' + String(error))
-      render()
+      markDirty()
     } finally {
       fetching = false
     }
@@ -334,7 +391,7 @@ export function apply(ctx: any): void {
       const parsed = parsePeakCatalog(await response.json())
       if (parsed === undefined) return
       catalog = parsed
-      render()
+      markDirty()
     } catch {
       // 保留上一份目录；没有目录时 peak 段不出现，比猜一个档位好。
     }
@@ -380,8 +437,17 @@ export function apply(ctx: any): void {
     try {
       ctx.on('tui/session-switched', onSwitch)
     } catch { /* 拦截时静默：上面的 debug 会记 accepted */ }
-    ctx.on('session/created', (session: SessionLike) => adoptFrom(session))
-    ctx.on('session/event', (session: SessionLike) => {
+    ctx.on('session/created', (session: SessionLike) => {
+      debug('event session/created id=' + String(idOf(session) ?? '?'))
+      adoptFrom(session)
+    })
+    ctx.on('session/event', (session: SessionLike, event: { readonly type?: unknown } | undefined) => {
+      const id = idOf(session)
+      const type = typeof event?.type === 'string' ? event.type : '?'
+      // 只记与底栏判断有关的：当前会话自己、以及任何会话的模型选择/首轮开始。
+      if (id !== undefined && (id === sessionId || type === 'model/selection' || type === 'turn/start')) {
+        debug('event ' + type + ' id=' + id)
+      }
       // 同一会话也要 re-adopt：切模型不一定留下 `modelSelection` 投影事件。
       adoptFrom(session)
     })
@@ -394,8 +460,26 @@ export function apply(ctx: any): void {
   }
 
   ctx.effect(() => {
+    let offStatus: (() => void) | undefined
+    try {
+      offStatus = ctx.tuiStatus?.subscribe?.(() => {
+        statusChanges += 1
+        if (statusChanges <= 10 || statusChanges % 60 === 0) debug('status store change #' + statusChanges)
+      })
+      canProbeStore = typeof offStatus === 'function'
+      debug('status subscribe ok')
+    } catch (error) {
+      debug('status subscribe unavailable: ' + String(error))
+    }
     syncSession()
     initializing = false
+    // 标脏后的落笔通道。它必须建在这里（插件自己的 activation 上下文），事件回调里
+    // 新建的定时器会继承事件源的上下文，照样被守卫拒。
+    timers.push(setInterval(() => {
+      if (stopped || !dirty) return
+      dirty = false
+      render()
+    }, FLUSH_MS))
     // 启动与 /resume 都不一定留下事件，所以对账常驻（3 秒）；稳态下只做一次 list() 与比较。
     const seedTimer = setInterval(() => { if (!stopped) syncSession() }, 3_000)
     void refreshCatalog()
@@ -411,6 +495,7 @@ export function apply(ctx: any): void {
     timers.push(setInterval(() => { if (!stopped) void refreshCatalog() }, CATALOG_MS))
     return () => {
       stopped = true
+      try { offStatus?.() } catch { /* 退订失败不影响后续释放 */ }
       clearInterval(seedTimer)
       for (const timer of timers) clearInterval(timer)
       timers.length = 0

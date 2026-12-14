@@ -273,6 +273,16 @@
 - 退役：宿主提供「当前前台会话」的查询服务（`agents` 上可现取，而不是事件）——那时本条删除，改为每次检索现取
 - 备注（2026-12-11）：**未做运行期打点验证**。类型与 client 侧派发代码都在，但没在真实 TUI 里确认过一次切换会派发。不派发时退回「只靠 `/sp` 校准」：功能仍成立，只是切到新工作区后要先执行一次命令。同日的实测：删掉 `agent/created` 监听、只留本事件时，重启后第一次 `/sp` 的候选为空（`apply` 与 `inject(['agents'])` 回调跑的时候还没有会话，首个会话也不是一次「切换」）。所以 `agent/created` 仍留着，只做冷启动填充——见 `bindCommand.ts` 的 `agentCreated`。
 
+### tui-status-field-ownership
+
+- 包：`@deepseek-harness-tui/dsh-tui`
+- 依赖面：`tuiStatus.setField` 只在**调用 activation 自己的上下文**里被接受。宿主走 `requirePluginCaller` → `assertLiveContext` 检查 `AsyncLocalStorage` 里的 activation token；会话事件派发期间栈上是**事件源**的 token，插件监听器里的写入被判 `stale activation`——不抛错，只在宿主 logger 留一行 warn 并返回空 disposer。落笔因此只能在插件上下文里做（`ctx.effect` 里创建的定时器、取数的异步续体）
+- 位置：`packages/dsh-tui-opencode-usage/src/index.ts`（`dirty` / `write` / `FLUSH_MS`；决定见 [ADR 0038](./adr/0038-footer-write-from-plugin-context.md)）
+- 起始版本：0.20.2
+- 为什么：这依赖的是宿主的实现细节，不是契约文档里的承诺。表现是"底栏要等下一次轮询才出现"，而插件自己的日志显示 `render visible=true` 已发出——同一份代码从定时器里调用就成功、从事件回调里调用就被拒，最容易误判成"投影没就绪"
+- 判据：`OPENCODE_USAGE_DEBUG=<文件>` 复现"切到新工作区"，看日志里的 `write text=… landed=true`，并比对 `~/.dsh-tui/effect-ledger.jsonl` 是否出现对应的 `status-field` 记录；两处不一致即为被拒（`landed=false`）
+- 退役：宿主文档化"任何上下文都能写"，或提供不检查 activation 上下文的写入面；那时删掉标脏与落笔定时器，直接写
+
 ### tui-status-setfield-budget
 
 - 包：`@deepseek-harness-tui/dsh-tui`
@@ -280,7 +290,7 @@
   1. **方法签名**（`status.d.ts:213`）：`setField(key: string, text: string | number | boolean | undefined, options?: TuiStatusFieldOptions, identity?: Context): () => void`。`text` 传 `undefined` 或空文本是清除，`identity` 省略记 `undeclared`，返回值是按 token 判定的 disposer（本插件不用它，清除走 effect 清理）。参数增删是 `TypeError`。
   2. **`TuiStatusFieldOptions` 的字段名**：本插件传 `slot` / `tone` / `maxCells` / `detail`；宿主另有 `minColumns` / `onClick`。这个对象是可选参数，**字段改名或写错不会报错**，宿主按默认值渲染——静默失准。
   3. **六个上限常量**（`status.js:25-35`）：`TEXT_CELLS 200` / `MAX_FIELDS 6` / `MAX_FIELDS_PER_OWNER 2` / `FIELD_CELLS_DEFAULT 16` / `FIELD_CELLS_MAX 32` / `FIELD_DETAIL_CELLS 160`。超字段数（6 或每插件 2）是**整次调用被拒**，只留一行 warn；`maxCells` 超 32 被 `Math.min` 夹到 32；文本与 `detail` 超限被截断。另外宿主在**相邻插件字段之间硬插 ` · `**（`FieldLine`，不可配置），所以本插件只用一个字段把整串拼好。
-- 位置：`packages/dsh-tui-opencode-usage/src/index.ts:98`（写字段）、`:313`（释放时清除）、`:36`（`FIELD_CELLS = 32`）、`:12`（`inject`）、`packages/dsh-attachment-cleanup/src/status.ts`（运行时 inject + 双路取值）
+- 位置：`packages/dsh-tui-opencode-usage/src/index.ts`（`write`、effect 清理、`FIELD_CELLS`、`inject`）、`packages/dsh-attachment-cleanup/src/status.ts`（运行时 inject + 双路取值）
 - 起始版本：0.20.2
 - 为什么：整个底栏只有这一个外部依赖，而它是最安静的一类——上限被拒只留一行 warn，签名一变整个 TUI 起不来
 - 判据：从装机 `dsh-tui` 读 `lib/types/dsh-adapter/status.d.ts` 的 `TuiStatusRuntime.setField` 签名与 `TuiStatusFieldOptions` 字段集；从 `lib/types/dsh-adapter/status.js:25-35` 确认 `TEXT_CELLS === 200`、`MAX_FIELDS === 6`、`MAX_FIELDS_PER_OWNER === 2`、`FIELD_CELLS_DEFAULT === 16`、`FIELD_CELLS_MAX === 32`、`FIELD_DETAIL_CELLS === 160`；复跑 `DSH_TUI_HOME=<dsh-tui> node --test test/admission.test.js`（未设 `DSH_TUI_HOME` 时整条 skip，看到 skip 不等于通过）
@@ -392,6 +402,7 @@
 - 起始版本：0.20.2
 - 为什么：这是唯一能直接说"屏幕会话变了"的信号。名字与 `tui/session-switch`（决策事件，veto-only、需授权）只差时态，容易被混为一谈——把通知当成决策来订阅会永久 pending
 - 判据：`OPENCODE_USAGE_DEBUG=<文件>` 启动后看 `switch subscription via host:` 一行。实测 0.20.2：`ctx.get('tuiPluginHost', false)` 与 `ctx.tuiPluginHost` 都是 `undefined`（`host=false`），补的 `ctx.inject(['tuiPluginHost'])` 回调也从未触发，`session-switched` 日志 0 条。结论：该服务在第三方插件上下文里不可见，`/resume` 只能靠 `session/created` 与 `session/event`
+- 备注（2026-12-14）：上一条只对一半。启动日志显示 `ctx.inject(['tuiPluginHost'])` 的回调**会执行**、也确实拿到了 host（`dsh-tui-extensions` 另打了一行 `direct subscription … denied`）。真正拦下订阅的是身份：`subscribeDecision` 走 `requireComponentIdentity`，包根没有 `dsh-plugin.json` 就报 `ComponentIdentityError: the calling activation has no verified dsh-plugin.json Component identity`。补齐 manifest（`requires.contracts` 含 `tui.dsh/v1alpha1#DecisionEvents`）后应能订阅，属未验证的后续改动；当前切会话靠 `session/created` + `session/event` + 3 秒对账，落笔延迟已由 ADR 0038 压到 ≤120ms
 - 退役：存在更正式的"当前会话"读取面后，本条与挂载账本条目一起删
 
 
