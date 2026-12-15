@@ -95,6 +95,11 @@ export interface DomainLifecycle<A extends LifecycleAgent, S> {
   bootstrap(): Promise<void>
   /** 对表里每个 agent 施加一次，并发，单个失败不影响其余。 */
   applyAll(): Promise<void>
+  /**
+   * 某个 agent 即将开始一步模型调用前的补施加：表里没有就按 `bootstrap` 建状态，
+   * 已有就再施加一次（各域的 `apply` 自行按 key 跳过）。失败只 warn，不外抛。
+   */
+  ensure(payload: unknown): Promise<void>
   /** `agent/created` 的入口，由各域自己 `ctx.on` 注册。 */
   created(payload: unknown): Promise<void>
   /** `agent/disposed` 的入口。 */
@@ -207,6 +212,24 @@ export function createAgentLifecycle<A extends LifecycleAgent, S>(
     )
   }
 
+  const ensure = async (payload: unknown): Promise<void> => {
+    let agent: A | null = null
+    try {
+      agent = options.agentOf(payload)
+    } catch (error) {
+      logger.warn(`${name}: pre-step 读取 Agent 失败：${String(error)}`)
+      return
+    }
+    if (agent === null) return
+    try {
+      const state = states.get(agent.id)
+      if (state === undefined) await land(agent, 'bootstrap')
+      else await options.apply(state, agent, 'reapply')
+    } catch (error) {
+      logger.warn(`${name}: pre-step 补施加失败（agent=${agent.id}）：${String(error)}`)
+    }
+  }
+
   const created = async (payload: unknown): Promise<void> => {
     // 这个事件的监听器会决定会话能否创建成功，所以整条路径吞掉降级。
     let agent: A | null = null
@@ -256,5 +279,5 @@ export function createAgentLifecycle<A extends LifecycleAgent, S>(
     for (const id of [...owners.keys()]) release(id)
   }
 
-  return { bootstrap, applyAll, created, disposed, releaseAll, release, stateOf, agentOfId, values }
+    return { bootstrap, applyAll, ensure, created, disposed, releaseAll, release, stateOf, agentOfId, values }
 }

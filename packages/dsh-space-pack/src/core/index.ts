@@ -68,6 +68,15 @@ export {
 } from './store.js'
 
 export {
+  SPACE_PACK_OWNER,
+  spacePackPath,
+  spacePackPathIn,
+  type SpacePackCategory,
+} from './paths.js'
+
+export { migrateLegacySpacePackHome, type HomeMigrationResult } from './home-migration.js'
+
+export {
   createResolver,
   groupIdOf,
   normalizeCwd,

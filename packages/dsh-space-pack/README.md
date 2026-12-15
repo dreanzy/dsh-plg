@@ -36,7 +36,7 @@ dsh plugin --profile <profile> add @dreanzy/dsh-space-pack
 
 ## 域开关
 
-落在 `$DSH_HOME/packs/space/settings.json`：
+落在 `$DSH_HOME/config/space-pack/space/settings.json`：
 
 ```json
 { "version": 1, "domains": { "model": true, "skill": true, "mcp": true, "plugin": true } }
@@ -59,16 +59,22 @@ dsh plugin --profile <profile> add @dreanzy/dsh-space-pack
 
 ## 落盘
 
-四域的配置**沿用合并前的路径，一个字都没改**：
+自有文件按宿主 `dshPath` 类别落在 `$DSH_HOME/<category>/space-pack/` 下：
 
 ```
-$DSH_HOME/packs/model/     packs.json  prompts.json  workspaces.json
-$DSH_HOME/packs/skill/     packs.json  groups.json   workspaces.json
-$DSH_HOME/packs/mcp/       packs.json  groups.json   workspaces.json
-$DSH_HOME/packs/plugin/    packs.json  groups.json   workspaces.json
+$DSH_HOME/config/space-pack/model/     packs.json  prompts.json  workspaces.json
+$DSH_HOME/config/space-pack/skill/     packs.json  groups.json   workspaces.json
+$DSH_HOME/config/space-pack/mcp/       packs.json  groups.json   workspaces.json  servers.json
+$DSH_HOME/config/space-pack/plugin/    packs.json  groups.json   workspaces.json
+$DSH_HOME/config/space-pack/space/     settings.json
+$DSH_HOME/cache/space-pack/plugin/     catalog.json
+$DSH_HOME/state/space-pack/mcp/        diag.json
+$DSH_HOME/state/space-pack/logs/       bind-command.log  skill-pack-diagnose.log
 ```
 
-因此从旧四包升级不需要迁移配置。
+旧路径（`$DSH_HOME/packs/` 与 `$DSH_HOME/logs/` 下的两份插件日志）在插件启动时自动复制一次：
+只补新路径缺失的文件、校验字节、绝不覆盖已有新文件，全部完成后写
+`$DSH_HOME/state/space-pack/migrations/home-v1.json`。旧文件不删，验收后可手工清理。
 
 ## 从旧四包迁移
 

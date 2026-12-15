@@ -98,7 +98,7 @@ test('托管 server 挂载失败记进自检快照，不再只落一行日志', 
   // 改前：挂载抛错只 `logger.warn` 一行，面板上「当前生效」照常显示，用户以为配好了。
   // 现在失败原因进 diag，面板据此在定义区上方摊出来。
   const home = process.env['DSH_HOME']
-  const dir = join(home, 'packs', 'mcp')
+  const dir = join(home, 'config', 'space-pack', 'mcp')
   await mkdir(dir, { recursive: true })
   const serversFile = join(dir, 'servers.json')
   const packsFile = join(dir, 'packs.json')

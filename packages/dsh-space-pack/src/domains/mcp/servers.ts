@@ -1,7 +1,7 @@
 import { mkdir, readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
-import { dshHomePath } from '@deepseek-ai/dsh-home-paths'
+import { spacePackPath } from '../../core/paths.js'
 
 /** 宿主对 `serverName` 的约束，逐字复刻：超出它的名字无法挂载。 */
 export const SERVER_NAME_PATTERN = /^[A-Za-z0-9_-]{1,32}$/u
@@ -29,10 +29,10 @@ export interface OwnedServers {
 
 export const EMPTY_OWNED: OwnedServers = { version: 1, servers: {} }
 
-/** `$DSH_HOME/packs/mcp/servers.json`。`home` 只给测试用。 */
+/** `$DSH_HOME/config/space-pack/mcp/servers.json`。`home` 只给测试用。 */
 export function serversPath(home?: string): string {
   if (home !== undefined) return join(home, 'servers.json')
-  return dshHomePath('packs', 'mcp', 'servers.json')
+  return spacePackPath('config', 'mcp', 'servers.json')
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {

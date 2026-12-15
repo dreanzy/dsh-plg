@@ -16,7 +16,7 @@ import {
 /**
  * 落盘用例。
  *
- * 三份状态都落在 `$DSH_HOME/packs/mcp/`：`packs.json`、`groups.json`、
+ * 三份状态都落在 `$DSH_HOME/config/space-pack/mcp/`：`packs.json`、`groups.json`、
  * `workspaces.json`。工作区目录下不产生任何状态文件。
  */
 
@@ -51,11 +51,11 @@ function warnedAbout(state, pattern) {
   )
 }
 
-test('三个状态文件落在 $DSH_HOME/packs/mcp/ 下', async () => {
+test('三个状态文件落在 $DSH_HOME/config/space-pack/mcp/ 下', async () => {
   const home = await freshHome()
-  assert.equal(packsPath(), join(home, 'packs', 'mcp', 'packs.json'))
-  assert.equal(groupsPath(), join(home, 'packs', 'mcp', 'groups.json'))
-  assert.equal(workspacesPath(), join(home, 'packs', 'mcp', 'workspaces.json'))
+  assert.equal(packsPath(), join(home, 'config', 'space-pack', 'mcp', 'packs.json'))
+  assert.equal(groupsPath(), join(home, 'config', 'space-pack', 'mcp', 'groups.json'))
+  assert.equal(workspacesPath(), join(home, 'config', 'space-pack', 'mcp', 'workspaces.json'))
 })
 
 test('createPack 写盘时永远保留 default，并按 id 排序', async () => {

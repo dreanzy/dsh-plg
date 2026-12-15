@@ -29,7 +29,7 @@ import { DEFAULT_PACK_ID, normalizeCwd } from '../../../lib/domains/model/pack.j
  */
 
 /** 真实 home 下的落点，只用来证明整轮测试没有创建它。 */
-const realPacksFile = join(homedir(), '.dsh', 'packs', 'model', 'packs.json')
+const realPacksFile = join(homedir(), '.dsh', 'config', 'space-pack', 'model', 'packs.json')
 const realPacksFileExisted = existsSync(realPacksFile)
 
 const ROUTE = { provider: 'deepseek', model: 'deepseek-chat' }

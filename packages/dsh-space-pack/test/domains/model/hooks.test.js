@@ -39,10 +39,10 @@ async function makeWorkspace(pack = STANDARD) {
   const root = await mkdtemp(join(tmpdir(), 'model-pack-hooks-'))
   const home = join(root, 'home')
   const cwd = join(root, 'ws')
-  await mkdir(join(home, 'packs', 'model'), { recursive: true })
+  await mkdir(join(home, 'config', 'space-pack', 'model'), { recursive: true })
   await mkdir(cwd, { recursive: true })
   await writeFile(
-    join(home, 'packs', 'model', 'packs.json'),
+    join(home, 'config', 'space-pack', 'model', 'packs.json'),
     JSON.stringify({ version: 1, packs: { default: pack } }, null, 2),
   )
   return { root, home, cwd, cleanup: () => rm(root, { recursive: true, force: true }) }

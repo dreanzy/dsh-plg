@@ -12,10 +12,9 @@
  */
 
 import { readFile } from 'node:fs/promises'
-import { join } from 'node:path'
 import { filesOf, previewText, resolveBound, transact } from '../../core/index.js'
 import { OPS } from './ops.js'
-import { dshHomePath } from '@deepseek-ai/dsh-home-paths'
+import { spacePackPathIn } from '../../core/paths.js'
 import {
   DEFAULT_PACK,
   DEFAULT_PACK_ID,
@@ -54,7 +53,7 @@ import {
 /**
  * 注入用的根覆盖。
  *
- * `home` 只在测试与显式配置时用；缺省走 `dshHomePath`（`$DSH_HOME` 或 `~/.dsh`）。
+ * `home` 只在测试与显式配置时用；缺省走 `dshPath`（`$DSH_HOME` 或 `~/.dsh`）。
  * 工作区没有独立的状态文件，所以不需要别的覆盖点。
  */
 export interface PackPathOptions {
@@ -62,24 +61,19 @@ export interface PackPathOptions {
   readonly home?: string
 }
 
-function homeJoin(home: string | undefined, ...segments: string[]): string {
-  if (home === undefined || home.trim() === '') return dshHomePath(...segments)
-  return join(home, ...segments)
-}
-
-/** `$DSH_HOME/packs/model/packs.json`：pack 名册与 `ui` 段。 */
+/** `$DSH_HOME/config/space-pack/model/packs.json`：pack 名册与 `ui` 段。 */
 export function packsPath(options: PackPathOptions = {}): string {
-  return homeJoin(options.home, 'packs', 'model', 'packs.json')
+  return spacePackPathIn(options.home, 'config', 'model', 'packs.json')
 }
 
-/** `$DSH_HOME/packs/model/prompts.json`：提示词覆盖（与 pack 正交，全局一份）。 */
+/** `$DSH_HOME/config/space-pack/model/prompts.json`：提示词覆盖（与 pack 正交，全局一份）。 */
 export function promptsPath(options: PackPathOptions = {}): string {
-  return homeJoin(options.home, 'packs', 'model', 'prompts.json')
+  return spacePackPathIn(options.home, 'config', 'model', 'prompts.json')
 }
 
-/** `$DSH_HOME/packs/model/workspaces.json`：工作区 → pack 的绑定表。 */
+/** `$DSH_HOME/config/space-pack/model/workspaces.json`：工作区 → pack 的绑定表。 */
 export function workspacesPath(options: PackPathOptions = {}): string {
-  return homeJoin(options.home, 'packs', 'model', 'workspaces.json')
+  return spacePackPathIn(options.home, 'config', 'model', 'workspaces.json')
 }
 
 /* ------------------------------------------------------------------ *
@@ -910,4 +904,3 @@ async function computeText(
   }
   return result.next === null ? await readText(path, warnings) : result.next
 }
-

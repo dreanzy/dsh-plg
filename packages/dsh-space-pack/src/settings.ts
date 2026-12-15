@@ -1,7 +1,7 @@
 /**
  * 域开关的落盘。
  *
- * 位置 `$DSH_HOME/packs/space/settings.json`：跨域状态，不属于任何一域的名册。
+ * 位置 `$DSH_HOME/config/space-pack/space/settings.json`：跨域状态，不属于任何一域的名册。
  * 作用域是全局（整个 DSH 安装），不按 profile、不按工作区——「插件是否启用」
  * 是机器级概念，按工作区会让同一进程里两个目录行为不同。
  *
@@ -11,9 +11,9 @@
 
 import { readFileSync } from 'node:fs'
 import { readFile, mkdir } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
-import { dshHomePath } from '@deepseek-ai/dsh-home-paths'
+import { dirname } from 'node:path'
 import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
+import { spacePackPathIn } from './core/paths.js'
 
 export const DOMAIN_IDS = ['model', 'skill', 'mcp', 'plugin'] as const
 
@@ -36,15 +36,13 @@ export const DEFAULT_DOMAINS: Readonly<Record<DomainId, boolean>> = {
 }
 
 export interface SettingsOptions {
-  /** 全局层根目录；只给测试用，生产路径走 `dshHomePath`。 */
+  /** 全局层根目录；只给测试用，生产路径走 `dshPath`。 */
   readonly home?: string
 }
 
-/** `$DSH_HOME/packs/space/settings.json`。 */
+/** `$DSH_HOME/config/space-pack/space/settings.json`。 */
 export function settingsPath(options: SettingsOptions = {}): string {
-  const home = options.home
-  if (home === undefined || home.trim() === '') return dshHomePath('packs', 'space', 'settings.json')
-  return join(home, 'packs', 'space', 'settings.json')
+  return spacePackPathIn(options.home, 'config', 'space', 'settings.json')
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

@@ -7,6 +7,7 @@ import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { dshHomePath } from '@deepseek-ai/dsh-home-paths'
+import { spacePackPath } from '../../core/paths.js'
 import type { Catalog, PluginContribution } from './types.js'
 
 /**
@@ -44,16 +45,16 @@ import type { Catalog, PluginContribution } from './types.js'
  */
 
 /**
- * `$DSH_HOME/packs/plugin/catalog.json`。
+ * `$DSH_HOME/cache/space-pack/plugin/catalog.json`。
  *
- * 与三份策略文件同目录，但它只是归属扫描的缓存：不参与求值，可删，删了重扫。
+ * 它只是归属扫描的缓存：不参与求值，可删，删了重扫，所以不进 config。
  */
 export function catalogPath(): string {
-  return dshHomePath('packs', 'plugin', 'catalog.json')
+  return spacePackPath('cache', 'plugin', 'catalog.json')
 }
 
 /** 扫描总预算：超时就带着已抓到的结果返回，不让装配路径无限等。 */
-const SCAN_BUDGET_MS = 5_000
+const SCAN_BUDGET_MS = 15_000
 
 /** 单文件上限。超过就不读：那是产物或打包文件，正则扫进去只会误抓与拖慢。 */
 const MAX_FILE_BYTES = 8 * 1024 * 1024
@@ -450,37 +451,65 @@ interface LibScan {
   readonly oversized: boolean
 }
 
-async function listLibJs(dir: string, depth: number, out: CandidateFile[]): Promise<LibScan> {
+interface LibListing extends LibScan {
+  readonly files: readonly CandidateFile[]
+}
+
+/**
+ * 递归列 lib 目录下的 .js。同一个目录的子树并行读目录/stat，再按文件名顺序
+ * 合并；Windows 上逐个 await stat 时扫描全部 profile 包要数秒，并行后主要由
+ * libuv 线程池并发完成。合并时仍按原顺序执行每包上限，结果与串行版一致。
+ */
+async function listLibJs(dir: string, depth: number): Promise<LibListing> {
   if (depth > MAX_LIB_DEPTH) {
     // 越过深度上限就整棵子树放弃，里面有没有 js 不再确认：那正是这条上限要省的遍历。
     // 宁可多报一次残缺（代价是一轮重扫），也不能把「只扫了一半」说成完整。
-    return { truncated: true, oversized: false }
+    return { files: [], truncated: true, oversized: false }
   }
-  if (out.length >= MAX_FILES_PER_PACKAGE) return { truncated: true, oversized: false }
   let entries
   try {
     entries = await readdir(dir, { withFileTypes: true })
   } catch {
-    return { truncated: false, oversized: false }
+    return { files: [], truncated: false, oversized: false }
   }
   entries.sort((left, right) => (left.name < right.name ? -1 : left.name > right.name ? 1 : 0))
+
+  const parts = await Promise.all(
+    entries.map(async (entry): Promise<LibListing | CandidateOutcome | null> => {
+      if (entry.isDirectory()) {
+        if (entry.name === 'node_modules' || entry.name.startsWith('.')) return null
+        return await listLibJs(join(dir, entry.name), depth + 1)
+      }
+      if (entry.isFile() && entry.name.endsWith('.js')) {
+        return await candidateFile(join(dir, entry.name))
+      }
+      return null
+    }),
+  )
+
+  const files: CandidateFile[] = []
   let truncated = false
   let oversized = false
-  for (const entry of entries) {
-    if (out.length >= MAX_FILES_PER_PACKAGE) return { truncated: true, oversized }
-    if (entry.isDirectory()) {
-      if (entry.name === 'node_modules' || entry.name.startsWith('.')) continue
-      const inner = await listLibJs(join(dir, entry.name), depth + 1, out)
-      if (inner.truncated) truncated = true
-      if (inner.oversized) oversized = true
-    } else if (entry.isFile() && entry.name.endsWith('.js')) {
-      const outcome = await candidateFile(join(dir, entry.name))
-      if (outcome.kind === 'file') out.push(outcome.file)
-      else if (outcome.kind === 'too-large') oversized = true
-      else truncated = true
+  const addFile = (file: CandidateFile): void => {
+    if (files.length >= MAX_FILES_PER_PACKAGE) {
+      truncated = true
+      return
     }
+    files.push(file)
   }
-  return { truncated, oversized }
+  for (const part of parts) {
+    if (part === null) continue
+    if ('kind' in part) {
+      if (part.kind === 'file') addFile(part.file)
+      else if (part.kind === 'too-large') oversized = true
+      else truncated = true
+      continue
+    }
+    for (const file of part.files) addFile(file)
+    if (part.truncated) truncated = true
+    if (part.oversized) oversized = true
+  }
+  return { files, truncated, oversized }
 }
 
 /** 解析包声明的入口：文件就用它，目录按 Node 的惯例取 `index.js`。 */
@@ -502,13 +531,12 @@ async function collectDirPackage(dir: string, name: string): Promise<PackageCand
   if (manifest === null) return null
   const version = typeof manifest['version'] === 'string' ? manifest['version'] : '0.0.0'
   const main = typeof manifest['main'] === 'string' && manifest['main'] !== '' ? manifest['main'] : null
-  const lib: CandidateFile[] = []
-  const scan = await listLibJs(join(dir, 'lib'), 0, lib)
+  const [scan, entry] = await Promise.all([listLibJs(join(dir, 'lib'), 0), entryFile(dir, main)])
   return {
     name,
     version,
-    entry: await entryFile(dir, main),
-    lib,
+    entry,
+    lib: scan.files,
     truncated: scan.truncated,
     oversized: scan.oversized,
   }
@@ -866,6 +894,7 @@ async function collectCandidates(deadline: number): Promise<CandidateScan> {
   }
 
   const scope = await profileDirs()
+  const dirJobs: Array<{ readonly name: string; readonly dir: string }> = []
   for (const profile of scope.dirs) {
     if (Date.now() > deadline) break
     const manifest = await readJson(join(profile, 'package.json'))
@@ -874,19 +903,24 @@ async function collectCandidates(deadline: number): Promise<CandidateScan> {
     for (const name of Object.keys(deps).sort()) {
       if (Date.now() > deadline) break
       // profile 里装的就是这次真正挂载的那一份，同名时压过 asar 里的官方包。
-      push(await collectDirPackage(join(profile, 'node_modules', ...name.split('/')), name))
+      dirJobs.push({ name, dir: join(profile, 'node_modules', ...name.split('/')) })
     }
   }
+  const profilePackages = await mapConcurrent(dirJobs, 8, async (job) => await collectDirPackage(job.dir, job.name))
+  for (const candidate of profilePackages) push(candidate)
 
   // npm 全局安装：官方包在 dsh 包自己依赖的 node_modules 下。与 asar 互斥，
   // 两边都有时按名字去重，profile 里装的那份仍然优先。
   for (const npmScope of npmOfficialScopes()) {
     const entries = await readdir(npmScope, { withFileTypes: true }).catch(() => [])
-    for (const entry of entries.sort((left, right) => (left.name < right.name ? -1 : 1))) {
-      if (Date.now() > deadline) break
-      if (!entry.isDirectory() && !entry.isSymbolicLink()) continue
-      push(await collectDirPackage(join(npmScope, entry.name), '@deepseek-ai/' + entry.name))
-    }
+    const names = entries
+      .filter((entry) => entry.isDirectory() || entry.isSymbolicLink())
+      .map((entry) => entry.name)
+      .sort((left, right) => (left < right ? -1 : left > right ? 1 : 0))
+    const officialPackages = await mapConcurrent(names, 8, async (name) =>
+      await collectDirPackage(join(npmScope, name), '@deepseek-ai/' + name),
+    )
+    for (const candidate of officialPackages) push(candidate)
   }
 
   const root = officialRoot()
@@ -1085,6 +1119,27 @@ interface ScanResult {
   readonly truncated: boolean
 }
 
+/** 按输入顺序返回结果的有界并发执行器；文件 IO 并发交给 libuv 线程池。 */
+async function mapConcurrent<T, R>(
+  items: readonly T[],
+  limit: number,
+  task: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(items.length)
+  let next = 0
+  const worker = async (): Promise<void> => {
+    for (;;) {
+      const index = next
+      next += 1
+      if (index >= items.length) return
+      results[index] = await task(items[index] as T)
+    }
+  }
+  const count = Math.min(Math.max(1, limit), items.length)
+  await Promise.all(Array.from({ length: count }, () => worker()))
+  return results
+}
+
 async function scanPackage(candidate: PackageCandidate, deadline: number): Promise<ScanResult> {
   const tools = new Set<string>()
   const names = new Set<string>()
@@ -1104,22 +1159,28 @@ async function scanPackage(candidate: PackageCandidate, deadline: number): Promi
   let dynamic = 0
 
   const files = candidate.entry === null ? candidate.lib : [candidate.entry, ...candidate.lib]
+  const uniqueFiles: CandidateFile[] = []
   for (const file of files) {
     if (seen.has(file.path)) continue
     seen.add(file.path)
+    uniqueFiles.push(file)
+  }
+  const texts = await mapConcurrent(uniqueFiles, 8, async (file): Promise<string | null> => {
     if (Date.now() > deadline) {
       complete = false
       toolsComplete = false
-      break
+      return null
     }
-    let text: string
     try {
-      text = await file.read()
+      return await file.read()
     } catch {
       complete = false
       toolsComplete = false
-      continue
+      return null
     }
+  })
+  for (const text of texts) {
+    if (text === null) continue
 
     for (const match of text.matchAll(TOOL_PATTERN)) {
       const name = match[1]
@@ -1218,8 +1279,12 @@ async function loadCatalogOnce(options?: CatalogLoadOptions): Promise<Catalog> {
   // 手写表优先级最高：直接采用，不重扫也不覆盖，`force` 也不例外。
   if (cached !== null && cached.manual) return toCatalog(cached)
 
+  // 候选枚举（读目录、stat 全部包文件）与内容扫描分开计时：前者是本机磁盘上
+  // 最贵的一段，旧实现把 5 秒预算从枚举前开始算，冷启动时枚举结束预算也已耗尽，
+  // 第一次扫描直接得到空 plugins + complete:false。枚举本身有每包上限、数量有界，
+  // 不再受内容扫描预算约束；预算只限制真正读 JS 内容这一步。
+  const scan = await collectCandidates(Number.POSITIVE_INFINITY)
   const deadline = Date.now() + SCAN_BUDGET_MS
-  const scan = await collectCandidates(deadline)
   const candidates = scan.candidates
   const key = fingerprint(candidates)
 
@@ -1244,12 +1309,16 @@ async function loadCatalogOnce(options?: CatalogLoadOptions): Promise<Catalog> {
   // 混用这两者会让任何带模板段名的包（dsh-tool-fs、dsh-mcp-client…）把缓存永久顶掉，
   // 于是每次请求都重扫、`readCachedCatalog()` 永远返回 null、面板永远停在「识别中」。
   let truncated = false
-  for (const candidate of candidates) {
-    if (Date.now() > deadline) {
+  const scannedPackages = await mapConcurrent(candidates, 6, async (candidate) => {
+    if (Date.now() > deadline) return null
+    return { candidate, scanned: await scanPackage(candidate, deadline) }
+  })
+  for (const item of scannedPackages) {
+    if (item === null) {
       truncated = true
-      break
+      continue
     }
-    const scanned = await scanPackage(candidate, deadline)
+    const { candidate, scanned } = item
     // 只有「被掐断」才让整个目录判残缺。超限产物文件被跳过时 toolsKnown 也是 false，
     // 但那是稳定事实——拿它置 truncated 会让目录永远 complete: false、每次请求都重扫。
     if (scanned.truncated) truncated = true
@@ -1283,16 +1352,26 @@ async function loadCatalogOnce(options?: CatalogLoadOptions): Promise<Catalog> {
    * **残缺也落盘**，只是带 `complete: false`。
    *
    * 以前撞预算或读不到文件就干脆不写，于是 `readCachedCatalog()` 永远返回 null：
-   * 面板停在「识别中」、hooks 侧的策略全程不生效，而每次请求又会重跑一轮 5 秒预算的
+   * 面板停在「识别中」、hooks 侧的策略全程不生效，而每次请求又会重跑一轮扫描预算的
    * 扫描。现在读侧至少有东西可用，`loadCatalog` 也不会拿 `complete: false` 短路扫描。
    */
-  try {
-    await writeCatalog(catalog)
-  } catch (error) {
-    // 写不进去（只读 home、权限、占用）只影响下次冷启动要重扫；抛出去会让调用方
-    // 丢掉这一轮刚扫到的结果。但也不能像以前那样整个吞掉：没有这条日志，
-    // 「面板一直停在识别中」就查不出是缓存根本没落盘。
-    warn('dsh-plugin-pack: 插件目录缓存没写成，下次会重扫：' + String(error))
+  // 盘上已有一份完整缓存时，残缺的新扫描结果绝不覆盖它：冷启动第一次扫描常因
+  // collectCandidates 自身耗时超过预算而得到空 plugins + complete:false；旧版会立刻
+  // 拿这份空结果盖掉好缓存，随后 hooks 读不到可用目录，已停用插件的工具在重扫完成前
+  // 全部暴露，面板也误报「没识别到任何官方插件」。保留旧完整缓存供读侧继续使用，
+  // 本次仍把残缺结果返回给 loadCompleteCatalog 让它继续重试，直到新扫描完整再替换。
+  const keepComplete = cached !== null && cached.complete !== false && catalog.complete === false
+  if (keepComplete) {
+    warn('dsh-plugin-pack: 本次重扫目录不完整，保留上一份完整缓存并继续重试')
+  } else {
+    try {
+      await writeCatalog(catalog)
+    } catch (error) {
+      // 写不进去（只读 home、权限、占用）只影响下次冷启动要重扫；抛出去会让调用方
+      // 丢掉这一轮刚扫到的结果。但也不能像以前那样整个吞掉：没有这条日志，
+      // 「面板一直停在识别中」就查不出是缓存根本没落盘。
+      warn('dsh-plugin-pack: 插件目录缓存没写成，下次会重扫：' + String(error))
+    }
   }
   if (scan.scopeUncertain) {
     warn(
@@ -1396,7 +1475,7 @@ const COMPLETE_CATALOG_RETRY_MS = 250
 /**
  * 反复 load 直到拿到完整目录；用完尝试次数仍残缺时返回 null。
  *
- * 首扫有 5 秒预算，包多时第一次常常只扫到一部分（complete: false）。缓存里的
+ * 首扫有 15 秒内容扫描预算（不计候选枚举），冷盘时第一次仍可能只扫到一部分（complete: false）。缓存里的
  * 残缺记录不会短路下一次 load，所以紧接着重扫通常就能拿到完整目录。hook 只认
  * 完整目录，调用方拿到 null 时应跳过施加，不能再拿残缺名单冒充结论。
  */

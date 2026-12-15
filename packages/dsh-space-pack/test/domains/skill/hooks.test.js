@@ -78,7 +78,7 @@ function emptyPack(name = '默认') {
 }
 
 /**
- * 建一套 `$DSH_HOME/packs/skill/` 三件套。
+ * 建一套 `$DSH_HOME/config/space-pack/skill/` 三件套。
  *
  * 旧用例写的是 `skill-manager/global.json` + `<cwd>/.dsh/skill-manager.json`；
  * 本文件按新落盘位置重写，`bind` 简写用来把当前 cwd 绑到某个 pack。
@@ -87,7 +87,7 @@ async function makeWorkspace(options = {}) {
   const home = await mkdtemp(join(tmpdir(), 'dsk-home-'))
   const cwd = await mkdtemp(join(tmpdir(), 'dsk-ws-'))
   process.env['DSH_HOME'] = home
-  const stateDir = join(home, 'packs', 'skill')
+  const stateDir = join(home, 'config', 'space-pack', 'skill')
   await mkdir(stateDir, { recursive: true })
 
   const packs = options.packs ?? { default: emptyPack() }
@@ -176,7 +176,7 @@ test('绑定只影响自己的工作区，别的 cwd 仍按 default 求值', asy
   const boundCwd = await mkdtemp(join(tmpdir(), 'dsk-ws-a-'))
   const freeCwd = await mkdtemp(join(tmpdir(), 'dsk-ws-b-'))
   process.env['DSH_HOME'] = home
-  const stateDir = join(home, 'packs', 'skill')
+  const stateDir = join(home, 'config', 'space-pack', 'skill')
   await mkdir(stateDir, { recursive: true })
   await writeFile(
     join(stateDir, 'packs.json'),
@@ -550,7 +550,7 @@ test('skill 名含逗号时计划变更不被误判成没变', async () => {
 
   // 改成关 a 和 b：join(',') 与第一轮结果相同，JSON.stringify 能区分。
   await writeFile(
-    join(process.env['DSH_HOME'], 'packs', 'skill', 'packs.json'),
+    join(process.env['DSH_HOME'], 'config', 'space-pack', 'skill', 'packs.json'),
     JSON.stringify({
       version: 1,
       ui: { showOfficialSkills: false, showChip: true, defaultTab: 'groups' },

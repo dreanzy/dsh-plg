@@ -16,7 +16,7 @@ import { MAX_NAMES, createResolver, defaultPackOf, normalizeCwd } from '../../..
 /**
  * 落盘用例。
  *
- * 三个策略文件都落在 `$DSH_HOME/packs/plugin/`：`packs.json`、`groups.json`、
+ * 三个策略文件都落在 `$DSH_HOME/config/space-pack/plugin/`：`packs.json`、`groups.json`、
  * `workspaces.json`。工作区目录下不产生任何状态文件。
  */
 
@@ -42,11 +42,11 @@ async function readJson(path) {
   return JSON.parse(await readFile(path, 'utf8'))
 }
 
-test('三个状态文件落在 $DSH_HOME/packs/plugin/ 下', async () => {
+test('三个状态文件落在 $DSH_HOME/config/space-pack/plugin/ 下', async () => {
   const home = await freshHome()
-  assert.equal(packsPath(), join(home, 'packs', 'plugin', 'packs.json'))
-  assert.equal(groupsPath(), join(home, 'packs', 'plugin', 'groups.json'))
-  assert.equal(workspacesPath(), join(home, 'packs', 'plugin', 'workspaces.json'))
+  assert.equal(packsPath(), join(home, 'config', 'space-pack', 'plugin', 'packs.json'))
+  assert.equal(groupsPath(), join(home, 'config', 'space-pack', 'plugin', 'groups.json'))
+  assert.equal(workspacesPath(), join(home, 'config', 'space-pack', 'plugin', 'workspaces.json'))
 })
 
 test('createPack 写盘时永远保留 default，并按 id 排序', async () => {

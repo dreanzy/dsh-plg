@@ -152,7 +152,7 @@ export function apply(
     ) + '\n'
 
   /**
-   * 把自检快照落到 `$DSH_HOME/packs/mcp/diag.json`。
+   * 把自检快照落到 `$DSH_HOME/state/space-pack/mcp/diag.json`。
    *
    * 为什么需要它：桌面版的 HTTP 走 `dsh-app://` 协议，命令行拿不到那些接口；
    * 排查只能靠浏览器控制台。落盘之后，出问题时有据可查，不必每次都要求用户

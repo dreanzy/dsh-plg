@@ -79,15 +79,15 @@ async function freshHome() {
 }
 
 function packsFile(home) {
-  return join(home, 'packs', 'plugin', 'packs.json')
+  return join(home, 'config', 'space-pack', 'plugin', 'packs.json')
 }
 
 function workspacesFile(home) {
-  return join(home, 'packs', 'plugin', 'workspaces.json')
+  return join(home, 'config', 'space-pack', 'plugin', 'workspaces.json')
 }
 
 function groupsFile(home) {
-  return join(home, 'packs', 'plugin', 'groups.json')
+  return join(home, 'config', 'space-pack', 'plugin', 'groups.json')
 }
 
 async function writeJson(path, value) {

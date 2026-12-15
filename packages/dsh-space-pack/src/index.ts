@@ -11,6 +11,7 @@
  */
 
 import {
+  migrateLegacySpacePackHome,
   readFetchFace,
   registerCommandTrees,
   registerRoutes,
@@ -63,6 +64,22 @@ interface DomainHandle {
 
 export function apply(ctx: unknown): void {
   const context = ctx as SpaceContext
+  // 新路径写读发生之前先把旧目录复制进来；迁移失败就拒绝半迁移启动，旧文件原样保留。
+  let migration: ReturnType<typeof migrateLegacySpacePackHome>
+  try {
+    migration = migrateLegacySpacePackHome()
+  } catch (error) {
+    context.logger.warn(`${name}: ${String(error)}`)
+    throw error
+  }
+  if (migration.status === 'migrated') {
+    if (migration.copied.length > 0) {
+      context.logger.info(`${name}: 已从旧目录迁移 ${migration.copied.length} 个文件到 dshPath 分类目录`)
+    }
+    if (migration.conflicts.length > 0) {
+      context.logger.warn(`${name}: 新路径已有不同内容，保留新文件不覆盖：${migration.conflicts.join('、')}`)
+    }
+  }
   const gate = createGate()
   for (const warning of gate.warnings()) context.logger.warn(`${name}: ${warning}`)
 

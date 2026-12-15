@@ -10,7 +10,7 @@ import { MAX_NAMES, normalizeCwd } from '../../../lib/domains/skill/policy.js'
  * 落盘用例。
  *
  * 三个状态文件：`packs.json`、`groups.json`、`workspaces.json`，
- * 都落在 `$DSH_HOME/packs/skill/`。
+ * 都落在 `$DSH_HOME/config/space-pack/skill/`。
  */
 
 async function freshHome() {
@@ -31,11 +31,11 @@ async function writeJson(path, value) {
   await writeFile(path, `${JSON.stringify(value, null, 2)}\n`)
 }
 
-test('三个状态文件落在 $DSH_HOME/packs/skill/ 下', async () => {
+test('三个状态文件落在 $DSH_HOME/config/space-pack/skill/ 下', async () => {
   const home = await freshHome()
-  assert.equal(packsPath(), join(home, 'packs', 'skill', 'packs.json'))
-  assert.equal(groupsPath(), join(home, 'packs', 'skill', 'groups.json'))
-  assert.equal(workspacesPath(), join(home, 'packs', 'skill', 'workspaces.json'))
+  assert.equal(packsPath(), join(home, 'config', 'space-pack', 'skill', 'packs.json'))
+  assert.equal(groupsPath(), join(home, 'config', 'space-pack', 'skill', 'groups.json'))
+  assert.equal(workspacesPath(), join(home, 'config', 'space-pack', 'skill', 'workspaces.json'))
 })
 
 test('createPack 写盘时永远保留 default，并按 id 排序', async () => {
@@ -298,7 +298,7 @@ test('删除分组会清掉所有 pack 里该组的开关', async () => {
 
 test('packs.json 内容坏掉时拒写，原文件字节不变', async () => {
   const home = await freshHome()
-  await mkdir(join(home, 'packs', 'skill'), { recursive: true })
+  await mkdir(join(home, 'config', 'space-pack', 'skill'), { recursive: true })
 
   // 坏 JSON：解析会得到空名册，写回去等于抹掉用户已有的全部决定。
   const broken = '{ "version": 1, "packs": '

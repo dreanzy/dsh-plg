@@ -1,5 +1,6 @@
 import { appendFileSync, mkdirSync, statSync, truncateSync } from 'node:fs'
-import { homedir } from 'node:os'
+import { dirname } from 'node:path'
+import { spacePackPath } from '../../core/paths.js'
 import { join } from 'node:path'
 import { type Inventory, type SkillSummaryLike, type SkillsFace } from './inventory.js'
 import { createReconciler, createAgentLifecycle, cwdFromAgent, type Dispose } from '../../core/index.js'
@@ -11,19 +12,15 @@ import { loadState } from './store.js'
  *
  * 宿主日志的位置随 profile 走，用户未必拿得到；面板又只能显示「关不掉」这一种结论。
  * 「落地在哪个分支提前返回」是这个包最难复现的现场，所以把原因直接追加到
- * `$DSH_HOME/logs/skill-pack-diagnose.log`：复现一次就有证据，不用再靠猜。
+ * `$DSH_HOME/state/space-pack/logs/skill-pack-diagnose.log`：复现一次就有证据，不用再靠猜。
  *
  * 只在失败分支写，正常落地一行不写。写盘失败只吞掉——诊断不能影响主流程。
  */
 function diagnose(message: string): void {
   try {
-    const home =
-      typeof process.env['DSH_HOME'] === 'string' && process.env['DSH_HOME'] !== ''
-        ? process.env['DSH_HOME']
-        : join(homedir(), '.dsh')
-    const dir = join(home, 'logs')
+    const file = spacePackPath('state', 'logs', 'skill-pack-diagnose.log')
+    const dir = dirname(file)
     mkdirSync(dir, { recursive: true })
-    const file = join(dir, 'skill-pack-diagnose.log')
     // 超过 1MB 就清空：清单持续不完整时每次 skills/change 都写一行，
     // 桌面端长期运行会累积到几十 MB，反而让「复现一次就有证据」失效。
     try {

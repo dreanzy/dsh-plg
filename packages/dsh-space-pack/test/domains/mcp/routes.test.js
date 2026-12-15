@@ -81,7 +81,7 @@ function deps(entries, afterWrite) {
 test('pack 名册按名字排，default 恒置顶', async () => {
   const home = await freshHome()
   // id 与名字故意反序：按 id 排会得到 p1/p2/p3，按名字排才是 alpha/mid/zeta。
-  await writeJson(join(home, 'packs', 'mcp', 'packs.json'), packsFile({
+  await writeJson(join(home, 'config', 'space-pack', 'mcp', 'packs.json'), packsFile({
     default: { name: '默认' },
     p1: { name: 'zeta' },
     p2: { name: 'alpha' },
@@ -95,7 +95,7 @@ test('pack 名册按名字排，default 恒置顶', async () => {
 
 test('pack 重名时按 id 兜底，顺序仍是全序', async () => {
   const home = await freshHome()
-  await writeJson(join(home, 'packs', 'mcp', 'packs.json'), packsFile({
+  await writeJson(join(home, 'config', 'space-pack', 'mcp', 'packs.json'), packsFile({
     default: { name: '默认' },
     p2: { name: '同名' },
     p1: { name: '同名' },
@@ -107,7 +107,7 @@ test('pack 重名时按 id 兜底，顺序仍是全序', async () => {
 
 test('全局视图列出 Loader 行与托管行，并给出三份策略路径', async () => {
   const home = await freshHome()
-  await writeJson(join(home, 'packs', 'mcp', 'servers.json'), {
+  await writeJson(join(home, 'config', 'space-pack', 'mcp', 'servers.json'), {
     version: 1,
     servers: { managed1: { transport: 'stdio', command: 'node', args: [], env: {}, cwd: '' } },
   })
@@ -119,7 +119,7 @@ test('全局视图列出 Loader 行与托管行，并给出三份策略路径', 
   const managed = view.value.rows.find((row) => row.serverName === 'managed1')
   assert.equal(managed.owned, true)
   assert.equal(managed.source, 'managed')
-  assert.match(view.value.paths.packs, /packs[\\/]mcp[\\/]packs\.json$/u)
+  assert.match(view.value.paths.packs, /config[\\/]space-pack[\\/]mcp[\\/]packs\.json$/u)
   assert.match(view.value.paths.groups, /groups\.json$/u)
   assert.match(view.value.paths.workspaces, /workspaces\.json$/u)
   assert.match(view.value.paths.servers, /servers\.json$/u)
@@ -164,13 +164,13 @@ test('工作区视图按该会话绑定的 pack 求值', async () => {
   const home = await freshHome()
   const cwd = await mkdtemp(join(tmpdir(), 'dmp-ws-'))
   await writeJson(
-    join(home, 'packs', 'mcp', 'packs.json'),
+    join(home, 'config', 'space-pack', 'mcp', 'packs.json'),
     packsFile({
       default: { name: 'default', rows: { 'global:a': { mode: 'lazy' } } },
       p1: { name: '工作', rows: { 'global:a': { enabled: false } } },
     }),
   )
-  await writeJson(join(home, 'packs', 'mcp', 'workspaces.json'), workspacesFile({ [normalizeCwd(cwd)]: 'p1' }))
+  await writeJson(join(home, 'config', 'space-pack', 'mcp', 'workspaces.json'), workspacesFile({ [normalizeCwd(cwd)]: 'p1' }))
   const agent = { id: 's1', session: { header: { cwd } } }
   const agents = { list: () => [agent], get: (id) => (id === 's1' ? agent : undefined) }
   const entries = [mcpEntry('a')]
@@ -198,7 +198,7 @@ test('悬空绑定按 default 求值并原样报出绑定 id', async () => {
   await freshHome()
   const cwd = await mkdtemp(join(tmpdir(), 'dmp-ws-'))
   await writeJson(
-    join(process.env['DSH_HOME'], 'packs', 'mcp', 'workspaces.json'),
+    join(process.env['DSH_HOME'], 'config', 'space-pack', 'mcp', 'workspaces.json'),
     workspacesFile({ [normalizeCwd(cwd)]: 'p1-gone' }),
   )
   const agent = { id: 's1', session: { header: { cwd } } }
@@ -216,14 +216,14 @@ test('行视图的三种来源：pack 记录、default 记录、跟随到内置�
   const home = await freshHome()
   const cwd = await mkdtemp(join(tmpdir(), 'dmp-ws-'))
   await writeJson(
-    join(home, 'packs', 'mcp', 'packs.json'),
+    join(home, 'config', 'space-pack', 'mcp', 'packs.json'),
     packsFile({
       default: { name: 'default', rows: { 'global:b': { enabled: false }, 'global:c': { mode: 'lazy' } } },
       p1: { name: '工作', rows: { 'global:a': { enabled: false } } },
     }),
   )
-  await writeJson(join(home, 'packs', 'mcp', 'groups.json'), { version: 1, groups: [], assignments: {} })
-  await writeJson(join(home, 'packs', 'mcp', 'workspaces.json'), workspacesFile({ [normalizeCwd(cwd)]: 'p1' }))
+  await writeJson(join(home, 'config', 'space-pack', 'mcp', 'groups.json'), { version: 1, groups: [], assignments: {} })
+  await writeJson(join(home, 'config', 'space-pack', 'mcp', 'workspaces.json'), workspacesFile({ [normalizeCwd(cwd)]: 'p1' }))
   const agent = { id: 's1', session: { header: { cwd } } }
   const agents = { list: () => [agent], get: (id) => (id === 's1' ? agent : undefined) }
   const entries = [mcpEntry('a'), mcpEntry('b'), mcpEntry('c')]
@@ -261,13 +261,13 @@ test('悬空分组在视图里按未分组处理', async () => {
   const cwd = await mkdtemp(join(tmpdir(), 'dmp-ws-'))
   // 组已被删，但 pack 里留着它的旧开关、assignments 里留着旧引用：
   // 两处都是悬空数据，求值必须当未分组，不能被遗留开关关掉。
-  await writeJson(join(home, 'packs', 'mcp', 'packs.json'), packsFile({ default: { name: 'default', groups: { 'g-gone': false } } }))
-  await writeJson(join(home, 'packs', 'mcp', 'groups.json'), {
+  await writeJson(join(home, 'config', 'space-pack', 'mcp', 'packs.json'), packsFile({ default: { name: 'default', groups: { 'g-gone': false } } }))
+  await writeJson(join(home, 'config', 'space-pack', 'mcp', 'groups.json'), {
     version: 1,
     groups: [],
     assignments: { 'global:a': 'g-gone' },
   })
-  await writeJson(join(home, 'packs', 'mcp', 'workspaces.json'), workspacesFile({ [normalizeCwd(cwd)]: 'p1' }))
+  await writeJson(join(home, 'config', 'space-pack', 'mcp', 'workspaces.json'), workspacesFile({ [normalizeCwd(cwd)]: 'p1' }))
   const agent = { id: 's1', session: { header: { cwd } } }
   const agents = { list: () => [agent], get: (id) => (id === 's1' ? agent : undefined) }
   const entries = [mcpEntry('a')]
@@ -301,7 +301,7 @@ test('apply 写入后视图立即反映新值，且落在 packs.json', async () 
   assert.equal(writes, 1)
   assert.equal(first.value.rows[0].open, false)
 
-  const onDisk = await readJson(join(home, 'packs', 'mcp', 'packs.json'))
+  const onDisk = await readJson(join(home, 'config', 'space-pack', 'mcp', 'packs.json'))
   assert.deepEqual(onDisk.packs.default.rows['global:a'], { enabled: false })
 
   const second = await handleApply(
@@ -328,7 +328,7 @@ test('packRow 的 null 表示回到跟随，与写 false 是两件事', async ()
   )
   assert.equal(cleared.ok, true)
   assert.equal(cleared.value.rows[0].open, true)
-  const onDisk = await readJson(join(home, 'packs', 'mcp', 'packs.json'))
+  const onDisk = await readJson(join(home, 'config', 'space-pack', 'mcp', 'packs.json'))
   // 没有行就整个 rows 段都不写，不留空对象。
   assert.equal(onDisk.packs.default.rows, undefined)
 })
@@ -356,7 +356,7 @@ test('组级只影响 enabled，不影响 mode', async () => {
   assert.equal(row.decidedVia, 'group')
   assert.equal(row.mode, 'eager')
   assert.equal(row.groupId, 'g1')
-  assert.deepEqual((await readJson(join(home, 'packs', 'mcp', 'packs.json'))).packs.default.groups, { g1: false })
+  assert.deepEqual((await readJson(join(home, 'config', 'space-pack', 'mcp', 'packs.json'))).packs.default.groups, { g1: false })
 })
 
 test('bind 不依赖 sessionId，写入后可读回该工作区的绑定', async () => {
@@ -372,7 +372,7 @@ test('bind 不依赖 sessionId，写入后可读回该工作区的绑定', async
     d,
   )
   assert.equal(bound.ok, true)
-  const onDisk = await readJson(join(home, 'packs', 'mcp', 'workspaces.json'))
+  const onDisk = await readJson(join(home, 'config', 'space-pack', 'mcp', 'workspaces.json'))
   assert.deepEqual(onDisk.bindings, { [normalizeCwd(cwd)]: 'p1' })
 })
 
@@ -386,7 +386,7 @@ test('apply 遇到未知会话时报错且不落盘', async () => {
   )
   assert.equal(result.ok, false)
   assert.equal(result.error.code, 'unknown-session')
-  const exists = await readFile(join(home, 'packs', 'mcp', 'packs.json'), 'utf8').then(
+  const exists = await readFile(join(home, 'config', 'space-pack', 'mcp', 'packs.json'), 'utf8').then(
     () => true,
     () => false,
   )
@@ -409,7 +409,7 @@ test('坏命令整批拒绝，一条都不写', async () => {
   )
   assert.equal(result.ok, false)
   assert.equal(result.error.code, 'bad-request')
-  const exists = await readFile(join(home, 'packs', 'mcp', 'packs.json'), 'utf8').then(
+  const exists = await readFile(join(home, 'config', 'space-pack', 'mcp', 'packs.json'), 'utf8').then(
     () => true,
     () => false,
   )
@@ -463,14 +463,14 @@ test('托管定义可增可删，删除后各 pack 里的行键一并清掉', as
     { commands: [{ op: 'packRow', packId: 'default', rowKey: 'own:s1', patch: { enabled: false } }] },
     d,
   )
-  const before = await readJson(join(home, 'packs', 'mcp', 'packs.json'))
+  const before = await readJson(join(home, 'config', 'space-pack', 'mcp', 'packs.json'))
   assert.deepEqual(before.packs.default.rows['own:s1'], { enabled: false })
 
   const removed = await handleServers(fakeCtx(entries), { op: 'remove', name: 's1' }, {})
   assert.equal(removed.ok, true)
   assert.equal(Object.keys(removed.value.servers).includes('s1'), false)
 
-  const after = await readJson(join(home, 'packs', 'mcp', 'packs.json'))
+  const after = await readJson(join(home, 'config', 'space-pack', 'mcp', 'packs.json'))
   assert.equal(after.packs.default?.rows?.['own:s1'], undefined)
 })
 
@@ -573,7 +573,7 @@ test('apply 带 dryRun 时返回试算视图、不落盘、也不触发写入后
   assert.deepEqual(result.value.packs[0].rows['global:a'], { enabled: false })
   assert.equal(afterWrite, 0)
   assert.equal(
-    await readFile(join(home, 'packs', 'mcp', 'packs.json'), 'utf8').then(
+    await readFile(join(home, 'config', 'space-pack', 'mcp', 'packs.json'), 'utf8').then(
       () => true,
       () => false,
     ),
@@ -607,7 +607,7 @@ test('原型链上的 op 被当成未知操作，不是 internal', () => {
 test('残留键：策略里有、Loader 里没有的行键列出来', async () => {
   const home = await freshHome()
   await writeJson(
-    join(home, 'packs', 'mcp', 'packs.json'),
+    join(home, 'config', 'space-pack', 'mcp', 'packs.json'),
     packsFile({
       default: { name: '默认', rows: { 'own:ghost': { enabled: false }, 'own:a': { enabled: true } } },
       p1: { name: 'code', rows: { 'own:ghost': { enabled: true } } },
@@ -629,10 +629,10 @@ test('残留键：策略里有、Loader 里没有的行键列出来', async () =
 test('残留键：组级键按组注册表判定', async () => {
   const home = await freshHome()
   await writeJson(
-    join(home, 'packs', 'mcp', 'packs.json'),
+    join(home, 'config', 'space-pack', 'mcp', 'packs.json'),
     packsFile({ default: { name: '默认', groups: { 'g-gone': false } } }),
   )
-  await writeJson(join(home, 'packs', 'mcp', 'groups.json'), {
+  await writeJson(join(home, 'config', 'space-pack', 'mcp', 'groups.json'), {
     version: 1,
     groups: [{ id: 'g1', name: '官方' }],
     assignments: {},
@@ -647,7 +647,7 @@ test('残留键：组级键按组注册表判定', async () => {
 test('清理残留键：整条行键条目消失，其余行不受影响', async () => {
   const home = await freshHome()
   await writeJson(
-    join(home, 'packs', 'mcp', 'packs.json'),
+    join(home, 'config', 'space-pack', 'mcp', 'packs.json'),
     packsFile({
       default: {
         name: '默认',
@@ -664,7 +664,7 @@ test('清理残留键：整条行键条目消失，其余行不受影响', async
   const applied = await handleApply(fakeCtx(entries), { commands }, deps(entries))
   assert.equal(applied.ok, true)
 
-  const book = await readJson(join(home, 'packs', 'mcp', 'packs.json'))
+  const book = await readJson(join(home, 'config', 'space-pack', 'mcp', 'packs.json'))
   // 整条行键条目消失：不是只删 enabled 一个字段。
   assert.equal(Object.hasOwn(book.packs.default.rows ?? {}, 'own:ghost'), false)
   assert.equal(book.packs.default.rows['global:a'].enabled, true)
@@ -674,7 +674,7 @@ test('清理残留键：整条行键条目消失，其余行不受影响', async
 test('非默认 pack 里的残留键也能清掉：null 补丁不被全局属性的拦截挡下', async () => {
   const home = await freshHome()
   await writeJson(
-    join(home, 'packs', 'mcp', 'packs.json'),
+    join(home, 'config', 'space-pack', 'mcp', 'packs.json'),
     packsFile({
       default: { name: '默认' },
       p1: { name: '工作', rows: { 'own:ghost': { enabled: false, mode: 'lazy' } } },
@@ -690,7 +690,7 @@ test('非默认 pack 里的残留键也能清掉：null 补丁不被全局属性
   const applied = await handleApply(fakeCtx(entries), { commands }, deps(entries))
   assert.equal(applied.ok, true)
 
-  const book = await readJson(join(home, 'packs', 'mcp', 'packs.json'))
+  const book = await readJson(join(home, 'config', 'space-pack', 'mcp', 'packs.json'))
   assert.equal(Object.hasOwn(book.packs.p1.rows ?? {}, 'own:ghost'), false)
   assert.deepEqual(applied.value.stale, [], '清完不该再有残留键')
 })

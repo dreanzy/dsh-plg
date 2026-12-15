@@ -67,24 +67,33 @@ export function apply(
   // 重载后补一次施加：已有会话不会再收到 agent/created，不补的话它们会一直
   // 没有限制，直到用户重开会话。失败只降级，不影响插件加载。
   //
-  // 两个条件都要等：
-  // - **`agents` 就绪**：`apply` 那一刻它常常还没注册，直接 `get` 拿到 undefined，
-  //   bootstrap 随即空跑（见 docs/dsh-api-watch.md 的 `agents-service-not-ready-at-apply`）。
-  // - **预热完成**：`applyOne` 在 `feed.read()` 返回 null 时直接返回，而冷启动那一刻
-  //   缓存还没写出来。两者并行时 bootstrap 必然空跑，且预热完成后没有任何东西再触发它
-  //   ——已有会话会一直按「全开」运行，直到用户改策略或新开会话。
+  // `agents` 就绪后，先用盘上已有的完整缓存施加一次；不能等 `warmup` 把几百个包
+  // 重新扫完。实测冷启动重扫要几十秒到几分钟，这期间会话已经会发请求，等重扫
+  // 结束才 bootstrap 会让已停用插件的工具先注入一轮（PTC 根尤其明显）。缓存缺失
+  // 或残缺时这一步什么都不改，仍由 `warmup` 完成后的第二次 bootstrap 接手。
+  const bootstrap = (): Promise<void> =>
+    hooks.bootstrap().catch((error: unknown) => {
+      context.logger.warn(name + ': 重载后补施加失败：' + String(error))
+    })
   context.inject(['agents'], () => {
-    void warmup
-      .then((catalog) => {
-        if (catalog === null) {
-          context.logger.warn(name + ': 插件目录多次重扫仍不完整，跳过重载补施加；目录完整后由路由重算')
-          return
-        }
-        return hooks.bootstrap()
-      })
-      .catch((error: unknown) => {
-        context.logger.warn(name + ': 重载后补施加失败：' + String(error))
-      })
+    let cached: ReturnType<CatalogFeed['read']> = null
+    try {
+      cached = catalog.read()
+    } catch (error) {
+      context.logger.warn(name + ': 读取插件目录缓存失败，等预热完成后再施加：' + String(error))
+    }
+    const cachedKey = cached !== null && cached.complete !== false ? cached.key : null
+    if (cachedKey !== null) void bootstrap()
+
+    void warmup.then((loaded) => {
+      if (loaded === null) {
+        context.logger.warn(name + ': 插件目录多次重扫仍不完整，跳过重载补施加；目录完整后由路由重算')
+        return
+      }
+      // 预热验证了指纹没变：盘上缓存就是最终结论，早先那次已经施加过，不再 release 后重加一遍。
+      if (cachedKey !== null && loaded.key === cachedKey) return
+      return bootstrap()
+    })
   })
 
   // 命令入口：一条 `/sp` 汇聚四域，这里只交出本域的读写面。

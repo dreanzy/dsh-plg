@@ -626,10 +626,32 @@ export function installHooks(ctx: PluginContext, options?: HooksOptions): HooksH
     toolsTimer.unref?.()
   }
 
+  /**
+   * 进入下一步前的补施加。宿主在 pre-step 之前已经用 `ToolStep.capture` 固定本步的
+   * 工具声明，所以这里追不回当前步的工具；它只兜后续步骤与提示词装配。首轮不泄漏
+   * 靠完整缓存上的早 bootstrap 与 `agent/created`，缓存残缺时由 catalog 的重扫补齐。
+   * `ensure` 不会抛错，且一定调用 `next()`。
+   */
+  const onPreStep = async (payload: unknown, next: () => Promise<unknown>): Promise<unknown> => {
+    try {
+      const raw = asRecord(payload)?.['agent']
+      if (raw !== undefined) await lifecycle.ensure({ agent: raw })
+    } catch (error) {
+      capabilities.warnOnce('pre-step', 'pre-step 补施加失败，本轮不改变限制：' + String(error))
+    }
+    return await next()
+  }
+
   const offCreated = ctx.on('agent/created', lifecycle.created)
   // 事件名必须带斜杠，与宿主 emit 的字符串逐字一致；写成点号不会报错，也永远不会被调用。
   const offDisposed = ctx.on('agent/disposed', lifecycle.disposed)
   const offToolsChange = ctx.on('tools/change', onToolsChange)
+  let offPreStep: (() => void) | null = null
+  try {
+    offPreStep = ctx.on('agent/pre-step', onPreStep)
+  } catch {
+    capabilities.warnOnce('no-pre-step', '宿主没有 agent/pre-step，恢复会话只能靠 bootstrap 补施加')
+  }
   let offAssemble: (() => void) | null = null
   try {
     offAssemble = ctx.on('system-prompt/assemble', onAssemble)
@@ -644,7 +666,7 @@ export function installHooks(ctx: PluginContext, options?: HooksOptions): HooksH
       toolsTimer = null
     }
     reapplyAgain = false
-    for (const off of [offCreated, offDisposed, offToolsChange, offAssemble]) {
+    for (const off of [offCreated, offDisposed, offToolsChange, offPreStep, offAssemble]) {
       if (off === null) continue
       try {
         off()

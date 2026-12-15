@@ -397,6 +397,28 @@ test('complete: false 的缓存不短路扫描：残缺不会被固化', async (
   assert.equal(second.plugins.length, first.plugins.length)
 })
 
+test('已有完整缓存时，残缺重扫不覆盖旧缓存，读侧仍拿到完整目录', async () => {
+  const home = await freshHome('keep-complete')
+  const profile = await standardProfile(home)
+  const first = await defaultCatalogFeed.load()
+  assert.equal(first.complete, true)
+  const before = await readFile(catalogPath(), 'utf8')
+
+  // 让 @fake/alpha 超过每包文件上限：新指纹触发重扫，结果必然残缺。
+  const overflow = join(profile, 'node_modules', '@fake', 'alpha', 'lib', 'overflow')
+  await mkdir(overflow, { recursive: true })
+  await Promise.all(
+    Array.from({ length: 513 }, (_, index) => writeFile(join(overflow, `f${index}.js`), '// x\n')),
+  )
+
+  const second = await defaultCatalogFeed.load()
+  assert.equal(second.complete, false, '本次扫描结果仍是残缺，交给调用方重试')
+  assert.equal(await readFile(catalogPath(), 'utf8'), before, '盘上的完整缓存不能被空结果盖掉')
+  const cached = defaultCatalogFeed.read()
+  assert.equal(cached?.complete, true)
+  assert.equal(cached?.plugins.length, first.plugins.length)
+})
+
 test('单包文件数超过上限时该包不完整：落盘 complete=false', async () => {
   const home = await freshHome('cap-files')
   const files = {}
@@ -482,10 +504,10 @@ test('指纹对同一批候选稳定', () => {
   assert.equal(fingerprint([candidateOf()]), fingerprint([candidateOf()]))
 })
 
-test('归属缓存在 $DSH_HOME/packs/plugin/ 下，与三份策略文件同目录', async () => {
+test('归属缓存在 $DSH_HOME/cache/space-pack/plugin/ 下，不进策略配置目录', async () => {
   const home = await mkdtemp(join(tmpdir(), 'dpp-catalog-path-'))
   process.env['DSH_HOME'] = home
-  assert.equal(catalogPath(), join(home, 'packs', 'plugin', 'catalog.json'))
+  assert.equal(catalogPath(), join(home, 'cache', 'space-pack', 'plugin', 'catalog.json'))
 })
 
 test('结构认不出的注册形态：名字进 names，不进 tools', async () => {

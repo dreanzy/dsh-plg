@@ -65,16 +65,16 @@ function depsWith(skills, overrides = {}) {
 async function freshHome() {
   const home = await mkdtemp(join(tmpdir(), 'dsk-routes-'))
   process.env['DSH_HOME'] = home
-  await mkdir(join(home, 'packs', 'skill'), { recursive: true })
+  await mkdir(join(home, 'config', 'space-pack', 'skill'), { recursive: true })
   return home
 }
 
 function packsFile(home) {
-  return join(home, 'packs', 'skill', 'packs.json')
+  return join(home, 'config', 'space-pack', 'skill', 'packs.json')
 }
 
 function workspacesFile(home) {
-  return join(home, 'packs', 'skill', 'workspaces.json')
+  return join(home, 'config', 'space-pack', 'skill', 'workspaces.json')
 }
 
 async function writePacks(home, packs, ui = {}) {
@@ -559,7 +559,7 @@ test('残留键：组级键按组注册表判定，不按 skill 名册', async (
     default: { name: 'default', items: {}, groups: { g9: false } },
   })
   await writeFile(
-    join(home, 'packs', 'skill', 'groups.json'),
+    join(home, 'config', 'space-pack', 'skill', 'groups.json'),
     JSON.stringify({ version: 1, groups: [{ id: 'g1', name: '官方' }], assignments: {} }, null, 2),
   )
   const view = await handleGlobal(fakeCtx(fakeSkills()), depsWith(fakeSkills()))
@@ -572,7 +572,7 @@ test('残留键：分组归属的键按 skill 名册判定', async () => {
   const home = await freshHome()
   await writePacks(home, { default: { name: 'default', items: {} } })
   await writeFile(
-    join(home, 'packs', 'skill', 'groups.json'),
+    join(home, 'config', 'space-pack', 'skill', 'groups.json'),
     JSON.stringify(
       { version: 1, groups: [{ id: 'g1', name: '官方' }], assignments: { 'ghost-skill': 'g1', alpha: 'g1' } },
       null,

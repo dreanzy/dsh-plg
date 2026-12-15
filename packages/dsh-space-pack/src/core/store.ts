@@ -1,18 +1,18 @@
 import { mkdir, readFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
-import { dshHomePath } from '@deepseek-ai/dsh-home-paths'
+import { spacePackPath } from './paths.js'
 
 /**
  * 一份插件的三份状态文件。
  *
- * 路径一律走 `dshHomePath`，不自己拼 `$DSH_HOME` 前缀：宿主允许用环境变量或显式配置
+ * 路径一律走 `spacePackPath`，不自己拼 `$DSH_HOME` 前缀：宿主允许用环境变量或显式配置
  * 改根目录，自己拼会绕开它。包名只在这里出现一次，避免四个包里各拼一次、拼错一个字母
  * 就把状态落到别人的目录。
  */
 export interface StorePaths {
   readonly id: string
-  /** 任意状态文件：`<DSH_HOME>/packs/<id>/<name>`。 */
+  /** 任意策略文件：`<DSH_HOME>/config/space-pack/<id>/<name>`。 */
   file(name: string): string
   packs(): string
   groups(): string
@@ -20,7 +20,7 @@ export interface StorePaths {
 }
 
 export function storePaths(id: string): StorePaths {
-  const file = (name: string): string => dshHomePath('packs', id, name)
+  const file = (name: string): string => spacePackPath('config', id, name)
   return {
     id,
     file,

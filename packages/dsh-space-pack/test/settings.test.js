@@ -18,9 +18,9 @@ async function tempRoot() {
   return await mkdtemp(join(tmpdir(), 'space-settings-'))
 }
 
-test('路径落在 $DSH_HOME/packs/space/settings.json', async () => {
+test('路径落在 $DSH_HOME/config/space-pack/space/settings.json', async () => {
   const home = await tempRoot()
-  assert.equal(settingsPath({ home }), join(home, 'packs', 'space', 'settings.json'))
+  assert.equal(settingsPath({ home }), join(home, 'config', 'space-pack', 'space', 'settings.json'))
 })
 
 test('文件缺席时全开，且不产生 warning', async () => {

@@ -10,8 +10,8 @@
 
 import { appendFileSync, mkdirSync, statSync, truncateSync } from 'node:fs'
 import { dirname } from 'node:path'
-import { dshHomePath } from '@deepseek-ai/dsh-home-paths'
 import { cwdFromAgent } from './cwd.js'
+import { spacePackPath } from './paths.js'
 
 /** 四个域的稳定 id，同时是命令的子命令名。 */
 export type BindDomainId = 'mcp' | 'skill' | 'model' | 'plugin'
@@ -20,12 +20,12 @@ export type BindDomainId = 'mcp' | 'skill' | 'model' | 'plugin'
  * 命令面诊断。
  *
  * TUI 的界面不显示插件命令的中间状态：handler 挂起时用户只看到「敲了没反应」，
- * 排查时无从下手。这里把每一步追加到 `$DSH_HOME/logs/bind-command.log`——复现一次
+ * 排查时无从下手。这里把每一步追加到 `$DSH_HOME/state/space-pack/logs/bind-command.log`——复现一次
  * 就有现场，不用让用户凭感觉描述。只在用户显式执行命令时写，不是热路径。
  */
 function diagnose(message: string): void {
   try {
-    const file = dshHomePath('logs', 'bind-command.log')
+    const file = spacePackPath('state', 'logs', 'bind-command.log')
     mkdirSync(dirname(file), { recursive: true })
     try {
       if (statSync(file).size > 1_000_000) truncateSync(file, 0)

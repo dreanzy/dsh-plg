@@ -1,5 +1,6 @@
 import { OPS, filesOf, type BindingsDraft, type GroupsDraft, type PacksDraft } from './ops.js'
 import { previewText, readText, resolveBound, storePaths, transact } from '../../core/index.js'
+import { spacePackPath } from '../../core/paths.js'
 import {
   normalizeCwd,
   parseBindings,
@@ -43,7 +44,7 @@ export function workspacesPath(): string {
 
 /** 运行期自检快照。不是策略，只是排查用的证据。 */
 export function diagPath(): string {
-  return PATHS.file('diag.json')
+  return spacePackPath('state', 'mcp', 'diag.json')
 }
 
 

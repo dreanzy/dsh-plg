@@ -34,9 +34,9 @@ const sandboxHome = await mkdtemp(join(tmpdir(), 'model-pack-home-'))
 process.env.DSH_HOME = sandboxHome
 
 /** 真实 home 下的落点，只用来证明整轮测试没有创建它们。 */
-const realPacksFile = join(homedir(), '.dsh', 'packs', 'model', 'packs.json')
+const realPacksFile = join(homedir(), '.dsh', 'config', 'space-pack', 'model', 'packs.json')
 const realPacksFileExisted = existsSync(realPacksFile)
-const realPromptsFile = join(homedir(), '.dsh', 'packs', 'model', 'prompts.json')
+const realPromptsFile = join(homedir(), '.dsh', 'config', 'space-pack', 'model', 'prompts.json')
 const realPromptsFileExisted = existsSync(realPromptsFile)
 
 const ROUTE = { provider: 'deepseek', model: 'deepseek-chat' }
@@ -861,11 +861,11 @@ test('路径：默认落在 DSH home 下，注入时落在注入根下', async (
   const previous = process.env.DSH_HOME
   process.env.DSH_HOME = sandboxHome
   try {
-    assert.equal(packsPath(), join(sandboxHome, 'packs', 'model', 'packs.json'))
-    assert.equal(packsPath({ home }), join(home, 'packs', 'model', 'packs.json'))
-    assert.equal(promptsPath(), join(sandboxHome, 'packs', 'model', 'prompts.json'))
-    assert.equal(promptsPath({ home }), join(home, 'packs', 'model', 'prompts.json'))
-    assert.equal(workspacesPath(), join(sandboxHome, 'packs', 'model', 'workspaces.json'))
+    assert.equal(packsPath(), join(sandboxHome, 'config', 'space-pack', 'model', 'packs.json'))
+    assert.equal(packsPath({ home }), join(home, 'config', 'space-pack', 'model', 'packs.json'))
+    assert.equal(promptsPath(), join(sandboxHome, 'config', 'space-pack', 'model', 'prompts.json'))
+    assert.equal(promptsPath({ home }), join(home, 'config', 'space-pack', 'model', 'prompts.json'))
+    assert.equal(workspacesPath(), join(sandboxHome, 'config', 'space-pack', 'model', 'workspaces.json'))
   } finally {
     if (previous === undefined) delete process.env.DSH_HOME
     else process.env.DSH_HOME = previous
