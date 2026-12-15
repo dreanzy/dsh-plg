@@ -30,7 +30,7 @@ The five canonical triage roles use their default label strings unchanged: `need
 浏览器侧的 `client.js` 在 web boot 阶段加载。**它的任何异常都会把该 entry 判成 failed，进而让整个桌面端启动失败**——不是"面板不出来"，是 DSH 起不来。所以：
 
 1. `apply` 必须整体包 `try/catch`，失败只 `console.error`，绝不外抛。
-2. **服务是否在 `ctx` 上，由 `inject` 决定，不由环境决定**。没在 `inject` 里声明的服务，`ctx.remote` 这类属性访问得到 `undefined`；而 `ctx.get(name)` 对取不到的**已声明**服务会**抛错**，不是返回 `undefined`。两条一起看：想用某个服务就必须 `inject` 声明它，并且探测处包 `try/catch`。把 "避免硬依赖" 做成"从 inject 去掉"，只会让功能静默失效（模型目录读不到 → 所有下拉为空 → 看着像"不能编辑"）。
+2. **服务是否在 `ctx` 上，由 `inject` 决定，不由环境决定**。没在 `inject` 里声明的服务，`ctx.remote` 这类属性访问得到 `undefined`；已声明但服务未就绪时，`ctx.<name>` 属性访问会抛错。`ctx.get(name, strict=true)` 不要求 `inject`，服务未提供或提供 fiber 非 ACTIVE 时返回 `undefined`，不抛错。两条一起看：想用某个服务就必须 `inject` 声明它，并且探测处包 `try/catch`。把 "避免硬依赖" 做成"从 inject 去掉"，只会让功能静默失效（模型目录读不到 → 所有下拉为空 → 看着像"不能编辑"）。
 3. 这一步不能只靠 `node --check` 或假 ctx 冒烟——假 ctx 返回 undefined 会掩盖真实行为。冒烟时把 `get` 写成抛错版，才测得到降级路径。
 4. 组件必须以稳定标识符注册（`const Card = (props) => ...`），不要传内联箭头函数：每次渲染都是新类型，React 会整棵卸载重挂，输入框逐字失焦。
 
