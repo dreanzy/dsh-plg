@@ -419,6 +419,61 @@ const SERVER = [
     from: '      if (epoch !== cacheEpoch) return',
     to: '      if (epoch !== cacheEpoch) void epoch',
   },
+  {
+    // 2026-12-15 真出过：冷启动首扫残缺（complete:false）时 hook 照残目录算掩码，
+    // 停用组的工具（真实 dsh-blender-plugin 的 blender_rt_*）随恢复会话漏出。
+    name: '插件目录残缺时照旧施加限制',
+    file: 'packages/dsh-space-pack/src/domains/plugin/hooks.ts',
+    from: "      capabilities.warnOnce('catalog-incomplete', '插件目录尚未完整，本轮不改变限制')\n      return",
+    to: "      capabilities.warnOnce('catalog-incomplete', '插件目录尚未完整，本轮不改变限制')\n      void 0",
+  },
+  {
+    // 2026-12-15 真出过：PTC 根的 getAll(agent) 只有 run_code，按可见清单过滤后
+    // deny 恒空，停用 dsh-tool-jobs 后 run_code 程序里 job_* 仍可调。
+    name: '插件域 PTC 根下仍按 agent 可见清单过滤',
+    file: 'packages/dsh-space-pack/src/domains/plugin/hooks.ts',
+    from: '      if (!ptcRoot && !known.has(name)) continue',
+    to: '      if (!known.has(name)) continue',
+  },
+  {
+    // 2026-12-15 同轮：插件在会话创建之后才注册工具时，没有 tools/change 重算就
+    // 一直漏遮到下一次保存策略或重开会话。
+    name: '插件域不监听 tools/change（晚注册工具不补遮）',
+    file: 'packages/dsh-space-pack/src/domains/plugin/hooks.ts',
+    from: "  const offToolsChange = ctx.on('tools/change', onToolsChange)",
+    to: '  const offToolsChange = () => {}',
+  },
+  {
+    // 2026-12-15 同轮：面板后台补扫把目录从残缺补到完整后不通知 hooks 重算，
+    // 先恢复的会话会一直按不完整的名单运行。
+    name: '插件目录补扫完整后不重算已恢复会话',
+    file: 'packages/dsh-space-pack/src/domains/plugin/routes.ts',
+    from: '          // hooks 只在会话创建与保存策略时重算；冷启动先恢复的会话要靠这一下补遮。\n          await deps.reapply()',
+    to: '          // hooks 只在会话创建与保存策略时重算；冷启动先恢复的会话要靠这一下补遮。\n          void deps.reapply',
+  },
+  {
+    // 2026-12-15 同轮：预热只 load 一次，首扫残缺就不会再重试，完整目录永远不来。
+    name: '插件目录预热拿到残缺缓存就停止重试',
+    file: 'packages/dsh-space-pack/src/domains/plugin/catalog.ts',
+    from: '    if (catalog.complete !== false) return catalog',
+    to: '    return catalog',
+  },
+  {
+    // 2026-12-15 真出过：MCP 域用带 scope 的可见视图算 deny——PTC 根下只返回
+    // run_code 而漏遮；native 根下限制生效后名字从视图消失、下一轮误释放并振荡。
+    name: 'MCP 域改回按 agent 可见视图算 deny',
+    file: 'packages/dsh-space-pack/src/domains/mcp/hooks.ts',
+    from: '  const definitions = (getAll as (target?: unknown) => unknown).call(tools) as readonly { name?: unknown }[] | undefined',
+    to: '  const definitions = (getAll as (target?: unknown) => unknown).call(tools, agent) as readonly { name?: unknown }[] | undefined',
+  },
+  {
+    // 2026-12-15 同轮：MCP 域 tools/change 改回「首个事件后 200ms 只跑一次」，
+    // 连发的事件不再把重算推到安静之后，最后注册的那批工具落在计时器盲区里。
+    name: 'MCP 域 tools/change 去抖不再是尾随',
+    file: 'packages/dsh-space-pack/src/domains/mcp/hooks.ts',
+    from: '    if (toolsChangeTimer !== null) clearTimeout(toolsChangeTimer)',
+    to: '    if (toolsChangeTimer !== null) return',
+  },
 ]
 
 /**
