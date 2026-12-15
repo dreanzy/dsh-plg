@@ -1,4 +1,4 @@
-import { defaultCatalogFeed, loadCompleteCatalog, setProfileDirHint } from './catalog.js'
+import { defaultCatalogFeed, loadCompleteCatalog, setProfileDirHint, type CatalogFeed } from './catalog.js'
 import { readFetchFace, registerRoutes, type BindDomain } from '../../core/index.js'
 import type { DomainOptions } from '../../domain.js'
 import { bindDomain } from './command.js'
@@ -33,11 +33,13 @@ const ROUTES = {
 
 export function apply(
   ctx: unknown,
-  options: DomainOptions = {},
+  options: DomainOptions & { readonly catalog?: CatalogFeed } = {},
 ): ReturnType<typeof installHooks> & { bind: BindDomain } {
   const context = ctx as PluginContext & { inject(names: readonly string[], callback: () => void): unknown }
   const enabled = options.enabled ?? (() => true)
-  const hooks = installHooks(context, { enabled })
+  // 生产用同一个 defaultCatalogFeed；测试注入替身后，预热、hooks 与路由读的是同一份目录。
+  const catalog = options.catalog ?? defaultCatalogFeed
+  const hooks = installHooks(context, { enabled, catalog })
 
   // 当前 profile 的目录：目录扫描只认它，否则会扫到别的 profile 装过的包。
   // 不放进 inject——`profileContext` 只在由 dsh 启动的 profile 里存在，声明成硬依赖
@@ -56,7 +58,7 @@ export function apply(
 
   // 预热插件目录：面板第一次打开时缓存已经在盘上，不用先空一轮「识别中」。
   // 它只影响速度与归属展示，失败绝不能影响插件装配。
-  const warmup = loadCompleteCatalog(defaultCatalogFeed, { warn: (message) => context.logger.warn(message) })
+  const warmup = loadCompleteCatalog(catalog, { warn: (message) => context.logger.warn(message) })
     .catch((error: unknown) => {
       context.logger.warn(name + ': 预热插件目录失败：' + String(error))
       return null
@@ -96,7 +98,12 @@ export function apply(
     }
     const routeCtx: RouteContext = { get: (key) => context.get(key), logger: context.logger, label: name }
     // 三条路由共用同一份 deps：reapply 让保存立即可见，stuck 与 support 供面板标红。
-    const deps: RouteDeps = { reapply: hooks.reapply, stuck: hooks.stuck, support: hooks.support }
+    const deps: RouteDeps = {
+      reapply: hooks.reapply,
+      stuck: hooks.stuck,
+      support: hooks.support,
+      ...(options.catalog === undefined ? {} : { catalog: options.catalog }),
+    }
     const dispose = registerRoutes(
       face,
       ROUTES,

@@ -175,6 +175,55 @@ test('tools/change 连发按尾随去抖合并：安静之后才重算，最后�
   hooks.dispose()
 })
 
+test('重算在飞期间到达的 tools/change 在结束后补跑，新增工具不丢', async () => {
+  const evented = fakeEventContext()
+  const hooks = installHooks({ context: evented.context, pool: fakePool().pool, scan, shieldedServers: async () => ['s1'] })
+  const restricts = []
+  const restrictable = []
+  let current = new Set()
+  let emitted = false
+  const tools = {
+    getAll: (scope) => restrictable
+      .map((name) => ({ name }))
+      .filter((entry) => scope === undefined || !current.has(entry.name)),
+    restrict: (filter) => {
+      restricts.push([...filter.deny])
+      current = new Set(filter.deny)
+      if (!emitted) {
+        emitted = true
+        // 第一轮已算出名单并落地时，宿主又注册了一个同 server 的工具并发出 tools/change。
+        restrictable.push('mcp__s1__second')
+        evented.emit('tools/change', {})
+      }
+      return () => {}
+    },
+  }
+  const agent = {
+    id: 'a1',
+    session: { header: { cwd: 'D:/proj' } },
+    ctx: {
+      get: (key) => {
+        if (key === 'tools') return tools
+        if (key === 'systemPrompt') return { getSectionOrder: () => 3100, section: () => () => {} }
+        return undefined
+      },
+    },
+  }
+  await evented.emit('agent/created', { agent })
+  await new Promise((resolve) => setTimeout(resolve, 30))
+
+  restrictable.push('mcp__s1__first')
+  await evented.emit('tools/change', {})
+  // 200ms 后第一轮重算落地；restrict 回调内又注册 second 并再发一次 tools/change。
+  // 若没有在飞补跑，第二轮不会发生，second 永远不会进名单。
+  await new Promise((resolve) => setTimeout(resolve, 650))
+
+  assert.deepEqual(restricts[0], ['mcp__s1__first'])
+  assert.ok(restricts.length >= 2, '在飞期间到达的事件应在结束后补跑')
+  assert.deepEqual(restricts[restricts.length - 1], ['mcp__s1__first', 'mcp__s1__second'])
+  hooks.dispose()
+})
+
 test('agent/disposed 释放段与加载', async () => {
   const evented = fakeEventContext()
   const poolState = fakePool()
