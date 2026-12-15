@@ -15,8 +15,7 @@ const rows = [
 
 function fakeTools(list = rows) {
   return {
-    definitions: () => list,
-    schemas: () => list.map((row) => ({ name: row.name, description: row.description, parameters: row.parameters })),
+    getAll: () => list,
     get: (name) => list.find((row) => row.name === name),
     restrict: () => () => {},
   }
@@ -210,7 +209,7 @@ test('全局面板默认不列官方插件，打开开关后才列', async () =>
   assert.equal(byName.get('plug-a').sectionKnown, true)
   assert.equal(byName.get('plug-a').origin, 'profile')
   assert.equal(byName.get('@deepseek-ai/dsh-thing').origin, 'official')
-  // toolVolume 按 schemas(scope) 实测长度折算，不是目录里的静态数。
+  // toolVolume 按 getAll(scope) 定义的实测长度折算，不是目录里的静态数。
   assert.ok(byName.get('plug-a').toolVolume > 0)
   assert.equal(on.value.pending, false)
   assert.deepEqual(on.value.support, { restrict: true, promptFilter: true })
@@ -242,8 +241,7 @@ test('全局面板带 sessionId 时用该会话的 scope 读工具清单', async
   const alphaOnly = [{ name: 'alpha', description: 'a', parameters: { type: 'object' } }]
   const betaOnly = [{ name: 'beta', description: 'b', parameters: { type: 'object' } }]
   const scoped = {
-    definitions: (scope) => (scope === sessionAgent ? alphaOnly : betaOnly),
-    schemas: (scope) => (scope === sessionAgent ? alphaOnly : betaOnly),
+    getAll: (scope) => (scope === sessionAgent ? alphaOnly : betaOnly),
     get: () => undefined,
     restrict: () => () => {},
   }

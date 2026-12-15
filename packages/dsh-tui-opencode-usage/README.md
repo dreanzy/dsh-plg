@@ -42,7 +42,7 @@ off|0%|12%|13%
 
 包是 cordis 插件 + `dsh.bundle.patch`，与其它 dsh 插件同形态；当前标记 `private: true`，未发布到 registry。
 
-1. 构建：`node <repo>/node_modules/.pnpm/typescript@5.9.3/node_modules/typescript/bin/tsc -p tsconfig.json`（或 `pnpm build`）。
+1. 构建：`pnpm build`（或 `pnpm exec tsc -p tsconfig.json`）。
 2. 装进 dsh-tui 的 profile（`$DSH_HOME/profiles/dsh-tui`）：`/plugin install <spec>`（TUI 内）或 `dsh plugin --profile dsh-tui add <spec>`。
 3. 重启 TUI。新装第三方 UI bundle 是否免重启，作者文档没给承诺（`guide/dsh-tui-guide/plugins.md` 只写「不重启不保证出现」），按需重启。
 

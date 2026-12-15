@@ -13,10 +13,10 @@
 ## 安装
 
 ```
-dsh plugin add @dreanzy/dsh-space-pack
+dsh plugin --profile <profile> add @dreanzy/dsh-space-pack
 ```
 
-从源码安装：`dsh plugin add "github:dreanzy/dsh-plg#<sha>&path:/packages/dsh-space-pack"`（会触发 `prepare` 构建服务端；客户端产物已入库）。
+从源码安装：`dsh plugin --profile <profile> add "github:dreanzy/dsh-plg#<sha>&path:/packages/dsh-space-pack"`（会触发 `prepare` 构建服务端；客户端产物已入库）。
 
 ## 设置页
 

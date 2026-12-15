@@ -2,7 +2,7 @@
 
 记录本插件依赖、但不在 DSH 公开文档里的行为。每条都是踩过之后实测确认的，改动相关代码前先看这里。
 
-基准：DSH `0.2.2-rc.1`。
+基准：DSH `0.3.0-rc.2`。
 
 ## `loader.internal.import` 必须保住接收者
 
@@ -38,13 +38,13 @@
 `parameters` 是属性映射，属性级用 `required: true`；`output.schema` 是值 schema，**不能**带
 `required`。任何 `type: 'object'` 都必须显式写 `additionalProperties`，否则编译期就报错。
 
-## `systemPrompt.section()` 在同一层内禁止同名重复注册
+## `systemPrompt.section()` 最近作用域优先，同作用域内后注册胜出
 
-注册失败会抛 `prompt section "…" is already registered in this scope`，而且**不保留旧句柄**。
-所以重算时必须先释放旧段、再注册新段；顺序反了，一次重算就把段弄没。
+0.3.0-rc.2 起注册同名段不再抛错，改为按「最近作用域胜出，同作用域内最近一次注册胜出」解析；
+释放一个注册后，下一个仍然存活的定义重新可见。重算时仍先释放旧段再注册新段，否则同作用域内
+后注册的会盖住前一个，但前一个句柄仍活着。
 
-同理，不要在 root ctx 上注册一份「兜底段」再让每个 agent 注册同名段——root 段与 agent 段
-若落在同一层，后者永远注册不上。
+遮蔽上游段靠的是 agent 作用域优先于 root，而不是同层注册失败。
 
 ## `ctx.get('agents')` 在 apply 时可能未就绪
 

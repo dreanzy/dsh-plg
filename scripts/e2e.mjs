@@ -33,7 +33,7 @@ const PROFILE = 'e2e-verify'
  */
 const PORT = 3300
 // 合并后只装 Space Pack：四域的路由与命令都由它提供，旧包不再进 profile。
-const PACKAGES = ['dsh-space-pack', 'dsh-lsp-lens']
+const PACKAGES = ['dsh-space-pack']
 /**
  * 装发布产物而不是源码链接。
  *
@@ -78,6 +78,20 @@ function childEnv(extra = {}) {
     env[key] = value
   }
   return { ...env, DSH_HOME: HOME, ...extra }
+}
+
+/**
+ * 启动 dsh 的命令行。默认用 PATH 上的 `dsh`；升级验证时用 `DSH_BIN` 指向隔离安装的
+ * `lib/bin.js`（.js 结尾走当前 node），不动本机全局安装。
+ */
+const DSH = process.env.DSH_BIN || 'dsh'
+function dshCommand(args) {
+  if (/\.(?:m?js)$/i.test(DSH)) {
+    // Windows 走 shell，带空格的 node 路径要加引号。
+    const node = process.platform === 'win32' ? '"' + process.execPath + '"' : process.execPath
+    return [node, [DSH, ...args]]
+  }
+  return [DSH, args]
 }
 
 async function run(command, args) {
@@ -210,11 +224,11 @@ async function main() {
   }
   await mkdir(HOME, { recursive: true })
 
-  const created = await run('dsh', [PROFILE, '--from-default-profile', 'web', '--dump-config'])
+  const created = await run(...dshCommand([PROFILE, '--from-default-profile', 'web', '--dump-config']))
   if (created.code !== 0) throw new Error('建 profile 失败：' + created.stderr.slice(-800))
 
   const links = FROM_TARBALL ? await tarballTargets() : PACKAGES.map((pkg) => 'link:' + join(ROOT, 'packages', pkg))
-  const installed = await run('dsh', ['plugin', '--profile', PROFILE, 'add', ...links])
+  const installed = await run(...dshCommand(['plugin', '--profile', PROFILE, 'add', ...links]))
   if (installed.code !== 0) throw new Error('装包失败：' + installed.stderr.slice(-800))
 
   // 造一份 skill 清单：档位取值要四条不同档位的行才验得出来，隔离 profile 里
@@ -268,17 +282,17 @@ async function main() {
   await writeFile(join(foreignDir, 'cordis.patch.yml'), '[]\n')
 
   // 第二个 profile 与当前 profile 同住一个 DSH_HOME：这正是串味的现场。
-  const madeOther = await run('dsh', [OTHER, '--from-default-profile', 'web', '--dump-config'])
+  const madeOther = await run(...dshCommand([OTHER, '--from-default-profile', 'web', '--dump-config']))
   const addedForeign =
     madeOther.code === 0
-      ? await run('dsh', ['plugin', '--profile', OTHER, 'add', 'link:' + foreignDir])
+      ? await run(...dshCommand(['plugin', '--profile', OTHER, 'add', 'link:' + foreignDir]))
       : { code: 1 }
   const foreignReady = madeOther.code === 0 && addedForeign.code === 0
 
   // ---------- 起服务 ----------
   const serverLog = join(ROOT, '.tmp', 'e2e', 'server.log')
   const logFd = openSync(serverLog, 'a')
-  const server = spawn('dsh', ['--profile', PROFILE, '--no-open', '--port', String(PORT)], {
+  const server = spawn(...dshCommand(['--profile', PROFILE, '--no-open', '--port', String(PORT)]), {
     cwd: WORKSPACE,
     // USERPROFILE 一起改：宿主按它找 `~/.agents/skills`，只改 DSH_HOME 读不到 fixture。
     // childEnv 剔掉宿主注入的 DSH_*：留着 DSH_PROFILE_DIR 会让隔离 profile 的进程
@@ -695,40 +709,6 @@ async function main() {
         settled.json.value?.pending !== true,
         'pending=' + String(settled.json.value?.pending),
       )
-    }
-
-    // ---------- lsp-lens 装配 ----------
-    //
-    // 这几条抓的是「装上了但没跑起来」：手工复制会被 pnpm 清掉、inject 写了模板里
-    // 没有的服务会让插件 pending、entry 级 inject 覆盖模块导出。真实宿主启动一次
-    // 就能看出来，假 ctx 单测看不出来。
-    {
-      const dump = await run('dsh', ['--profile', PROFILE, '--dump-config'])
-      const occurrences = (dump.stdout.match(/id: lsp-lens/g) ?? []).length
-      check('lsp-lens: dump 里恰好一条 entry', occurrences === 1, 'occurrences=' + String(occurrences))
-
-      let profilePkg = {}
-      try {
-        profilePkg = JSON.parse(await readFile(join(HOME, 'profiles', PROFILE, 'package.json'), 'utf8'))
-      } catch {
-        profilePkg = {}
-      }
-      const bundles = profilePkg?.dsh?.profile?.bundles ?? []
-      check('lsp-lens: 在 profile bundles 里', bundles.includes('@dreanzy/dsh-lsp-lens'), JSON.stringify(bundles))
-
-      const libPath = join(HOME, 'profiles', PROFILE, 'node_modules', '@dreanzy', 'dsh-lsp-lens', 'lib', 'index.js')
-      check('lsp-lens: 包已安装', existsSync(libPath), libPath)
-
-      let serverText = ''
-      try {
-        serverText = await readFile(serverLog, 'utf8')
-      } catch {
-        serverText = ''
-      }
-      const broken = serverText
-        .split('\n')
-        .filter((line) => /lsp-lens/.test(line) && /(missing|error|pending|failed)/i.test(line))
-      check('lsp-lens: 启动无 missing/error', broken.length === 0, broken.slice(0, 3))
     }
 
     // ---------- 原型链 op 不被当成 internal ----------

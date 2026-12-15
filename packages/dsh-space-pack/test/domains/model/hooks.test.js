@@ -596,7 +596,7 @@ test('域关掉时撤掉已注册的工具与段', async (t) => {
   let on = true
   const hooks = installHooks(ctx, { home: ws.home, enabled: () => on })
 
-  await fire(listeners, 'agent/created', { agent, source: 'create' })
+  await fire(listeners, 'agent/created', { agent, source: 'startup' })
   await settle()
   assert.ok(calls.register.length > 0, '开着的时候应当注册 subagent_tier')
   assert.ok(calls.section.length > 0, '开着的时候应当注入委派段')

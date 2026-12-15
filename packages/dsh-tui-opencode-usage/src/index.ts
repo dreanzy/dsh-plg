@@ -161,7 +161,7 @@ export function apply(ctx: any): void {
   /** 读会话投影里的模型选择；首条请求前两个字段都可能为 null。 */
   const fromProjection = (session: SessionLike | undefined): Selection | undefined => {
     try {
-      const values = ctx.sessionProjections.snapshot(session, ['modelSelection'])?.values as
+      const values = ctx.sessionProjections.getProjections(session, ['modelSelection'])?.values as
         | Record<string, unknown>
         | undefined
       const view = values?.modelSelection as { readonly lastUsed?: unknown; readonly next?: unknown } | undefined

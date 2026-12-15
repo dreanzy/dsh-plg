@@ -23,7 +23,7 @@ dsh plugin --profile <profile> add @dreanzy/<包名>
 从源码安装（可选，需要 pnpm 允许该包执行构建）：
 
 ```sh
-dsh plugin --profile <profile> add "github:dreanzy/dsh-plg#<sha>&path:/packages/dsh-plugin-<name>"
+dsh plugin --profile <profile> add "github:dreanzy/dsh-plg#<sha>&path:/packages/<包名>"
 ```
 
 > 源码安装会在你的机器上执行该包的 `prepare` 脚本。pnpm ≥10 需要在 profile 的 `pnpm-workspace.yaml` 里为它加 `allowBuilds`。只对锁定了 commit 的可信源码这么做。

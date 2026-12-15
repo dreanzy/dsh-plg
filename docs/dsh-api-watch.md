@@ -28,21 +28,10 @@
 - 判据：比对 dsh-mcp-client 公开名生成函数的前缀、字符集、长度上限与哈希长度
 - 退役：上游导出该函数，或提供公开名校验入口
 
-### mcp-server-name-pattern
-
-- 包：`@deepseek-ai/dsh-mcp-client`
-- 复刻对象：`SERVER_NAME_PATTERN = /^[A-Za-z0-9_-]{1,32}$/`
-- 位置：`packages/dsh-space-pack/src/domains/mcp/servers.ts:7`
-- 起始版本：0.2.2-rc.1
-- 为什么：宿主对 `serverName` 的约束，超出即无法挂载；本地逐字复刻
-- 判据：比对 dsh-mcp-client 的 `SERVER_NAME_PATTERN` 字符集与长度，并确认入口仍导出该常量
-- 退役：上游把该常量移出入口后，本地复刻成为唯一来源，条目转 `fragile`；或上游提供公开名校验入口
-- 备注：0.2.2-rc.3 入口已导出，但该导出登记在上游 `@deepseek-ai/dsh` 仓库的 `scripts/plugin-entry-existing-exports.ts` 债务清单里（原文 "existing debt, not an approved exception"），随时可能被清理，不能当稳定 API 依赖
-
 ### mcp-server-config-shape
 
 - 包：`@deepseek-ai/dsh-mcp-client`
-- 复刻对象：`ServerDef` 形状对齐宿主 `Config` —— stdio 的 `command`/`args`/`env`/`cwd`，streamable-http 的 `url`/`headers`；0.2.2-rc.3 起宿主另有 `startupTimeoutMs`/`closeTimeoutMs`/`expandTemplates`，0.2.2-rc.5 起另有 `failOnStartupError`/`maxInstructionBytes`/`reconnect`，本地均未复刻
+- 复刻对象：`ServerDef` 形状对齐宿主 `Config` —— stdio 的 `command`/`args`/`env`/`cwd`，streamable-http 的 `url`/`headers`；0.2.2-rc.3 起宿主另有 `startupTimeoutMs`/`closeTimeoutMs`/`expandTemplates`，0.2.2-rc.5 起另有 `failOnStartupError`/`maxInstructionBytes`/`reconnect`，0.3.0-rc.2 起另有 `toolCallTimeoutMs`/`toolLoading`/`catalogDescriptionMaxLength`（http 另有 `oauth`），本地均未复刻
 - 位置：`packages/dsh-space-pack/src/domains/mcp/servers.ts:10`
 - 起始版本：0.2.2-rc.1
 - 为什么：托管定义直接写进宿主的配置结构，字段增减不会编译报错，只会在运行时被忽略或拒绝
@@ -62,11 +51,11 @@
 ### subagent-activation-spec-shape
 
 - 包：`@deepseek-ai/dsh-subagent`
-- 复刻对象：`SubagentActivationSpec` 的形状 —— `provider` / `delivery` / `prompt` / `parent` / `agentOptions` / `cwd` / `maxDepth` / `signal` 全部在 **spec 顶层**，没有 `request` 这一层；`signal` 必填
+- 复刻对象：`SubagentActivationSpec` 的形状 —— `provider` / `delivery` / `label` / `prompt` / `parent` / `agentOptions` / `cwd` / `maxDepth` / `signal` 全部在 **spec 顶层**，没有 `request` 这一层；`signal` 与 `label` 必填（0.3.0-rc.2 起 `label` 从可选变必填）
 - 位置：`packages/dsh-space-pack/src/domains/model/tools.ts:306`
 - 起始版本：0.2.2-rc.1
 - 为什么：`@deepseek-ai/dsh-subagent` 不在 `@dreanzy/dsh-space-pack` 的依赖里，spec 只能以 `Record<string, unknown>` 手工构造，没有 import 宿主类型，签名比对抓不到。形状写错时 `startActivation` 在 `spec.parent.id` 处抛 `TypeError`，探测通过、启动失败，只在真正调用工具时暴露
-- 判据：比对 `dsh-subagent/src/types.ts` 的 `SubagentActivationSpec` 字段集与嵌套层级，并确认 `signal` 是否仍必填
+- 判据：比对 `dsh-subagent/src/types.ts` 的 `SubagentActivationSpec` 字段集与嵌套层级，并确认 `signal`、`label` 是否仍必填
 - 退役：把 `@deepseek-ai/dsh-subagent` 加进依赖并直接 import `SubagentActivationSpec` 类型，让编译器而不是测试来守这个形状
 
 ### agent-teams-is-enabled
@@ -112,11 +101,11 @@
 ### session-header-cwd-immutable
 
 - 包：`@deepseek-ai/dsh-session` / `@deepseek-ai/dsh-workspace`
-- 复刻对象：会话所属工作区取 `SessionHeader.cwd`，并假设它**创建后不可变**。宿主把它声明为 `readonly`，`workspace.attachSession` 按它校验归属，注释原文：both inputs (stored header cwd, workspace path) are immutable
+- 复刻对象：会话所属工作区取 `SessionHeader.cwd`，并假设它**创建后不可变**。宿主把它声明为 `readonly`，`workspace.attachSession` 按它校验归属，注释原文：both inputs (stored header cwd, workspace path) are immutable。0.3.0-rc.2 起「当前目录」已由 `dsh-working-directory` 服务可变（仅 Host 可移动，模型不再能 `cd`），但 `header.cwd` 的只读与工作区归属校验不变
 - 位置：`packages/dsh-space-pack/src/core/cwd.ts:22`
 - 起始版本：0.2.2-rc.5
 - 为什么：本项目的设计是「工作区由用户决定，模型无权变更」。UI 切换工作区是换到该工作区的 blank 会话或新建一个（`sessions.create({ workspaceId })` → `cwd = workspace.path`），不是改现有会话的 cwd。若上游哪天允许改 `header.cwd`，或把 UI 切换改成改现有会话，这条假设就破了——四个包的清单、绑定与开关会跟着模型的一次 `cd` 换目录
-- 判据：确认 `dsh-session/src/types.ts` 的 `SessionHeader.cwd` 仍是 `readonly`，且 `dsh-workspace/src/entity.ts` 的 `attachSession` 仍按 `header.cwd === workspace.path` 校验
+- 判据：确认 `dsh-session/src/types.ts` 的 `SessionHeader.cwd` 仍是 `readonly`，且 `dsh-workspace/src/entity.ts` 的 `attachSession` 仍按 `header.cwd === workspace.path` 校验；确认工作目录变更仍只改 `dsh-working-directory` 的状态而不改 `header.cwd`
 - 退役：宿主提供官方的「会话所属工作区」只读接口，或明确文档化 `header.cwd` 可变
 
 ### client-workspaces-snapshot
@@ -139,47 +128,26 @@
 - 判据：`test/shell.test.js` 断言 `apply` 之后 `ctx.__spacePack.refreshChip` 是函数、且调用不抛（通道被吞时那条会红）。真实宿主里还要手工验一次：改一次开关，chip 立刻消失/出现
 - 退役：宿主提供 client 插件间的通信（事件总线、共享状态容器），或允许同一 entry 的多个模块互相注入服务之后，改用它并删除本条
 
-### lsp-session-header-fields
-
-- 包：`@deepseek-ai/dsh-agent`
-- 复刻对象：`agent.session.header.id` 与 `agent.session.header.cwd` —— 前者当脏表键，后者当会话根
-- 位置：`packages/dsh-lsp-lens/src/index.ts:109`（键）、`packages/dsh-lsp-lens/src/index.ts:99`（根）
-- 起始版本：0.2.2-rc.5
-- 为什么：宿主没导出「会话键」与「会话工作目录」的读取入口，插件只能按投影对象的字段名现取。字段改名时读到的都是 `undefined`，表现是脏表退化成一张全局表（串会话），不报错
-- 判据：断言 `agent.session.header.id` 与 `.cwd` 存在；`sessionKeyOf` 三层回退由 `packages/dsh-lsp-lens/test/prestep.test.js` 覆盖
-- 退役：宿主导出会话 id 与当前工作目录的读取入口，或 `agent/pre-step` 的 payload 直接带上两者
-
-### lsp-fs-observed-signature
-
-- 包：`@deepseek-ai/dsh-fs`
-- 复刻对象：`fs/observed` 的监听签名 `(target, observation)` —— 只有目标与观察，**没有会话**
-- 位置：`packages/dsh-lsp-lens/src/index.ts:214`
-- 起始版本：0.2.2-rc.5
-- 为什么：拿不到会话就只能把观测先落进程级候选池，再由 `agent/pre-step` 用当前会话根分流。宿主若给它加上会话参数，这层中转可以整个删掉
-- 判据：比对 `ctx.on('fs/observed')` 的回调参数个数与含义（宿主自身的 `WorkspaceChangeFeed` 也只接两个参数）
-- 退役：`fs/observed` 的监听器能拿到触发会话，届时把 `observed` 候选池改为直接按会话标脏
-
-### lsp-fs-observed-target-fields
-
-- 包：`@deepseek-ai/dsh-fs`
-- 复刻对象：`fs/observed` 回调里 `target.displayPath`（回退 `target.targetKey`）是**绝对路径**
-- 位置：`packages/dsh-lsp-lens/src/index.ts:219`
-- 起始版本：0.2.2-rc.5
-- 为什么：拿不到会话，只能靠这个字段拼可达性判定。字段改名、或改成相对会话根的路径时，观测来源会静默失效——不报错，只是少一个发现渠道，表现为「改了文件但没回灌」
-- 判据：开 `LSP_LENS_DEBUG`，读一个受支持文件后看候选池是否收到该路径
-- 退役：宿主把这个字段写进类型声明并导出，本地改为直接引用
-
 ## fragile
 
-### tools-view-restrictable
+### mcp-server-name-pattern
+
+- 包：`@deepseek-ai/dsh-mcp-client`
+- 依赖面：`serverName` 的约束 `SERVER_NAME_PATTERN = /^[A-Za-z0-9_-]{1,32}$/`（本地逐字复刻在 `packages/dsh-space-pack/src/domains/mcp/servers.ts:7`）
+- 起始版本：0.2.2-rc.1（复刻）；0.3.0-rc.2 起入口不再导出该常量
+- 为什么：宿主对 `serverName` 的约束，超出即无法挂载；常量已不在入口，只能按上游源码比对
+- 判据：比对 `dsh-mcp-client/src/config.ts` 的 `SERVER_NAME_PATTERN` 字符集与长度
+- 退役：上游提供公开名校验入口后，改用入口并删除本条
+
+### tools-getall-root-scope
 
 - 包：`@deepseek-ai/dsh-tools`
-- 依赖面：`tools.view(scope)` 的返回值里的 `restrictableNames`（TS 声明为 private，实现挂在 prototype 上）
-- 位置：`packages/dsh-space-pack/src/domains/mcp/hooks.ts:64`（`denyFor`）
-- 起始版本：0.2.2-rc.1
-- 为什么：`restrict({ deny })` 只能写「可收窄集」里的名字，而可收窄集只能从 `view` 读。`view` 是 TS private、宿主随时可以像 `schemas()` 一样删掉——`0.2.3-alpha.3` 就已经删了。删后 `denyFor` 静默返回空数组：被遮蔽的 server 其工具重新对模型可见，日志一行没有。防它的是 `engines.dsh` 上界（ADR-0019），不是探测。
-- 判据：在装机宿主上确认 `dsh-tools/lib/types/index.d.ts` 仍导出 `view`，或 `lib/index.js` 的 prototype 上仍有 `view(scope)`，且其返回值仍含 `restrictableNames`；同时确认 `package.json` 的 dsh 版本仍落在 `>=0.2.2-rc.1 <0.2.3-0` 内。
-- 退役：改用 `0.2.3` 那代 API（`visible(scope)` / `names(scope).restrictable`）并把 `engines.dsh` 上界抬过 `0.2.3` 之后，本条删除。
+- 依赖面：`tools.getAll(scope?)` 只列所选根注册表的可见条目：native 根列全表，PTC 根只有 `run_code`，无公开 API 列 PTC 绑定；`restrict({ deny })` 接受尚无来源提供的名字（0.3.0-rc.2 起不校验未知名）
+- 位置：`packages/dsh-space-pack/src/domains/mcp/hooks.ts`（`denyFor`）、`src/domains/plugin/hooks.ts`、`src/domains/plugin/routes.ts`
+- 起始版本：0.3.0-rc.2
+- 为什么：MCP 遮蔽与插件域工具裁剪都靠 getAll 取当前作用域工具名。PTC 根下取不到绑定名，遮蔽不会生效且不报错
+- 判据：确认 `dsh-tools` 的 `get(name, scope?)` / `getAll(scope?)` 仍公开且返回 ToolDefinition；确认 PTC 根下 `getAll()` 只有 `run_code`
+- 退役：上游提供列出全部作用域工具（含 PTC 绑定）的公开 API 后，改用该 API 并删除本条
 
 
 ### agent-created-serial-dispatch
@@ -194,7 +162,7 @@
 
 ### internal-import-receiver
 
-- 包：`@deepseek-ai/dsh-loader`
+- 包：`@deepseek-ai/cordis-plugin-loader`
 - 依赖面：`loader.internal.import(name, baseUrl)` 是 private API，且**必须保住接收者**（`call(internal, …)`）
 - 位置：`packages/dsh-space-pack/src/domains/mcp/adapter.ts:30-31`
 - 起始版本：0.2.2-rc.5（本机实测）
@@ -202,14 +170,14 @@
 - 判据：在装机宿主上确认 `loader.internal.import` 仍是函数，且脱离接收者调用会抛错（说明依赖 `this`）。
 - 退役：上游导出公开的模块解析入口后，本条删除。
 
-### prompt-section-unique-per-layer
+### prompt-section-scope-precedence
 
 - 包：`@deepseek-ai/dsh-system-prompt`
-- 依赖面：`systemPrompt.section(spec)` 在**同一层内禁止同名重复注册**；空文本的段在渲染阶段被丢弃；`replacement` 省略时宿主自动生成「上一版不再适用」的通知
+- 依赖面：`systemPrompt.section(spec)` 按作用域层取用：0.3.0-rc.2 起**同层同名不再抛错，后注册胜出**，渲染取最近作用域优先；空文本的段在渲染阶段仍被丢弃；`replacement` 省略时宿主自动生成「上一版不再适用」的通知
 - 位置：`packages/dsh-space-pack/src/domains/mcp/hooks.ts`（名册段）、`packages/dsh-space-pack/src/domains/model/hooks.ts`（委派段与团队段）
-- 起始版本：0.2.2-rc.5（本机实测）
-- 为什么：mcp 用「作用域层同名段」顶掉上游那一份，整个机制成立的前提就是同层唯一 + 空文本被丢。宿主若改成「同层允许重复、后注册胜出」或「空文本也渲染」，遮蔽就失效或留下空段。详见 `packages/dsh-space-pack/docs/mcp/host-pitfalls.md` 的「`systemPrompt.section()` 在同一层内禁止同名重复注册」。
-- 判据：确认宿主注册时对同层同名仍抛错（而非静默覆盖）；确认 `renderPrompt` 仍跳过 `text.length === 0` 的段。
+- 起始版本：0.2.2-rc.5（0.3.0-rc.2 改为后注册胜出）
+- 为什么：mcp 用「作用域层同名段」顶掉上游那一份，遮蔽依赖「最近作用域优先 + 空文本被丢」。若上游改回同层同名抛错、改优先级方向或让空文本也渲染，遮蔽就失效或留下空段。详见 `packages/dsh-space-pack/docs/mcp/host-pitfalls.md`。
+- 判据：确认宿主对同层同名不再抛错、后注册胜出；确认渲染作用域优先级；确认 `renderPrompt` 仍跳过 `text.length === 0` 的段。
 - 退役：宿主提供「按 agent 过滤段」的公开能力后，本条与遮蔽段机制一并删除。
 
 ### skills-register-cache-invalidation
@@ -221,16 +189,6 @@
 - 为什么：遮蔽副本的每条路径都建立在「注册即生效、读回要重查」上；若宿主改成缓存不失效，`verifyShadows` 的复验会读到旧值，「关不掉」变成静默失败。first-wins 决定「必须先释放旧副本再注册新的」这一顺序。详见 `packages/dsh-space-pack/docs/skill/host-pitfalls.md`。
 - 判据：确认 `register` 之后 `get`/`snapshot` 能读到新注册的那一份；确认同层重名返回的 disposer 是 no-op 且有 warning。
 - 退役：宿主提供带版本号的注册/读取契约后，本条删除。
-
-### tools-face-definitions-schemas
-
-- 包：`@deepseek-ai/dsh-tools`
-- 依赖面：`tools.definitions(scope)` 与 `tools.schemas(scope)` 是两档**不同**的读取面，本仓库按前者的 `name`、后者的 `name` 分别取可限制名单
-- 位置：`packages/dsh-space-pack/src/domains/plugin/routes.ts:285`、`:298`；`packages/dsh-space-pack/src/domains/plugin/hooks.ts:424`、`:509`
-- 起始版本：0.2.2-rc.5（本机实测）
-- 为什么：两档各自可能抛错或缺失，本仓库对它们分别兜底。上游在 `0.2.3-alpha.3` 已删除 `schemas()`，届时后者恒抛、探测退化为单档——有 warning，不静默，但「可限制名单」会变短。与 `tools-view-restrictable` 是同一类问题的两个面。
-- 判据：确认两个方法仍在 `dsh-tools` 的公开类型或 prototype 上，且返回项仍含 `name`。
-- 退役：随 `tools-view-restrictable` 一起，改用 `0.2.3` 那代 API 后删除。
 
 ### agents-service-not-ready-at-apply
 
@@ -325,8 +283,8 @@
 
 ### connection-fetch-register-shape
 
-- 包：`@deepseek-ai/dsh-connection`
-- 依赖面：`ctx.get('connection').fetch.register({ path, methods, requestBody: 'buffered', fetch })`，返回 disposer；**HTTP 状态恒为 200**，结论在 `{ ok, value }` / `{ ok, error }` 信封里（非 2xx 会让客户端丢掉 body）。另外 `ctx.get` 对取不到的**已声明**服务会抛错，不返回 `undefined`。
+- 包：`@deepseek-ai/dsh-client-connection`（提供 `connection` 服务；0.3.0-rc.2 之前一度被写作 `dsh-connection`，该包不存在）
+- 依赖面：`ctx.get('connection').fetch.register({ path, methods, requestBody: 'buffered', fetch })`，返回 disposer（0.3.0-rc.2 为 `() => Promise<void>`）；**HTTP 状态恒为 200**，结论在 `{ ok, value }` / `{ ok, error }` 信封里（非 2xx 会让客户端丢掉 body）。另外 `ctx.get` 对取不到的**已声明**服务会抛错，不返回 `undefined`。
 - 位置：`packages/dsh-session-cleanup/src/routes.ts`、`packages/dsh-space-pack/src/core/routes.ts`
 - 起始版本：0.2.2-rc.5
 - 为什么：GUI 提醒的**唯一记账点**是这条路由；它一变，toast 不出现而命令与底栏都正常，症状看起来像客户端的问题。
@@ -356,12 +314,12 @@
 
 ### web-gui-open-services
 
-- 包：`@deepseek-ai/dsh-host-webserver` + `@deepseek-ai/dsh-client-connection`
-- 依赖面：`ctx.webServer.getOrigin()` 与 `ctx.connection.authenticatedUrl(base)`
+- 包：`@deepseek-ai/dsh-host-webserver` + `@deepseek-ai/dsh-web-app` + `@deepseek-ai/dsh-host-authentication-token`
+- 依赖面：`ctx.webServer.getOrigin()`、`ctx.webApp.getAdvertisedUrl()`、`ctx.emit(server, 'webserver/entry-url', base, entries)`（认证插件贡献带 token 的入口 URL）；旧宿主回退 `connection.authenticatedUrl(base)`（0.3.0-rc.2 已删）
 - 位置：`packages/dsh-tui-web-gate/src/index.ts`（`resolveTarget`）
-- 起始版本：0.2.2-rc.5
+- 起始版本：0.2.2-rc.5（0.3.0-rc.2 改走 `webserver/entry-url`）
 - 为什么：`/open-web` 的整个价值就是「现取端口 + 现拼 token」。插件用 `ctx.get()` 结构式取服务、没有 import 宿主类型，所以任一方法改名或改签名都不会编译报错，只会让命令返回「拼登录 URL 失败」或「没启用 web 服务」——一句看不出根因的中文。
-- 判据：`packages/dsh-tui-web-gate/test/open-web.test.js` 断言有 `getOrigin`/`authenticatedUrl` 时返回带 `?token=` 的 URL；同时 grep 宿主 `dsh-host-webserver/src/index.ts` 的 `getOrigin` 与 `dsh-client-connection/src/rpc-host.ts` 的 `authenticatedUrl` 仍在
+- 判据：`packages/dsh-tui-web-gate/test/open-web.test.js` 断言 entry-url 带 `?token=`、advertised URL 作 base、无贡献回退裸地址；同时 grep 宿主 `dsh-host-webserver/src/index.ts` 的 `getOrigin`、`dsh-web-app/src/index.ts` 的 `getAdvertisedUrl`、`dsh-host-authentication-token/src/index.ts` 的 `webserver/entry-url` 仍在
 - 退役：上游提供「打开本进程 Web GUI」的公开命令或服务端点后，改为调用它并删除本条
 
 ### tern-ctl-browser-open
@@ -378,11 +336,12 @@
 
 - 包：`@deepseek-harness-tui/dsh-tui` → `@deepseek-ai/dsh-agent` 等 40+ 个
 - 依赖面：`peerDependencies` 把每个 `@deepseek-ai/*` **逐个列举成精确版本**（形如 `^0.1.0-rc.6 || … || 0.2.2-rc.5`），不是 semver 区间
-- 位置：`packages/dsh-tui-opencode-usage/package.json`、`packages/dsh-tui-web-gate/package.json`（两者都**没有**声明 `dsh-tui` 的 peer，`engines` 只有 node）
+- 位置：`packages/dsh-tui-opencode-usage/package.json`、`packages/dsh-tui-web-gate/package.json`（两者都**没有**声明 `dsh-tui` 的 peer；engines 已随 0.3.0-rc.2 升级加 dsh 与 node）
 - 起始版本：0.20.2（dsh-tui）/ 0.2.2-rc.5（dsh）
 - 为什么：这条决定「dsh 能不能升」。dsh 一升到 0.2.3，dsh-tui 0.20.2 的 peer 全断，而本仓库两个插件包没写这条约束——装机不报警，升级后才发现 TUI 起不来。它是升级可行性判据，比「dsh-tui 改了什么」更早
 - 判据：读装机 `dsh-tui/package.json` 的 `peerDependencies`，对当前 dsh 版本的每个 `@deepseek-ai/dsh-*` 判是否落在 `||` 列举里；不在就是升级会断
 - 退役：上游把 `peerDependencies` 改成 semver 区间（如 `^0.2.2`），不再逐版本列举
+- 备注（2026-12-15）：0.3.0-rc.2 复核：npm 最新 dsh-tui 0.21.2 的 peer 列举最高 `0.3.0-rc.1`，不含 `0.3.0-rc.2`。DSH 升到 rc.2 后 TUI 侧服务（tuiStatus/tuiScenes/tuiCommandTrees 等）在 dsh-tui 发兼容版前不可用；本次升级先忽略 dst，待其发版
 
 ### tui-session-mounts
 
@@ -458,6 +417,26 @@
 - 判据：`node --test` 的 `readConfig` 用例覆盖 `{get()}` 活引用；上线前在真机上改一次 `candidateDays` 并确认 `/session-cleanup status` 立刻反映新值（不重启）。变了的表现是改完仍是旧值
 - 退役：dst 或 Host 提供「插件自管的设置读写钩子」（Section 上出现自定义 read/write）后，改用钩子并删除本条
 - 类型：`probe`
+
+### client-remote-models-catalog
+
+- 包：`@deepseek-ai/dsh-api-settings-controller`（`models` Remote namespace）+ `@deepseek-ai/dsh-api-gateway`（客户端 `remote.<ns>` 服务）
+- 依赖面：客户端 `ctx.remote.models.catalog()` 返回 `{ ok, value: { groups, failures } }`；服务名 `remote.models` 是独立注入项（与 `remote`、`remote.session` 并列）
+- 位置：`packages/dsh-space-pack/client/domains/model/panel.js`（`createCatalog.load` 与 `inject`）、`client/domains/model/protocol.js`（`createHost` 回退取 `ctx.get('remote.models')`）
+- 起始版本：0.3.0-rc.2（0.2.3-alpha.3 起从 `remote.session.modelCatalog` 迁移）
+- 为什么：模型下拉的全部数据来自它；命名空间或服务名一变，`ctx.remote.models` 为 undefined，面板只显示「宿主没有提供模型目录」而不会抛错
+- 判据：`test/domains/model/client-label.test.js` 断言目录走 `remote.models.catalog` 且能经 `$on` 重读；真机设置页模型下拉非空
+- 退役：宿主在客户端导出带类型的 remote 服务读取物，或把模型目录并入稳定 API 后，可按类型约束并删除本条
+
+### client-remote-llm-adapters-event
+
+- 包：`@deepseek-ai/dsh-api-gateway`（remote events）
+- 依赖面：`llm/adapters-updated` 是 remote event，只经 `ctx.remote.$on(event, cb)` 下发（返回取消订阅函数）；本地 `ctx.on` 收不到
+- 位置：`packages/dsh-space-pack/client/domains/model/panel.js`（适配器变化订阅）
+- 起始版本：0.3.0-rc.2
+- 为什么：事件名或 `$on` 消失时模型目录不会随适配器增删刷新，只表现为下拉过期
+- 判据：`client-label.test.js` 的「模型目录走 remote.models.catalog，适配器变化经 remote.$on 触发重读」；真机新增/禁用 provider 后下拉自动更新
+- 退役：宿主提供可观察的模型目录订阅（`remote.models` 自带变更通知）后改用它并删除本条
 
 ## blocked
 

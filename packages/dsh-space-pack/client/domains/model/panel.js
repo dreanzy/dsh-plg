@@ -589,7 +589,7 @@
      * 目录是宿主状态，不归面板管：一个实例、一份快照、一次加载。
      *
      * 只在 apply 里 start（发请求、订阅事件），组件只订阅快照。
-     * 这样刷新页面时不会出现「每个渲染各发一次 modelCatalog」。
+     * 这样刷新页面时不会出现「每个渲染各发一次模型目录请求」。
      */
     function createCatalog(host) {
       let snapshot = { phase: 'idle', groups: [], error: null, failures: [] }
@@ -627,16 +627,18 @@
       let loadSeq = 0
 
       const load = () => {
-        const session = host.remote && host.remote.session
-        if (!session || typeof session.modelCatalog !== 'function') {
-          set('unavailable', [], '宿主没有提供模型目录（remote.session.modelCatalog 不存在），模型下拉为空', [])
+        // 0.2.3-alpha.3 起模型目录从 `remote.session.modelCatalog` 移到
+        // `remote.models.catalog`（namespace `models`，见升级指南 models-remote）。
+        const models = host.remote && host.remote.models
+        if (!models || typeof models.catalog !== 'function') {
+          set('unavailable', [], '宿主没有提供模型目录（remote.models.catalog 不存在），模型下拉为空', [])
           return
         }
         const id = ++loadSeq
         set('loading', snapshot.groups, null, snapshot.failures)
         let pending
         try {
-          pending = session.modelCatalog()
+          pending = models.catalog()
         } catch (error) {
           if (id !== loadSeq) return
           set('error', [], '读取模型目录失败：' + String(error), [])
@@ -2860,11 +2862,12 @@
       chipModal: ChipModal,
       chipHost: () => __chipHost,
       __internals: { pendingKey, createQueue, frozenRank, packListOf, usePending, listWorkspaces, TABS, PackRoster, WorkspaceBoard, SettingsPanel, ChipModal, catalogSettled, providerUnsettled, missingRoutesOf, MissingRoutes },
-      // 依赖声明照抄官方 settings-subagent：remote.session 是独立服务名，
-      // 只声明 remote 拿不到它（ctx.remote.session 会是空的，模型目录读不到）。
+      // 依赖声明照抄官方 model-selection / settings-models：remote.session 与
+      // remote.models 都是独立服务名，只声明 remote 拿不到它们（ctx.remote.xxx
+      // 会是空的，模型目录读不到）。session 仍用于 session.list（工作区与会话）。
       // 声明里少一个 → 插件停在 pending → 整个设置分区连入口都不出现。
       // `locale` 只用来判断 chip 的缺省文案该写「默认」还是 Default。
-      inject: ['slots', 'remote', 'remote.session'],
+      inject: ['slots', 'remote', 'remote.session', 'remote.models'],
       apply(ctx) {
         // 兜底：client 模块的 apply 抛错会把 web boot 判成 entry failed，桌面端整个起不来。
         // 任何意外都只降级成「面板不出来」，绝不连坐宿主。
@@ -2889,8 +2892,16 @@
         host.catalog.load()
       }, 'model-pack: 首次读取模型目录')
 
+      // `llm/adapters-updated` 是主机的 remote event，只经 `ctx.remote.$on`
+      // 下发（local `ctx.on` 收不到）；`connection/reset` 仍是本地 Cordis 事件。
+      ctx.effect(() => {
+        const remote = ctx && ctx.remote
+        if (remote && typeof remote.$on === 'function') {
+          return remote.$on('llm/adapters-updated', () => host.catalog.load())
+        }
+        return () => {}
+      }, 'model-pack: 适配器变化')
       if (typeof ctx.on === 'function') {
-        ctx.effect(() => ctx.on('llm/adapters-updated', () => host.catalog.load()), 'model-pack: 适配器变化')
         ctx.effect(() => ctx.on('connection/reset', () => host.catalog.load()), 'model-pack: 连接重置')
       }
 

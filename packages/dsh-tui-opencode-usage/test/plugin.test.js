@@ -110,10 +110,14 @@ function setup(options = {}) {
       },
     },
     sessionProjections: {
-      snapshot(sessionArg) {
+      getProjections(sessionArg) {
         if (sessionArg?.id === 'root-9' || state.noProjection === true) return { values: {} }
         const value = sessionArg?.id === 'root-2' ? state.otherSelection : (state.projectionSelection ?? state.selection)
         return { values: { modelSelection: { next: value, lastUsed: value } } }
+      },
+      // 0.3.0-rc.2 起 snapshot 已弃用并转调 getProjections；调用它说明代码没迁完。
+      snapshot() {
+        throw new Error('sessionProjections.snapshot 已弃用，应改用 getProjections')
       },
       onChanged(listener) {
         onChange = listener
@@ -137,7 +141,8 @@ function setup(options = {}) {
     state,
     change: (value) => {
       state.selection = value
-      onChange?.(session, 'modelSelection')
+      // 新版 onChanged 回调多传 value 与 seq；插件只取前两项，多传应仍兼容。
+      onChange?.(session, 'modelSelection', { next: value, lastUsed: value }, 7)
     },
     release: () => {
       try { dispose() } catch {}

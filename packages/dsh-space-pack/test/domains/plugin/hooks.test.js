@@ -52,7 +52,7 @@ const rows = [
 /**
  * 假 tools 服务。
  *
- * definitions() 会真的扣掉已 deny 的名字：宿主就是这样表现限制的，复验那一步
+ * getAll() 会真的扣掉已 deny 的名字：宿主就是这样表现限制的，复验那一步
  * 只有在这种「限制立即反映到视图」的假对象上才测得出来。
  */
 function fakeTools(list = rows, options = {}) {
@@ -61,11 +61,8 @@ function fakeTools(list = rows, options = {}) {
   const tools = {
     calls,
     denied,
-    definitions() {
+    getAll() {
       return list.filter((row) => !denied.has(row.name))
-    },
-    schemas() {
-      return list.map((row) => ({ name: row.name, description: row.description, parameters: row.parameters }))
     },
     get(name) {
       return list.find((row) => row.name === name)
@@ -422,55 +419,6 @@ test('scope 身份未命中时按 session id 回退命中', async () => {
     result.sections.map((section) => section.name),
     ['other'],
   )
-})
-
-test('宿主拒绝未知工具名时剔除后重试，并把它报成 stuck', async () => {
-  const { cwd } = await makeWorkspace()
-  await applyCommands(null, [{ op: 'packItem', packId: 'default', name: 'plug-a', value: false }])
-
-  const visible = [...rows, { name: 'gamma', description: 'g', parameters: { type: 'object' } }]
-  const denied = new Set()
-  let calls = 0
-  const tools = {
-    definitions() {
-      return visible.filter((row) => !denied.has(row.name))
-    },
-    schemas() {
-      return visible.map((row) => ({ name: row.name, description: row.description, parameters: row.parameters }))
-    },
-    restrict(filter) {
-      calls += 1
-      if (calls === 1) {
-        // 宿主的真实形状：整批拒绝，只把不认识的名字放在引号里。
-        throw new Error('tools.restrict() names unknown global tool "alpha"; known global tools: beta')
-      }
-      for (const name of filter.deny) denied.add(name)
-      return () => {
-        for (const name of filter.deny) denied.delete(name)
-      }
-    },
-  }
-  const plugins = [
-    {
-      pkg: 'plug-a',
-      tools: ['alpha', 'gamma'],
-      sections: [],
-      toolVolume: 1,
-      sectionChars: 0,
-      toolsKnown: true,
-      sectionsKnown: true,
-    },
-  ]
-  const ctx = fakeCtx()
-  const hooks = installHooks(ctx, { catalog: feedFor(catalogFor(plugins)) })
-
-  await ctx.emit('agent/created', { agent: agentFor(cwd, tools) })
-
-  // 第一次整批失败，剔掉 alpha 后第二次成功：其余工具照样关闭。
-  assert.equal(calls, 2)
-  assert.deepEqual([...denied], ['gamma'])
-  // alpha 关不掉，必须进 stuck 让面板标红，而不是静默失效。
-  assert.deepEqual(hooks.stuck(), ['alpha'])
 })
 
 test('waterfall 下游返回新数组时，剔除仍然生效', async () => {

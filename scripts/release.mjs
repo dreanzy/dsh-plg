@@ -66,9 +66,9 @@ const assumeYes = args.includes('--yes')
 const only = args.filter((a) => !a.startsWith('-'))
 
 /** 仓库里所有可发布的包，按目录名。 */
-// 合并后的形态：只有 Space Pack 与新加的 lsp-lens 还在发。四个旧包与 core 已 deprecate、
-// 目录在本轮删除（见 ADR-0023、ADR-0024）。
-const ALL = ['dsh-space-pack', 'dsh-lsp-lens']
+// 合并后的形态：只有 Space Pack 还在发。四个旧包与 core 已 deprecate、目录已删（见 ADR-0023、ADR-0024）；
+// lsp-lens 已随 0.3.0-rc.2 升级废弃删除。
+const ALL = ['dsh-space-pack']
 
 /** 能否交互：非 TTY 或 --yes 时一律不询问。 */
 const interactive = process.stdin.isTTY === true && !assumeYes

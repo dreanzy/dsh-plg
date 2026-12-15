@@ -103,15 +103,27 @@ async function bootClient() {
   })
 
   const listeners = new Map()
+  let catalogCalls = 0
   const ctx = {
     remote: {
       session: {
         list: async () => ({ ok: true, value: { items: [{ sessionId: 's1', cwd: 'D:/proj' }] } }),
-        modelCatalog: async () => ({ ok: true, value: { groups: [] } }),
+      },
+      models: {
+        catalog: async () => {
+          catalogCalls += 1
+          return { ok: true, value: { groups: [], failures: [] } }
+        },
+      },
+      $on(event, cb) {
+        listeners.set(event, cb)
+        return () => listeners.delete(event)
       },
     },
     get(name) {
-      return name === 'remote.session' ? this.remote.session : undefined
+      if (name === 'remote.session') return this.remote.session
+      if (name === 'remote.models') return this.remote.models
+      return undefined
     },
     on(event, cb) {
       listeners.set(event, cb)
@@ -154,6 +166,15 @@ async function bootClient() {
     server,
     view,
     tick,
+    /** 当前宿主注册的 remote event 订阅（键为事件名）。 */
+    listeners,
+    catalogCalls: () => catalogCalls,
+    /** 手动触发一次 remote event，模拟主机推送。 */
+    fire(event) {
+      const cb = listeners.get(event)
+      assert.equal(typeof cb, 'function', '没有订阅 remote event：' + event)
+      cb()
+    },
     /** 手动跑一次 60 秒定时轮询。 */
     poll() {
       const timer = timers[timers.length - 1]
@@ -178,6 +199,20 @@ test('绑定改了之后，轮询会让模型位的 pack 名跟着变', async ()
 
     await client.poll()
     assert.equal(client.view(), 'beta | gpt-6.1-sol', '轮询之后仍是旧名字：已缓存的目录没有被重读')
+  } finally {
+    client.reset()
+  }
+})
+
+test('模型目录走 remote.models.catalog，适配器变化经 remote.$on 触发重读', async () => {
+  const client = await bootClient()
+  try {
+    await client.tick()
+    assert.equal(client.catalogCalls(), 1, 'apply 时没有读模型目录')
+
+    client.fire('llm/adapters-updated')
+    await client.tick()
+    assert.equal(client.catalogCalls(), 2, '适配器变化没有重读模型目录')
   } finally {
     client.reset()
   }

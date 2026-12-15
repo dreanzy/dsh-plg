@@ -19,24 +19,32 @@ import {
 /** 宿主的命令名规则，插件必须落在里面。 */
 const HOST_COMMAND_NAME = /^[a-z][a-z0-9_-]*$/u
 
-function lookup(services) {
+function lookup(services, { emit } = {}) {
   return {
     get(name) {
       const value = services[name]
       if (value instanceof Error) throw value
       return value
     },
+    ...(emit === undefined ? {} : { emit }),
   }
 }
 
 const server = (origin) => ({ getOrigin: () => origin })
+const webApp = (advertisedUrl) => ({ getAdvertisedUrl: () => advertisedUrl })
 const connection = (url) => ({ authenticatedUrl: () => url })
 
-/** 有 web 服务的一整套 ctx：后面所有「打开了没」的用例都基于它。 */
+/** 新版认证插件的行为：监听 `webserver/entry-url`，把带 token 的完整 URL 追加进 entries。 */
+const minted = (url) => (_thisArg, event, base, entries) => {
+  if (event !== 'webserver/entry-url') return
+  entries.push({ label: 'dsh web', url: url ?? base + '?token=abc', open: true })
+}
+
+/** 有 web 服务 + entry-url 认证插件的一整套 ctx：后面所有「打开了没」的用例都基于它。 */
 const wired = () => lookup({
   webServer: server('http://127.0.0.1:53211'),
-  connection: connection('http://127.0.0.1:53211/?token=abc'),
-})
+  webApp: webApp('http://127.0.0.1:53211'),
+}, { emit: minted('http://127.0.0.1:53211/?token=abc') })
 
 /** 假子进程：`event` 是最终发生的那件事，`out` 是它写进 stdout 的内容。 */
 function fakeChild({ out = '', event = 'close', code = 0, hang = false } = {}) {
@@ -124,17 +132,66 @@ test('端口还没绑定时给出可重试的说明', () => {
   assert.match(target.text, /绑定端口/)
 })
 
-test('有 connection 时拼出带 token 的登录 URL', () => {
+test('entry-url 有认证插件贡献时取带 token 的入口 URL', () => {
   const target = resolveTarget(wired())
   assert.deepEqual(target, { kind: 'url', url: 'http://127.0.0.1:53211/?token=abc' })
 })
 
-test('没有 connection 时退回裸 origin，尾斜杠不重复', () => {
-  const target = resolveTarget(lookup({ webServer: server('http://127.0.0.1:53211') }))
-  assert.deepEqual(target, { kind: 'url', url: 'http://127.0.0.1:53211/' })
+test('webApp 的 advertised URL 作为 entry-url 的 base（反代/publicUrl）', () => {
+  const seen = []
+  const target = resolveTarget(lookup({
+    webServer: server('http://127.0.0.1:53211'),
+    webApp: webApp('https://dsh.example.com/gui'),
+  }, {
+    emit(_thisArg, event, base, entries) {
+      seen.push(base)
+      entries.push({ label: 'dsh web', url: base + '?token=abc', open: true })
+    },
+  }))
+  assert.deepEqual(seen, ['https://dsh.example.com/gui/'])
+  assert.deepEqual(target, { kind: 'url', url: 'https://dsh.example.com/gui/?token=abc' })
 })
 
-test('拼 URL 抛错时降级为一句错误', () => {
+test('entry-url 没有贡献时退回 advertised/origin 裸地址，尾斜杠不重复', () => {
+  assert.deepEqual(
+    resolveTarget(lookup({ webServer: server('http://127.0.0.1:53211') })),
+    { kind: 'url', url: 'http://127.0.0.1:53211/' },
+  )
+  assert.deepEqual(
+    resolveTarget(lookup({ webServer: server('http://127.0.0.1:53211'), webApp: webApp('http://127.0.0.1:53211') })),
+    { kind: 'url', url: 'http://127.0.0.1:53211/' },
+  )
+})
+
+test('禁止自动打开标记的入口也接受，多条时优先 open', () => {
+  const target = resolveTarget(lookup({ webServer: server('http://127.0.0.1:53211') }, {
+    emit(_thisArg, event, base, entries) {
+      if (event !== 'webserver/entry-url') return
+      entries.push({ label: 'dsh web', url: base + '?token=first', open: false })
+      entries.push({ label: 'dsh web', url: base + '?token=second', open: true })
+    },
+  }))
+  assert.deepEqual(target, { kind: 'url', url: 'http://127.0.0.1:53211/?token=second' })
+})
+
+test('旧宿主有 connection.authenticatedUrl 时仍兼容', () => {
+  const target = resolveTarget(lookup({
+    webServer: server('http://127.0.0.1:53211'),
+    connection: connection('http://127.0.0.1:53211/?token=old'),
+  }))
+  assert.deepEqual(target, { kind: 'url', url: 'http://127.0.0.1:53211/?token=old' })
+})
+
+test('entry-url 分发抛错时降级为一句错误', () => {
+  const target = resolveTarget(lookup({ webServer: server('http://127.0.0.1:53211') }, {
+    emit() { throw new Error('listener boom') },
+  }))
+  assert.equal(target.kind, 'error')
+  assert.match(target.text, /拼登录 URL 失败/)
+  assert.match(target.text, /listener boom/)
+})
+
+test('旧宿主 connection.authenticatedUrl 抛错时降级为一句错误', () => {
   const target = resolveTarget(lookup({
     webServer: server('http://127.0.0.1:53211'),
     connection: { authenticatedUrl: () => { throw new Error('no launch token') } },

@@ -40,6 +40,20 @@ function childEnv(extra = {}) {
   return { ...env, DSH_HOME: HOME, ...extra }
 }
 
+/**
+ * 启动 dsh 的命令行。默认用 PATH 上的 `dsh`；升级验证时用 `DSH_BIN` 指向隔离安装的
+ * `lib/bin.js`（.js 结尾走当前 node），不动本机全局安装。
+ */
+const DSH = process.env.DSH_BIN || 'dsh'
+function dshCommand(args) {
+  if (/\.(?:m?js)$/i.test(DSH)) {
+    // Windows 走 shell，带空格的 node 路径要加引号。
+    const node = process.platform === 'win32' ? '"' + process.execPath + '"' : process.execPath
+    return [node, [DSH, ...args]]
+  }
+  return [DSH, args]
+}
+
 async function run(command, args) {
   runSeq += 1
   await mkdir(BASE, { recursive: true })
@@ -141,15 +155,15 @@ async function main() {
   await mkdir(HOME, { recursive: true })
   await mkdir(WORKSPACE, { recursive: true })
 
-  const created = await run('dsh', [PROFILE, '--from-default-profile', 'web', '--dump-config'])
+  const created = await run(...dshCommand([PROFILE, '--from-default-profile', 'web', '--dump-config']))
   if (created.code !== 0) throw new Error('建 profile 失败：' + created.stderr.slice(-800))
 
-  const installed = await run('dsh', ['plugin', '--profile', PROFILE, 'add', 'link:' + join(ROOT, 'packages', 'dsh-session-cleanup')])
+  const installed = await run(...dshCommand(['plugin', '--profile', PROFILE, 'add', 'link:' + join(ROOT, 'packages', 'dsh-session-cleanup')]))
   if (installed.code !== 0) throw new Error('装包失败：' + installed.stderr.slice(-800))
 
   const serverLog = join(BASE, 'server.log')
   const logFd = openSync(serverLog, 'a')
-  const server = spawn('dsh', ['--profile', PROFILE, '--no-open', '--port', String(PORT)], {
+  const server = spawn(...dshCommand(['--profile', PROFILE, '--no-open', '--port', String(PORT)]), {
     cwd: WORKSPACE,
     env: childEnv(),
     stdio: ['ignore', logFd, logFd],

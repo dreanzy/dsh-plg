@@ -52,7 +52,6 @@ Multi-context repo (presence of `GLOSSARY-MAP.md` at the root):
     │   ├── docs/model/GLOSSARY.md   ← 域级术语（模型、技能、MCP、插件四个域）
     │   ├── docs/skill/GLOSSARY.md
     │   └── docs/<域>/adr/           ← 域级决策
-    ├── dsh-lsp-lens/GLOSSARY.md
     └── dsh-tui-*/GLOSSARY.md
 ```
 

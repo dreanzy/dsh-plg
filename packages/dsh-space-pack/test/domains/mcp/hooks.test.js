@@ -67,7 +67,7 @@ function fakeAgent(id, cwd, sections) {
 }
 
 
-/** 带 tools 服务的 agent：`view(scope)` 返回当前可收窄名，`restrict` 记下每轮 deny。 */
+/** 带 tools 服务的 agent：`getAll(agent)` 返回当前可见工具定义，`restrict` 记下每轮 deny。 */
 function fakeToolAgent(id, cwd, sections, { restrictable, restricts }) {
   return {
     id,
@@ -85,7 +85,7 @@ function fakeToolAgent(id, cwd, sections, { restrictable, restricts }) {
         }
         if (key === 'tools') {
           return {
-            view: () => ({ restrictableNames: restrictable }),
+            getAll: () => restrictable.map((name) => ({ name })),
             restrict: ({ deny }) => {
               restricts.push([...deny])
               return () => {}
@@ -135,7 +135,7 @@ test('工具表晚到：tools/change 之后补上掩码，且同指纹只补一�
   const hooks = installHooks({ context: evented.context, pool: fakePool().pool, scan, shieldedServers: async () => ['s1'] })
   const sections = []
   const restricts = []
-  /** 可收窄名是「工具表」本身：先空，再补上，模拟 mcp-client 异步连上。 */
+  /** 可见工具是「工具表」本身：先空，再补上，模拟 mcp-client 异步连上。 */
   const restrictable = []
   const agent = fakeToolAgent('a1', 'D:/proj', sections, { restrictable, restricts })
   await evented.emit('agent/created', { agent })
@@ -202,14 +202,15 @@ test('shieldedServers 命中时按前缀算出 deny 并调用 restrict', async (
   const restrictions = []
   const denials = []
   const tools = {
-    view: () => ({
-      restrictableNames: [
+    getAll: (scope) => {
+      assert.equal(scope, agent, 'scope 必须传 agent 本体')
+      return [
         'mcp__joplin__search',
         'mcp__joplin__read',
         'mcp__unity__batch',
         'web_search',
-      ],
-    }),
+      ].map((name) => ({ name }))
+    },
     restrict: (filter) => {
       restrictions.push(filter)
       return () => denials.push('lifted')
@@ -251,8 +252,8 @@ test('并发重算不会丢掉段句柄', async () => {
       get: (key) => (key === 'systemPrompt'
         ? {
             getSectionOrder: () => 3100,
+            // 新宿主同层同名不再抛错（后注册胜出）；这里按新语义只记账。
             section: (spec) => {
-              if (registered.has(spec.name)) throw new Error('already registered in this scope')
               registered.add(spec.name)
               return () => { registered.delete(spec.name) }
             },
@@ -283,7 +284,7 @@ test('并发重算不会丢掉段句柄', async () => {
 test('没有要罩的 server 时不调用 restrict', async () => {
   const evented = fakeEventContext()
   let calls = 0
-  const tools = { view: () => ({ restrictableNames: ['mcp__x__y'] }), restrict: () => { calls += 1; return () => {} } }
+  const tools = { getAll: () => [{ name: 'mcp__x__y' }], restrict: () => { calls += 1; return () => {} } }
   const agent = {
     id: 'a1',
     session: { header: { cwd: 'D:/proj' } },

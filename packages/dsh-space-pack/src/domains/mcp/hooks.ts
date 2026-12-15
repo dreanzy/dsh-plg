@@ -42,29 +42,39 @@ function cwdOf(agent: AgentLike): string | null {
 }
 
 /** 该 agent 作用域里的 tools 服务。必须用 `agent.ctx` 取，否则 `restrict` 会落到全局层并抛错。 */
-function toolsOf(agent: AgentLike): { view?: unknown; restrict?: unknown } | null {
+function toolsOf(agent: AgentLike): { getAll?: unknown; restrict?: unknown } | null {
   const get = agent.ctx?.get
   if (typeof get !== 'function') return null
   try {
     const service = get.call(agent.ctx, 'tools')
-    return typeof service === 'object' && service !== null ? (service as { view?: unknown; restrict?: unknown }) : null
+    return typeof service === 'object' && service !== null ? (service as { getAll?: unknown; restrict?: unknown }) : null
   } catch {
     return null
   }
 }
 
 /**
- * 该 agent 这一轮要遮蔽的工具名：按全局工具表里可限制的名字算 deny。
+ * 该 agent 这一轮要遮蔽的工具名：按它当前可见的工具表算 deny。
  *
- * scope 传 agent 本体：dsh-scope 按对象身份索引，传 ctx 或替身都查不到 agent 层。
+ * 0.3.0 起 `tools.view()` 已移除，改读根注册表的 `getAll(scope)`。
+ * scope 传 agent 本体：dsh-scope 按对象身份索引（`ScopeKey = object`），
+ * 工具步骤里的 `ToolStep.agent === scope` 就是它，传 ctx 或替身穿不过去。
+ *
+ * shortcut: PTC 工具根下 `getAll()` 只返回 `run_code`，没有公开 API 能列出程序
+ * 绑定；那种部署里遮蔽名单为空，MCP 工具仍可在程序里调用。等上游提供列举入口，
+ * 或部署确定只用 native 根时再处理。
  */
 function denyFor(agent: AgentLike, servers: readonly string[]): readonly string[] {
   if (servers.length === 0) return []
   const tools = toolsOf(agent)
-  const view = tools?.view
-  if (tools === null || typeof view !== 'function') return []
-  const resolved = view.call(tools, agent) as { restrictableNames?: Iterable<string> } | undefined
-  return denyNamesFor(resolved?.restrictableNames ?? [], servers)
+  const getAll = tools?.getAll
+  if (tools === null || typeof getAll !== 'function') return []
+  const definitions = (getAll as (scope?: unknown) => unknown).call(tools, agent) as readonly { name?: unknown }[] | undefined
+  const names: string[] = []
+  for (const definition of definitions ?? []) {
+    if (typeof definition?.name === 'string') names.push(definition.name)
+  }
+  return denyNamesFor(names, servers)
 }
 
 function promptOf(agent: AgentLike): Record<string, unknown> | null {
@@ -154,7 +164,8 @@ export interface Hooks {
  *
  * 为什么必须 per-agent：`systemPrompt.section` 注册在哪个 ctx，段就属于哪一层。
  * 在 root ctx 注册只能得到一份全局段，工作区差异表达不出来。所以每个 agent 在
- * 自己的 `agent.ctx` 上注册同名段——scoped 段会遮蔽全局段，这正是我们要的效果。
+ * 自己的 `agent.ctx` 上注册同名段——新宿主按「最近作用域优先、同层后注册胜出」
+ * 解析同名段，agent 作用域那份因此顶掉全局那份，这正是我们要的效果。
  *
  * 三条纪律：
  * 1. `agent/created` 是 serial 派发，监听器抛错会让**会话创建失败**，所以这一层
@@ -299,8 +310,8 @@ export function installHooks(deps: HookDeps): Hooks {
   /**
    * 工具表变化后补一次重算。
    *
-   * `mcp-client` 是异步连上之后才注册工具的，`agent/created` 那一刻全局工具表常常还是
-   * 空的——此时 `restrict({ deny })` 没有名字可遮蔽（实测：那时 `restrictableNames` 为空）。
+   * `mcp-client` 是异步连上之后才注册工具的，`agent/created` 那一刻工具表常常还是
+   * 空的——此时 `getAll(agent)` 看不到 `mcp__` 前缀的工具，deny 为空，不施加掩码。
    * 原先靠一次 1500 ms 的定时器赌「连接已完成」：慢连接（远程 server）下那一轮仍为空，
    * 此后没有事件再触发，掩码就再也不生效。改成订阅 + 去抖：
    *

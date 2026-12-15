@@ -86,12 +86,23 @@
         remote = null
       }
       // 退一步再取一次：某些作用域只挂了子命名空间本身，没有外层 remote。
-      if (remote === null || !remote.session) {
+      // 两个命名空间各自探测：`ctx.get` 对取不到的服务会抛错，一个缺了不该连坐另一个。
+      const pick = (name) => {
         try {
-          const session = typeof ctx.get === 'function' ? ctx.get('remote.session') : undefined
-          if (session) remote = { session: session }
+          return typeof ctx.get === 'function' ? ctx.get(name) : undefined
         } catch {
-          // 取不到就保持 null，面板会显示「没有模型目录」而不是崩。
+          return undefined
+        }
+      }
+      if (remote === null || !remote.session || !remote.models) {
+        const current = remote || {}
+        const session = current.session || pick('remote.session')
+        const models = current.models || pick('remote.models')
+        if (session || models) {
+          remote = {
+            ...(session ? { session: session } : {}),
+            ...(models ? { models: models } : {}),
+          }
         }
       }
       const host = { ctx: ctx, remote: remote }

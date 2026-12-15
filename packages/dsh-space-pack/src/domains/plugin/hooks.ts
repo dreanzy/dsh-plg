@@ -39,23 +39,19 @@ export interface RestrictFilter {
 export interface ToolDefinitionLike {
   readonly name: string
   readonly description?: string
-}
-
-export interface ToolSchemaLike {
-  readonly name: string
-  readonly description?: string
   readonly parameters?: unknown
 }
 
 /**
  * 宿主 tools 服务在本插件用到的面。
  *
+ * 0.3.0 起 `definitions()`/`schemas()` 已移除，读数统一走根注册表的 `getAll(scope)`；
+ * scope 传 agent 本体（dsh-scope 的 `ScopeKey` 就是它）。
  * restrict 可选：0.2.1 之前的宿主没有它。调用点必须显式判一次
  * typeof … === 'function'，那个分支正是「旧宿主照常加载、面板标红」的实现。
  */
 export interface ToolsFace {
-  definitions(scope?: unknown, toolSet?: unknown): readonly ToolDefinitionLike[]
-  schemas(scope?: unknown, toolSet?: unknown): readonly ToolSchemaLike[]
+  getAll(scope?: unknown): readonly ToolDefinitionLike[]
   restrict?(filter: RestrictFilter): () => unknown
 }
 
@@ -168,12 +164,12 @@ function buildSnapshot(catalog: Catalog | null, resolver: Effective): Snapshot {
  * - `candidateTools`：包源码里出现过的 name 字面量，且没有第二个包写过它。
  *
  * 两个过滤都不能省：
- * - 只在当前清单里：restrict() 对未知全局工具名直接抛错，而宿主对整批校验，
- *   一个残留名字会让全部限制失败。目录里记着但已被卸载的插件工具必须挡在外面。
- *   这一条同时也挡住了候选名的过期形态：名字不再真实注册，就不会进掩码。
- * - 锁定工具永不进：run_code 被宿主判为保留名，写进去同样是整批拒绝。
+ * - 只在当前清单里：0.3.0 起 restrict({deny}) 接受尚无来源提供的名字，不再因未知名
+ *   整批抛错；但把当前不可见的名字写进掩码，会在同名工具以后出现时把它直接关掉。
+ *   目录里记着但已被卸载的插件工具必须挡在外面，候选名的过期形态也一并挡掉。
+ * - 锁定工具永不进：run_code 被宿主判为保留名，写进去同样会被宿主拒绝。
  *
- * deniedBefore 并入清单是必需的：限制一生效 definitions() 就看不见被关掉的工具，
+ * deniedBefore 并入清单是必需的：限制一生效 getAll() 就看不见被关掉的工具，
  * 只用可见集合求值会得出「没有要关的」→ 释放 → 下一轮又出现，每次重算都白重建掩码。
  */
 function denyFor(
@@ -227,23 +223,6 @@ interface AgentState {
   denied: readonly string[]
   /** 段通道读的快照。null 表示这一轮没算成（目录或策略不可用）。 */
   snapshot: Snapshot | null
-}
-
-/**
- * 从宿主拒绝信息里取出被判为「未知全局工具」的名字。
- *
- * 错误形如 tools.restrict() names unknown global tool "x", "y"; known global tools: …
- * 只认引号内的片段，调用方还要再和掩码比对，避免把消息里其他引号内容当成名字。
- */
-function unknownNamesIn(error: unknown, candidates: readonly string[]): string[] {
-  const message = error instanceof Error ? error.message : String(error)
-  const present = new Set(candidates)
-  const out: string[] = []
-  for (const match of message.matchAll(/"([^"]+)"/g)) {
-    const name = match[1]
-    if (name !== undefined && present.has(name) && !out.includes(name)) out.push(name)
-  }
-  return out
 }
 
 /* ------------------------------------------------------------------ *
@@ -438,7 +417,7 @@ export function installHooks(ctx: PluginContext, options?: HooksOptions): HooksH
       // 清单必须带 scope 读：agent preset 挂载的那批工具不在全局视图里，
       // 用全局视图算掩码会漏掉它们，表现为「关了却还看得见」。
       visible = new Set<string>()
-      for (const definition of tools.definitions(state.agent.raw)) {
+      for (const definition of tools.getAll(state.agent.raw)) {
         if (typeof definition?.name === 'string') visible.add(definition.name)
       }
     } catch (error) {
@@ -473,37 +452,25 @@ export function installHooks(ctx: PluginContext, options?: HooksOptions): HooksH
         return null
       }
 
-      // 掩码可能含「两次重算之间被卸载」的名字，宿主对整批校验，任一未知名都会让
-      // 全部限制失败。剔除未知名后重试一次：其余工具照样关闭，被剔的名字进 stuck，
-      // 由面板显示为「关不掉」，而不是静默失效。
-      let candidate = hidden
-      for (let attempt = 0; attempt < 2; attempt += 1) {
-        try {
-          const dispose = restrict.call(tools, { deny: candidate })
-          planned = candidate
-          return () => {
-            try {
-              dispose()
-            } catch {
-              // 释放失败只影响内存，下一次重算会重建。
-            }
+      // 0.3.0 起 restrict({deny}) 不再校验未知名字（接受尚无来源提供的名称），
+      // 旧「剔除未知名后重试」的分支已无对象；失败时按原样告警并保持现状。
+      try {
+        const dispose = restrict.call(tools, { deny: hidden })
+        planned = hidden
+        return () => {
+          try {
+            dispose()
+          } catch {
+            // 释放失败只影响内存，下一次重算会重建。
           }
-        } catch (error) {
-          const unknown = unknownNamesIn(error, candidate)
-          const remaining = candidate.filter((name) => !unknown.includes(name))
-          if (unknown.length === 0 || remaining.length === 0) {
-            capabilities.warnOnce(
-              'restrict-failed',
-              '施加限制失败，本会话保持原状（agent=' + state.agent.id + '）：' + String(error),
-            )
-            return null
-          }
-          candidate = remaining
-          stuckNow = [...new Set([...stuckNow, ...unknown])]
-          ctx.logger.warn('dsh-plugin-pack: 以下名字无法限制，已跳过：' + unknown.join(', '))
         }
+      } catch (error) {
+        capabilities.warnOnce(
+          'restrict-failed',
+          '施加限制失败，本会话保持原状（agent=' + state.agent.id + '）：' + String(error),
+        )
+        return null
       }
-      return null
     })
 
     // 被 release 或更新的一次顶掉：这一轮没有落地，一条记录都不要碰。
@@ -523,7 +490,7 @@ export function installHooks(ctx: PluginContext, options?: HooksOptions): HooksH
     // 复验：限制只作用于继承来的全局工具，agent 作用域自己注册的同名工具不受影响。
     try {
       const after = new Set<string>()
-      for (const definition of tools.definitions(state.agent.raw)) {
+      for (const definition of tools.getAll(state.agent.raw)) {
         if (typeof definition?.name === 'string') after.add(definition.name)
       }
       const stuck = hidden.filter((name) => after.has(name))

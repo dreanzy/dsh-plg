@@ -4,7 +4,7 @@ import { HOST_PACKAGES } from './types.js'
 import { candidateTools, defaultCatalogFeed, describeOfficialScopes, type CatalogFeed } from './catalog.js'
 import { resolveSession, type Rank, type RouteContext, type SessionResolution } from '../../core/index.js'
 import { effective, type EffectiveDiff, type EffectiveRow } from './effective.js'
-import type { Support, ToolSchemaLike, ToolsFace } from './hooks.js'
+import type { Support, ToolDefinitionLike, ToolsFace } from './hooks.js'
 import { defaultPackOf } from './policy.js'
 import { applyCommands, loadState, previewCommands, type PolicyState } from './store.js'
 import {
@@ -44,7 +44,7 @@ export interface PluginRow {
   readonly tools: number
   /** 识别到的段数。 */
   readonly sections: number
-  /** 工具 schema 的估算 token（schemas(scope) 投影长度 / 4）。 */
+  /** 工具 schema 的估算 token（getAll(scope) 定义投影长度 / 4）。 */
   readonly toolVolume: number
   /** 段字符数。 */
   readonly sectionChars: number
@@ -287,10 +287,14 @@ async function currentCatalog(
   return { catalog, pending: (catalog === null || catalog.complete === false) && state.scanning !== null }
 }
 
-/** 工具 schema 的体积口径：投影的 JSON 字符数除以 4 向上取整。 */
-function volumeOf(schema: ToolSchemaLike): number {
+/** 工具 schema 的体积口径：模型可见的三字段（name/description/parameters）JSON 字符数除以 4 向上取整。 */
+function volumeOf(definition: ToolDefinitionLike): number {
   try {
-    return Math.ceil(JSON.stringify(schema).length / 4)
+    return Math.ceil(JSON.stringify({
+      name: definition.name,
+      description: definition.description,
+      parameters: definition.parameters,
+    }).length / 4)
   } catch {
     // 定义里有循环引用或 BigInt 时 stringify 会抛。体积记 0 不影响正确性。
     return 0
@@ -301,7 +305,7 @@ function tryNames(tools: ToolsFace | null, scope: unknown): Set<string> | null {
   if (tools === null) return null
   try {
     const names = new Set<string>()
-    for (const definition of tools.definitions(scope)) {
+    for (const definition of tools.getAll(scope)) {
       if (typeof definition?.name === 'string') names.add(definition.name)
     }
     return names
@@ -314,9 +318,9 @@ function tryVolumes(tools: ToolsFace | null, scope: unknown): Map<string, number
   if (tools === null) return null
   try {
     const volumes = new Map<string, number>()
-    for (const schema of tools.schemas(scope)) {
-      if (typeof schema?.name !== 'string') continue
-      volumes.set(schema.name, volumeOf(schema))
+    for (const definition of tools.getAll(scope)) {
+      if (typeof definition?.name !== 'string') continue
+      volumes.set(definition.name, volumeOf(definition))
     }
     return volumes
   } catch {
@@ -360,7 +364,7 @@ interface BuildInput {
 /**
  * 造面板视图。
  *
- * 工具数与体积取实测（definitions/schemas 带 scope），不是目录里的静态记录：
+ * 工具数与体积取实测（getAll 带 scope），不是目录里的静态记录：
  * 目录是扫描那一刻的快照，而已卸载的插件的工具不该继续算在面板上。
  * 实测读不到时退回目录记录，并在 warnings 里说明——比显示 0 诚实。
  */
@@ -514,7 +518,7 @@ function rootTools(ctx: RouteContext): ToolsFace | null {
  * 挑一个活跃会话，拿它的 scope 读清单。
  *
  * 全局面板也必须带 scope：agent preset 挂载的工具注册在 preset 层，
- * definitions() 不传 scope 时只看得见根 ctx 的那几个，面板会缺掉一大截。
+ * getAll() 不传 scope 时只看得见根 ctx 的那几个，面板会缺掉一大截。
  * 没有任何活跃会话时退回全局层：清单偏少，但那是暂时状态，新建会话即恢复。
  */
 function pickAgent(ctx: RouteContext): unknown {

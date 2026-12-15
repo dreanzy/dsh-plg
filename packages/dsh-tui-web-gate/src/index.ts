@@ -28,14 +28,26 @@ export type BlockResult =
 /** 最小服务读取面；`get` 对已声明但此刻取不到的服务会抛，调用方必须包住。 */
 export interface Lookup {
   readonly get: (name: string) => unknown
+  /** cordis 的事件分发；`webserver/entry-url` 靠它向认证插件收集带 token 的入口 URL。 */
+  readonly emit?: (thisArg: unknown, event: string, ...args: unknown[]) => void
 }
 
 interface WebServerLike {
   getOrigin(): string
 }
 
+interface WebAppLike {
+  getAdvertisedUrl(): string
+}
+
+interface WebEntryLike {
+  readonly url?: unknown
+  readonly open?: unknown
+}
+
+/** 旧宿主（0.2.2 及以前）的登录 URL 入口；0.3.0-rc.2 起已从 connection 移除。 */
 interface ConnectionLike {
-  authenticatedUrl(baseUrl: string): string
+  authenticatedUrl?(baseUrl: string): string
 }
 
 type CommandOutcome = { kind: 'success'; text: string } | { kind: 'error'; text: string }
@@ -89,7 +101,32 @@ function service<T>(ctx: Lookup, serviceName: string): T | undefined {
   }
 }
 
-/** 本进程 Web GUI 的登录 URL：origin 来自 webServer，token 来自 connection。 */
+/** 对外公布的根地址：优先 webApp 的 advertised URL（反代/publicUrl），否则 webServer 的 origin。 */
+function advertisedBase(ctx: Lookup, origin: string): string {
+  const app = service<WebAppLike>(ctx, 'webApp')
+  if (app !== undefined && typeof app.getAdvertisedUrl === 'function') {
+    try {
+      const url = app.getAdvertisedUrl()
+      if (typeof url === 'string' && url !== '') return url.endsWith('/') ? url : url + '/'
+    } catch {
+      // 读不到 advertised URL 时按原 origin 走，不因此判失败。
+    }
+  }
+  return origin + '/'
+}
+
+/** 向 `webserver/entry-url` 的监听者（认证插件）收集完整入口 URL；没有贡献返回 undefined。 */
+function tokenizedEntry(ctx: Lookup, server: WebServerLike, base: string): string | undefined {
+  if (typeof ctx.emit !== 'function') return undefined
+  const entries: WebEntryLike[] = []
+  ctx.emit(server, 'webserver/entry-url', base, entries)
+  const usable = entries.filter((entry): entry is { url: string; open?: unknown } =>
+    typeof entry === 'object' && entry !== null && typeof entry.url === 'string' && entry.url !== '')
+  const picked = usable.find((entry) => entry.open === true) ?? usable[0]
+  return picked?.url
+}
+
+/** 本进程 Web GUI 的登录 URL：base 取 advertised/origin，token 向 entry-url 认证插件现收。 */
 export function resolveTarget(ctx: Lookup): Target {
   const server = service<WebServerLike>(ctx, 'webServer')
   if (server === undefined) {
@@ -104,9 +141,19 @@ export function resolveTarget(ctx: Lookup): Target {
   } catch {
     return { kind: 'error', text: 'web 服务还没绑定端口，等启动完成再试' }
   }
-  const base = origin + '/'
+  const base = advertisedBase(ctx, origin)
+  let entryUrl: string | undefined
+  try {
+    entryUrl = tokenizedEntry(ctx, server, base)
+  } catch (error) {
+    return { kind: 'error', text: '拼登录 URL 失败：' + reason(error) }
+  }
+  if (entryUrl !== undefined) return { kind: 'url', url: entryUrl }
+  // 旧宿主没有 entry-url 事件，回退 connection.authenticatedUrl；都没有就退回裸地址。
   const connection = service<ConnectionLike>(ctx, 'connection')
-  if (connection === undefined) return { kind: 'url', url: base }
+  if (connection === undefined || typeof connection.authenticatedUrl !== 'function') {
+    return { kind: 'url', url: base }
+  }
   try {
     return { kind: 'url', url: connection.authenticatedUrl(base) }
   } catch (error) {
