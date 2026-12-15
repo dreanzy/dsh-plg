@@ -3,7 +3,7 @@ import { createAgentLifecycle, cwdFromAgent } from '../../core/index.js'
 import { effective, type Effective } from './effective.js'
 import { createReconciler } from '../../core/index.js'
 import { loadState, type PolicyState } from './store.js'
-import { LOCKED_TOOLS, type Catalog } from './types.js'
+import { LOCKED_TOOLS, RUN_CODE_TOOL, type Catalog } from './types.js'
 
 /**
  * 生效层：把「停用插件」落到两条通道上。
@@ -164,10 +164,14 @@ function buildSnapshot(catalog: Catalog | null, resolver: Effective): Snapshot {
  * - `candidateTools`：包源码里出现过的 name 字面量，且没有第二个包写过它。
  *
  * 两个过滤都不能省：
- * - 只在当前清单里：0.3.0 起 restrict({deny}) 接受尚无来源提供的名字，不再因未知名
- *   整批抛错；但把当前不可见的名字写进掩码，会在同名工具以后出现时把它直接关掉。
+ * - 只在当前清单里（native 根）：0.3.0 起 restrict({deny}) 接受尚无来源提供的名字，不再因
+ *   未知名整批抛错；但把当前不可见的名字写进掩码，会在同名工具以后出现时把它直接关掉。
  *   目录里记着但已被卸载的插件工具必须挡在外面，候选名的过期形态也一并挡掉。
  * - 锁定工具永不进：run_code 被宿主判为保留名，写进去同样会被宿主拒绝。
+ *
+ * 例外是 PTC 根：它的 getAll() 只列 run_code，绑定名一个都取不到，拿可见清单过滤会让
+ * 掩码恒为空。此时改用**完整目录**里停用包的声明名/候选名直接 deny（宿主接受未知名），
+ * 归属冲突与锁定工具两道过滤照旧。
  *
  * deniedBefore 并入清单是必需的：限制一生效 getAll() 就看不见被关掉的工具，
  * 只用可见集合求值会得出「没有要关的」→ 释放 → 下一轮又出现，每次重算都白重建掩码。
@@ -177,6 +181,7 @@ function denyFor(
   resolver: Effective,
   visible: ReadonlySet<string>,
   deniedBefore: readonly string[],
+  ptcRoot: boolean,
 ): string[] {
   const known = new Set<string>(visible)
   for (const name of deniedBefore) known.add(name)
@@ -203,7 +208,7 @@ function denyFor(
     const names = candidates === undefined ? plugin.tools : [...plugin.tools, ...candidates]
     for (const name of names) {
       if (LOCKED_TOOLS.has(name)) continue
-      if (!known.has(name)) continue
+      if (!ptcRoot && !known.has(name)) continue
       const set = owners.get(name)
       // 还有别的包开着并且也声明这个名字：不关。
       if (set !== undefined && [...set].some((pkg) => resolver.isOpen(pkg))) continue
@@ -211,6 +216,14 @@ function denyFor(
     }
   }
   return [...out].sort()
+}
+
+/**
+ * 当前 agent 选中的是不是 PTC 根：PTC 根的 getAll() 只列出保留入口 run_code，
+ * native 根不会把 run_code 放进可见工具表。
+ */
+function isPtcRoot(visible: ReadonlySet<string>): boolean {
+  return visible.size === 1 && visible.has(RUN_CODE_TOOL)
 }
 
 interface AgentState {
@@ -397,6 +410,12 @@ export function installHooks(ctx: PluginContext, options?: HooksOptions): HooksH
       capabilities.warnOnce('catalog-missing', '插件目录尚未就绪，本轮不改变限制')
       return
     }
+    if (catalog.complete === false) {
+      // 残缺目录可能还没扫到某个包（或它的候选名），照着算出的掩码会漏遮甚至错遮。
+      // 保持原状，等完整目录就绪后由 bootstrap/reapply 重算。
+      capabilities.warnOnce('catalog-incomplete', '插件目录尚未完整，本轮不改变限制')
+      return
+    }
 
     // 求值链只在这里组装一次：段通道与工具掩码读的是同一份结论。
     // 绑定悬空或未绑定时 `loaded.pack` 为 `null`，求值自然退回 default；
@@ -425,7 +444,7 @@ export function installHooks(ctx: PluginContext, options?: HooksOptions): HooksH
       return
     }
 
-    const hidden = denyFor(catalog, answer, visible, state.denied)
+    const hidden = denyFor(catalog, answer, visible, state.denied, isPtcRoot(visible))
     const key = hidden.join(',')
     // 计划没变就跳过：这层判断留在调用方，模块只负责落地。
     if (key === state.key) return
@@ -488,6 +507,7 @@ export function installHooks(ctx: PluginContext, options?: HooksOptions): HooksH
     state.stuck = stuckNow
 
     // 复验：限制只作用于继承来的全局工具，agent 作用域自己注册的同名工具不受影响。
+    // PTC 根的 getAll() 恒为 run_code，看不到绑定名，这里的 stuck 为空属预期。
     try {
       const after = new Set<string>()
       for (const definition of tools.getAll(state.agent.raw)) {
@@ -573,9 +593,43 @@ export function installHooks(ctx: PluginContext, options?: HooksOptions): HooksH
     return result
   }
 
+  /**
+   * 工具表在会话创建之后才变化（插件晚注册、换根、目录补扫后拿到完整工具面）：
+   * 重算一次已登记的会话。宿主每次注册/限制都会发 tools/change，所以做尾随去抖，
+   * 自己 restrict 产生的事件在下一轮因名单不变而跳过，不会形成循环。
+   */
+  let toolsTimer: ReturnType<typeof setTimeout> | null = null
+  let reapplyChain: Promise<void> | null = null
+  let reapplyAgain = false
+  const rerunAfterToolsChange = (): void => {
+    if (reapplyChain !== null) {
+      reapplyAgain = true
+      return
+    }
+    reapplyChain = lifecycle
+      .applyAll()
+      .catch((error: unknown) => ctx.logger.warn('dsh-plugin-pack: 工具变化后重算失败：' + String(error)))
+      .finally(() => {
+        reapplyChain = null
+        if (reapplyAgain) {
+          reapplyAgain = false
+          rerunAfterToolsChange()
+        }
+      })
+  }
+  const onToolsChange = (): void => {
+    if (toolsTimer !== null) clearTimeout(toolsTimer)
+    toolsTimer = setTimeout(() => {
+      toolsTimer = null
+      rerunAfterToolsChange()
+    }, 50)
+    toolsTimer.unref?.()
+  }
+
   const offCreated = ctx.on('agent/created', lifecycle.created)
   // 事件名必须带斜杠，与宿主 emit 的字符串逐字一致；写成点号不会报错，也永远不会被调用。
   const offDisposed = ctx.on('agent/disposed', lifecycle.disposed)
+  const offToolsChange = ctx.on('tools/change', onToolsChange)
   let offAssemble: (() => void) | null = null
   try {
     offAssemble = ctx.on('system-prompt/assemble', onAssemble)
@@ -585,7 +639,12 @@ export function installHooks(ctx: PluginContext, options?: HooksOptions): HooksH
   }
 
   const stopAll = (): void => {
-    for (const off of [offCreated, offDisposed, offAssemble]) {
+    if (toolsTimer !== null) {
+      clearTimeout(toolsTimer)
+      toolsTimer = null
+    }
+    reapplyAgain = false
+    for (const off of [offCreated, offDisposed, offToolsChange, offAssemble]) {
       if (off === null) continue
       try {
         off()

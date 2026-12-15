@@ -10,10 +10,42 @@ import {
   defaultCatalogFeed,
   describeOfficialScopes,
   fingerprint,
+  loadCompleteCatalog,
   nodeModulesRoots,
   profileScanCertain,
   setProfileDirHint,
 } from '../../../lib/domains/plugin/catalog.js'
+
+test('loadCompleteCatalog 在残缺后重试到完整目录', async () => {
+  const incomplete = { key: 'a', plugins: [], orphanTools: [], orphanSections: [], complete: false }
+  const complete = { ...incomplete, complete: true }
+  let loads = 0
+  const feed = {
+    read: () => complete,
+    load: async () => {
+      loads += 1
+      return loads === 1 ? incomplete : complete
+    },
+  }
+  const result = await loadCompleteCatalog(feed, { delayMs: 0 })
+  assert.equal(result, complete)
+  assert.equal(loads, 2)
+})
+
+test('loadCompleteCatalog 尝试耗尽仍残缺时返回 null', async () => {
+  const incomplete = { key: 'a', plugins: [], orphanTools: [], orphanSections: [], complete: false }
+  let loads = 0
+  const feed = {
+    read: () => null,
+    load: async () => {
+      loads += 1
+      return incomplete
+    },
+  }
+  const result = await loadCompleteCatalog(feed, { attempts: 3, delayMs: 0 })
+  assert.equal(result, null)
+  assert.equal(loads, 3)
+})
 
 /**
  * 假 profile：`package.json` 带 `dsh.profile.bundles`（识别 profile 的唯一判据），

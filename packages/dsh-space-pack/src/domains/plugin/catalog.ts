@@ -1388,3 +1388,28 @@ export const defaultCatalogFeed: CatalogFeed = {
   read: () => readCachedCatalog(),
   load: (options) => loadCatalog(options),
 }
+
+/** 冷启动预热拿到完整目录的最多尝试次数与重试间隔。 */
+const COMPLETE_CATALOG_ATTEMPTS = 4
+const COMPLETE_CATALOG_RETRY_MS = 250
+
+/**
+ * 反复 load 直到拿到完整目录；用完尝试次数仍残缺时返回 null。
+ *
+ * 首扫有 5 秒预算，包多时第一次常常只扫到一部分（complete: false）。缓存里的
+ * 残缺记录不会短路下一次 load，所以紧接着重扫通常就能拿到完整目录。hook 只认
+ * 完整目录，调用方拿到 null 时应跳过施加，不能再拿残缺名单冒充结论。
+ */
+export async function loadCompleteCatalog(
+  feed: CatalogFeed = defaultCatalogFeed,
+  options?: { readonly attempts?: number; readonly delayMs?: number; readonly warn?: (message: string) => void },
+): Promise<Catalog | null> {
+  const attempts = Math.max(1, options?.attempts ?? COMPLETE_CATALOG_ATTEMPTS)
+  const delayMs = Math.max(0, options?.delayMs ?? COMPLETE_CATALOG_RETRY_MS)
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    const catalog = await feed.load(options?.warn === undefined ? undefined : { warn: options.warn })
+    if (catalog.complete !== false) return catalog
+    if (attempt < attempts) await new Promise((resolve) => setTimeout(resolve, delayMs))
+  }
+  return null
+}

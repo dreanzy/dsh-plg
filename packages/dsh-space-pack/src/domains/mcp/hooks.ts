@@ -54,22 +54,24 @@ function toolsOf(agent: AgentLike): { getAll?: unknown; restrict?: unknown } | n
 }
 
 /**
- * 该 agent 这一轮要遮蔽的工具名：按它当前可见的工具表算 deny。
+ * 该 agent 这一轮要遮蔽的工具名：按全局层（unscoped）工具表算 deny。
  *
  * 0.3.0 起 `tools.view()` 已移除，改读根注册表的 `getAll(scope)`。
- * scope 传 agent 本体：dsh-scope 按对象身份索引（`ScopeKey = object`），
- * 工具步骤里的 `ToolStep.agent === scope` 就是它，传 ctx 或替身穿不过去。
- *
- * shortcut: PTC 工具根下 `getAll()` 只返回 `run_code`，没有公开 API 能列出程序
- * 绑定；那种部署里遮蔽名单为空，MCP 工具仍可在程序里调用。等上游提供列举入口，
- * 或部署确定只用 native 根时再处理。
+ * 这里一律读**不带 scope** 的 `getAll()`：它走 unscoped 根（web / headless 上是 native），
+ * 列出全局层注册的工具名。两个原因：
+ * - `mcp-client` 统一注册在全局层；agent 作用域里的 `mcp_load` 等同名副本本来就不受
+ *   restrict 约束，不在遮蔽范围内。
+ * - 带 agent 的视图会被自己的限制改写：限制一施加，`getAll(agent)` 就看不到那些
+ *   `mcp__*` 名字，下一轮 deny 变空、释放限制，工具又出现（native 下几秒一轮的振荡）。
+ *   PTC 根的 `getAll(agent)` 更是只返回 `run_code`。unscoped 视图不随 agent 的限制变化，
+ *   两种根下名单都稳定。unscoped 根不可用时照旧降级为空。
  */
 function denyFor(agent: AgentLike, servers: readonly string[]): readonly string[] {
   if (servers.length === 0) return []
   const tools = toolsOf(agent)
   const getAll = tools?.getAll
   if (tools === null || typeof getAll !== 'function') return []
-  const definitions = (getAll as (scope?: unknown) => unknown).call(tools, agent) as readonly { name?: unknown }[] | undefined
+  const definitions = (getAll as (target?: unknown) => unknown).call(tools) as readonly { name?: unknown }[] | undefined
   const names: string[] = []
   for (const definition of definitions ?? []) {
     if (typeof definition?.name === 'string') names.push(definition.name)
@@ -315,26 +317,57 @@ export function installHooks(deps: HookDeps): Hooks {
    * 原先靠一次 1500 ms 的定时器赌「连接已完成」：慢连接（远程 server）下那一轮仍为空，
    * 此后没有事件再触发，掩码就再也不生效。改成订阅 + 去抖：
    *
-   * - 去抖 200 ms：`tools/change` 是**全局未过滤**通知，本插件自己调 `restrict` 也会收到，
-   *   逐个落地会变成一场自我驱动的重算风暴；合并成一次。
+   * - 尾随去抖 200 ms：`tools/change` 是**全局未过滤**通知，本插件自己调 `restrict` 也会收到，
+   *   逐个落地会变成一场自我驱动的重算风暴；每个事件重置计时，安静 200 ms 后才重算一次，
+   *   最后注册的那批工具不会落在计时器盲区里。
+   * - 在飞补跑：一轮重算期间又来的事件只记一个标记，结束后再排一轮，不并发跑、也不丢。
    * - 指纹在 `reconcileOnce` 里挡住结论未变的落地：订阅变便宜的前提是「同计划不重装」，
    *   否则每次注册都释放再注册一遍名册段。
    */
-  const onToolsChange = (): void => {
-    if (toolsChangeTimer !== null) return
+  let toolsChangeReconcile: Promise<void> | null = null
+  let toolsChangeAgain = false
+  let stopped = false
+
+  function scheduleToolsChange(): void {
+    if (stopped) return
+    if (toolsChangeTimer !== null) clearTimeout(toolsChangeTimer)
     toolsChangeTimer = setTimeout(() => {
       toolsChangeTimer = null
-      for (const scope of [...byId.values()]) {
-        void reconcileOnce(scope.agent, scope.cwd).catch((error) => {
-          deps.context.logger.warn(
-            `dsh-mcp-pack: 工具表变化后重算失败（agent=${scope.agent.id}）：${String(error)}`,
-          )
-        })
-      }
+      reconcileAfterToolsChange()
     }, 200)
     if (typeof toolsChangeTimer === 'object' && typeof toolsChangeTimer.unref === 'function') {
       toolsChangeTimer.unref()
     }
+  }
+
+  function reconcileAfterToolsChange(): void {
+    if (stopped) return
+    const scopes = [...byId.values()]
+    toolsChangeReconcile = (async () => {
+      for (const scope of scopes) {
+        try {
+          await reconcileOnce(scope.agent, scope.cwd)
+        } catch (error) {
+          deps.context.logger.warn(
+            `dsh-mcp-pack: 工具表变化后重算失败（agent=${scope.agent.id}）：${String(error)}`,
+          )
+        }
+      }
+    })().finally(() => {
+      toolsChangeReconcile = null
+      if (toolsChangeAgain && !stopped) {
+        toolsChangeAgain = false
+        scheduleToolsChange()
+      }
+    })
+  }
+
+  const onToolsChange = (): void => {
+    if (toolsChangeReconcile !== null) {
+      toolsChangeAgain = true
+      return
+    }
+    scheduleToolsChange()
   }
 
   const onCreated = async (payload: unknown): Promise<void> => {
@@ -384,6 +417,8 @@ export function installHooks(deps: HookDeps): Hooks {
 
   return {
     dispose() {
+      stopped = true
+      toolsChangeAgain = false
       if (toolsChangeTimer !== null) {
         clearTimeout(toolsChangeTimer)
         toolsChangeTimer = null

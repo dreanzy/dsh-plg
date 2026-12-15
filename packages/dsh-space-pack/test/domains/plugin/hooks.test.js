@@ -62,6 +62,9 @@ function fakeTools(list = rows, options = {}) {
     calls,
     denied,
     getAll() {
+      if (options.ptcRoot === true) {
+        return [{ name: 'run_code', description: 'run a program', parameters: { type: 'object' } }]
+      }
       return list.filter((row) => !denied.has(row.name))
     },
     get(name) {
@@ -477,6 +480,119 @@ test('插件目录未就绪时本轮不动，只 warn 一次', async () => {
 
   assert.deepEqual(tools.calls, [])
   assert.equal(ctx.warnings.filter((line) => line.includes('目录尚未就绪')).length, 1)
+})
+
+test('插件目录不完整时本轮不动，目录完整后 reapply 才施加', async () => {
+  const { cwd } = await makeWorkspace()
+  await applyCommands(null, [{ op: 'packItem', packId: 'default', name: 'plug-a', value: false }])
+  const tools = fakeTools()
+  const complete = catalogFor(defaultPlugins)
+  let current = { ...complete, complete: false }
+  const ctx = fakeCtx()
+  const hooks = installHooks(ctx, { catalog: { read: () => current, load: async () => complete } })
+
+  await ctx.emit('agent/created', { agent: agentFor(cwd, tools) })
+  assert.deepEqual(tools.calls, [])
+  assert.equal(ctx.warnings.filter((line) => line.includes('目录尚未完整')).length, 1)
+
+  current = complete
+  await hooks.reapply()
+  assert.deepEqual(tools.calls, [['alpha']])
+  assert.deepEqual([...tools.denied], ['alpha'])
+})
+
+test('静态扫描认不出工具、只靠候选名的包也能整组遮蔽（blender 形态）', async () => {
+  const { cwd } = await makeWorkspace()
+  await applyCommands(null, [{ op: 'packItem', packId: 'default', name: 'dsh-blender-plugin', value: false }])
+  const names = ['blender_rt_cmd', 'blender_rt_do', 'blender_viewport']
+  const tools = fakeTools(names.map((name) => ({ name, description: name, parameters: { type: 'object' } })))
+  const plugin = {
+    pkg: 'dsh-blender-plugin',
+    tools: [],
+    names,
+    sections: [],
+    toolVolume: 0,
+    sectionChars: 0,
+    toolsKnown: true,
+    sectionsKnown: true,
+  }
+  const ctx = fakeCtx()
+  installHooks(ctx, { catalog: feedFor(catalogFor([plugin])) })
+
+  await ctx.emit('agent/created', { agent: agentFor(cwd, tools) })
+
+  assert.deepEqual(tools.calls, [names])
+  assert.deepEqual(tools.denied, new Set(names))
+})
+
+test('PTC 根下按完整目录声明把停用插件的工具直接写进 deny', async () => {
+  const { cwd } = await makeWorkspace()
+  await applyCommands(null, [{ op: 'packItem', packId: 'default', name: '@deepseek-ai/dsh-tool-jobs', value: false }])
+  const tools = fakeTools(undefined, { ptcRoot: true })
+  const jobs = {
+    pkg: '@deepseek-ai/dsh-tool-jobs',
+    tools: ['job_kill', 'job_list', 'job_output'],
+    names: [],
+    sections: [],
+    toolVolume: 0,
+    sectionChars: 0,
+    toolsKnown: true,
+    sectionsKnown: true,
+  }
+  const ctx = fakeCtx()
+  const hooks = installHooks(ctx, { catalog: feedFor(catalogFor([jobs])) })
+
+  await ctx.emit('agent/created', { agent: agentFor(cwd, tools) })
+  // getAll() 只返回 run_code，但目录里停用包声明的名字仍要进 deny。
+  assert.deepEqual(tools.calls, [['job_kill', 'job_list', 'job_output']])
+  assert.equal(tools.denied.has('run_code'), false)
+
+  await applyCommands(null, [{ op: 'packItem', packId: 'default', name: '@deepseek-ai/dsh-tool-jobs', value: true }])
+  await hooks.reapply()
+  assert.deepEqual([...tools.denied], [])
+})
+
+test('PTC 根下只靠候选名的 blender 形态包同样被整组遮住', async () => {
+  const { cwd } = await makeWorkspace()
+  await applyCommands(null, [{ op: 'packItem', packId: 'default', name: 'dsh-blender-plugin', value: false }])
+  const names = ['blender_rt_cmd', 'blender_rt_do', 'blender_viewport']
+  const tools = fakeTools(undefined, { ptcRoot: true })
+  const plugin = {
+    pkg: 'dsh-blender-plugin',
+    tools: [],
+    names,
+    sections: [],
+    toolVolume: 0,
+    sectionChars: 0,
+    toolsKnown: true,
+    sectionsKnown: true,
+  }
+  const ctx = fakeCtx()
+  installHooks(ctx, { catalog: feedFor(catalogFor([plugin])) })
+
+  await ctx.emit('agent/created', { agent: agentFor(cwd, tools) })
+  assert.deepEqual(tools.calls, [names])
+  assert.deepEqual(tools.denied, new Set(names))
+})
+
+test('宿主工具晚注册时，tools/change 后重算并补遮', async () => {
+  const { cwd } = await makeWorkspace()
+  await applyCommands(null, [{ op: 'packItem', packId: 'default', name: 'plug-a', value: false }])
+  const list = [{ name: 'beta', description: 'b', parameters: { type: 'object' } }]
+  const tools = fakeTools(list)
+  const ctx = fakeCtx()
+  installHooks(ctx, { catalog: feedFor(catalogFor(defaultPlugins)) })
+
+  await ctx.emit('agent/created', { agent: agentFor(cwd, tools) })
+  assert.deepEqual(tools.calls, [])
+
+  // 宿主稍后才注册 plug-a 的 alpha，并发出 tools/change。
+  list.push({ name: 'alpha', description: 'a', parameters: { type: 'object' } })
+  await ctx.emit('tools/change')
+  await new Promise((resolve) => setTimeout(resolve, 90))
+
+  assert.deepEqual(tools.calls, [['alpha']])
+  assert.deepEqual([...tools.denied], ['alpha'])
 })
 
 test('隐藏集变化后 reapply 释放旧限制并重建', async () => {

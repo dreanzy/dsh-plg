@@ -107,7 +107,8 @@ export const EMPTY_GROUPS: GroupRegistry = { groups: [], assignments: {} }
  * `run_code` 单独一类：宿主 `restrict()` 对它是硬拒绝（保留给 PTC transport），
  * 写进 deny 会让**整批**限制失败，而不是只忽略这一个。所以它既不进掩码，也不给开关。
  */
-export const LOCKED_TOOLS: ReadonlySet<string> = new Set(['run_code'])
+export const RUN_CODE_TOOL = 'run_code'
+export const LOCKED_TOOLS: ReadonlySet<string> = new Set([RUN_CODE_TOOL])
 
 /**
  * 一个插件对模型的贡献，由静态扫描得到。

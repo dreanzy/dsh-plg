@@ -145,8 +145,8 @@
 - 依赖面：`tools.getAll(scope?)` 只列所选根注册表的可见条目：native 根列全表，PTC 根只有 `run_code`，无公开 API 列 PTC 绑定；`restrict({ deny })` 接受尚无来源提供的名字（0.3.0-rc.2 起不校验未知名）
 - 位置：`packages/dsh-space-pack/src/domains/mcp/hooks.ts`（`denyFor`）、`src/domains/plugin/hooks.ts`、`src/domains/plugin/routes.ts`
 - 起始版本：0.3.0-rc.2
-- 为什么：MCP 遮蔽与插件域工具裁剪都靠 getAll 取当前作用域工具名。PTC 根下取不到绑定名，遮蔽不会生效且不报错
-- 判据：确认 `dsh-tools` 的 `get(name, scope?)` / `getAll(scope?)` 仍公开且返回 ToolDefinition；确认 PTC 根下 `getAll()` 只有 `run_code`
+- 为什么：两域的遮蔽都不再依赖带 scope 的 `getAll(agent)` 列工具名（见 [ADR-0041](./adr/0041-plugin-shield-cold-catalog-and-ptc-root.md)）：插件域在 PTC 根下按完整目录里停用包的声明名/唯一候选名直接 deny（2026-12-15 实测 ptc 会话停用 `dsh-tool-jobs` 后 `run_code` 的 `tools` 不再含 `job_*`）；MCP 域统一用不带 scope 的 `getAll()` 列全局层的 `mcp__*` 名字（该视图不受 agent 自身限制影响；实测切 `dynamic` 后 `standard` 与 `ptc` 会话都遮住、切回 `eager` 恢复）。带 scope 的视图在 PTC 根只返回 `run_code`、在 native 根会被自己的限制清空，都不能用来算 deny。
+- 判据：确认 `dsh-tools` 的 `get(name, scope?)` / `getAll(scope?)` 仍公开且返回 ToolDefinition；确认 PTC 根下 `getAll(agent)` 只有 `run_code`、`getAll()`（unscoped）仍列全局层工具；确认 `restrict({ deny })` 仍接受目录里声明、当前不可见的名字；跑 `test/domains/plugin/hooks.test.js` 的 PTC 根两条与 `test/domains/mcp/hooks.test.js` 的遮蔽用例
 - 退役：上游提供列出全部作用域工具（含 PTC 绑定）的公开 API 后，改用该 API 并删除本条
 
 

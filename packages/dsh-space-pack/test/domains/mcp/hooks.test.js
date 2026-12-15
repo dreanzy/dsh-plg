@@ -151,6 +151,30 @@ test('工具表晚到：tools/change 之后补上掩码，且同指纹只补一�
   hooks.dispose()
 })
 
+test('tools/change 连发按尾随去抖合并：安静之后才重算，最后注册的工具也在名单里', async () => {
+  const evented = fakeEventContext()
+  const hooks = installHooks({ context: evented.context, pool: fakePool().pool, scan, shieldedServers: async () => ['s1'] })
+  const sections = []
+  const restricts = []
+  const restrictable = []
+  const agent = fakeToolAgent('a1', 'D:/proj', sections, { restrictable, restricts })
+  await evented.emit('agent/created', { agent })
+  await new Promise((resolve) => setTimeout(resolve, 30))
+
+  restrictable.push('mcp__s1__first')
+  await evented.emit('tools/change', {})
+  await new Promise((resolve) => setTimeout(resolve, 140))
+  restrictable.push('mcp__s1__second')
+  await evented.emit('tools/change', {})
+  // 距首个事件已 260ms：旧的「首个事件后 200ms 跑一次」此时已施加只含 first 的掩码；
+  // 尾随去抖要等安静 200ms（首事件被第二个事件重置），此刻还没有施加。
+  await new Promise((resolve) => setTimeout(resolve, 120))
+  assert.deepEqual(restricts, [])
+  await new Promise((resolve) => setTimeout(resolve, 180))
+  assert.deepEqual(restricts, [['mcp__s1__first', 'mcp__s1__second']])
+  hooks.dispose()
+})
+
 test('agent/disposed 释放段与加载', async () => {
   const evented = fakeEventContext()
   const poolState = fakePool()
@@ -203,7 +227,7 @@ test('shieldedServers 命中时按前缀算出 deny 并调用 restrict', async (
   const denials = []
   const tools = {
     getAll: (scope) => {
-      assert.equal(scope, agent, 'scope 必须传 agent 本体')
+      assert.equal(scope, undefined, '读 unscoped 全局视图：不被该 agent 自己的限制清空')
       return [
         'mcp__joplin__search',
         'mcp__joplin__read',
@@ -239,6 +263,132 @@ test('shieldedServers 命中时按前缀算出 deny 并调用 restrict', async (
   assert.deepEqual([...restrictions[0].deny], ['mcp__joplin__read', 'mcp__joplin__search'])
   evented.emit('agent/disposed', { agent })
   assert.deepEqual(denials, ['lifted'])
+  hooks.dispose()
+})
+
+test('PTC 根下同样按不带 scope 的全局工具视图按前缀遮蔽', async () => {
+  const evented = fakeEventContext()
+  const restrictions = []
+  const globalTools = ['mcp__joplin__search', 'mcp__joplin__read', 'mcp__unity__batch', 'web_search']
+    .map((name) => ({ name }))
+  const scopesSeen = []
+  const tools = {
+    getAll: (scope) => {
+      scopesSeen.push(scope === undefined ? 'unscoped' : 'agent')
+      return scope === undefined ? globalTools : [{ name: 'run_code' }]
+    },
+    restrict: (filter) => {
+      restrictions.push(filter)
+      return () => {}
+    },
+  }
+  const agent = {
+    id: 'a1',
+    session: { header: { cwd: 'D:/proj' } },
+    ctx: {
+      get: (key) => {
+        if (key === 'tools') return tools
+        if (key === 'systemPrompt') return { getSectionOrder: () => 3100, section: () => () => {} }
+        return undefined
+      },
+    },
+  }
+  const hooks = installHooks({
+    context: evented.context,
+    pool: fakePool().pool,
+    scan,
+    shieldedServers: async () => ['joplin'],
+  })
+  await evented.emit('agent/created', { agent })
+  await new Promise((resolve) => setTimeout(resolve, 40))
+  assert.equal(restrictions.length, 1)
+  assert.deepEqual([...restrictions[0].deny], ['mcp__joplin__read', 'mcp__joplin__search'])
+  assert.deepEqual(scopesSeen, ['unscoped'], '只读 unscoped 全局视图，不依赖 PTC 根的 agent 视图')
+  assert.equal(restrictions[0].deny.includes('run_code'), false)
+  hooks.dispose()
+})
+
+test('限制生效后重算不会因 agent 视图看不到被遮工具而释放掩码', async () => {
+  const evented = fakeEventContext()
+  const globalTools = ['mcp__joplin__search', 'mcp__joplin__read', 'mcp__unity__batch', 'web_search']
+  let active = null
+  let applies = 0
+  let releases = 0
+  const tools = {
+    getAll: (scope) => {
+      const visible = active === null ? globalTools : globalTools.filter((name) => !active.has(name))
+      return (scope === undefined ? globalTools : visible).map((name) => ({ name }))
+    },
+    restrict: (filter) => {
+      applies += 1
+      active = new Set(filter.deny)
+      return () => {
+        releases += 1
+        active = null
+      }
+    },
+  }
+  const agent = {
+    id: 'a1',
+    session: { header: { cwd: 'D:/proj' } },
+    ctx: {
+      get: (key) => {
+        if (key === 'tools') return tools
+        if (key === 'systemPrompt') return { getSectionOrder: () => 3100, section: () => () => {} }
+        return undefined
+      },
+    },
+  }
+  const hooks = installHooks({
+    context: evented.context,
+    pool: fakePool().pool,
+    scan,
+    shieldedServers: async () => ['joplin'],
+  })
+  await evented.emit('agent/created', { agent })
+  await new Promise((resolve) => setTimeout(resolve, 40))
+  assert.equal(applies, 1)
+  assert.deepEqual([...active], ['mcp__joplin__read', 'mcp__joplin__search'])
+
+  // 限制已生效：agent 视图里这两个名字消失了。再重算两轮不应释放或重装。
+  await hooks.reconcileAll()
+  await hooks.reconcileAll()
+  assert.equal(applies, 1, '名单没变不该重装')
+  assert.equal(releases, 0, '不该因为 agent 视图看不到被遮工具而释放掩码')
+  assert.deepEqual([...active], ['mcp__joplin__read', 'mcp__joplin__search'])
+  hooks.dispose()
+})
+
+test('PTC 根下 unscoped 视图也只有 run_code 时降级为不遮蔽', async () => {
+  const evented = fakeEventContext()
+  let calls = 0
+  const tools = {
+    getAll: () => [{ name: 'run_code' }],
+    restrict: () => {
+      calls += 1
+      return () => {}
+    },
+  }
+  const agent = {
+    id: 'a1',
+    session: { header: { cwd: 'D:/proj' } },
+    ctx: {
+      get: (key) => {
+        if (key === 'tools') return tools
+        if (key === 'systemPrompt') return { getSectionOrder: () => 3100, section: () => () => {} }
+        return undefined
+      },
+    },
+  }
+  const hooks = installHooks({
+    context: evented.context,
+    pool: fakePool().pool,
+    scan,
+    shieldedServers: async () => ['joplin'],
+  })
+  await evented.emit('agent/created', { agent })
+  await new Promise((resolve) => setTimeout(resolve, 40))
+  assert.equal(calls, 0)
   hooks.dispose()
 })
 

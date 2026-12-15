@@ -1,4 +1,4 @@
-import { defaultCatalogFeed, setProfileDirHint } from './catalog.js'
+import { defaultCatalogFeed, loadCompleteCatalog, setProfileDirHint } from './catalog.js'
 import { readFetchFace, registerRoutes, type BindDomain } from '../../core/index.js'
 import type { DomainOptions } from '../../domain.js'
 import { bindDomain } from './command.js'
@@ -56,10 +56,10 @@ export function apply(
 
   // 预热插件目录：面板第一次打开时缓存已经在盘上，不用先空一轮「识别中」。
   // 它只影响速度与归属展示，失败绝不能影响插件装配。
-  const warmup = defaultCatalogFeed
-    .load({ warn: (message) => context.logger.warn(message) })
+  const warmup = loadCompleteCatalog(defaultCatalogFeed, { warn: (message) => context.logger.warn(message) })
     .catch((error: unknown) => {
       context.logger.warn(name + ': 预热插件目录失败：' + String(error))
+      return null
     })
 
   // 重载后补一次施加：已有会话不会再收到 agent/created，不补的话它们会一直
@@ -73,7 +73,13 @@ export function apply(
   //   ——已有会话会一直按「全开」运行，直到用户改策略或新开会话。
   context.inject(['agents'], () => {
     void warmup
-      .then(() => hooks.bootstrap())
+      .then((catalog) => {
+        if (catalog === null) {
+          context.logger.warn(name + ': 插件目录多次重扫仍不完整，跳过重载补施加；目录完整后由路由重算')
+          return
+        }
+        return hooks.bootstrap()
+      })
       .catch((error: unknown) => {
         context.logger.warn(name + ': 重载后补施加失败：' + String(error))
       })

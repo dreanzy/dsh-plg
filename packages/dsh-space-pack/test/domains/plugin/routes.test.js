@@ -401,6 +401,43 @@ test('目录未就绪时请求不等扫描：返回 pending 并挂后台，期�
   assert.equal(third.value.plugins.length, 2)
 })
 
+test('目录由未就绪补扫到完整后通知 hooks 重算一次', async () => {
+  await freshHome()
+  await writeJson(packsFile(process.env['DSH_HOME']), { version: 1, ui: { showOfficialPlugins: true }, packs: {} })
+  let current = null
+  let settle
+  const feed = {
+    read: () => current,
+    load: () => new Promise((resolve) => {
+      settle = () => {
+        current = catalogFor(defaultPlugins)
+        resolve(current)
+      }
+    }),
+  }
+  let reapplied = 0
+  const options = deps({
+    catalog: feed,
+    reapply: async () => {
+      reapplied += 1
+    },
+  })
+
+  const first = await handleGlobal(fakeCtx(), null, options)
+  assert.equal(first.value.pending, true)
+  assert.equal(reapplied, 0)
+
+  settle()
+  for (let i = 0; i < 5 && reapplied === 0; i += 1) await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(reapplied, 1)
+
+  // 之后读到的已是完整缓存：不再重复重算。
+  const again = await handleGlobal(fakeCtx(), null, options)
+  assert.equal(again.value.pending, false)
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(reapplied, 1)
+})
+
 test('apply 写盘后返回新状态，且意图不互相覆盖', async () => {
   const home = await freshHome()
   const ctx = fakeCtx()

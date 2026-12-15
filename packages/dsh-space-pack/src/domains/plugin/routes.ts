@@ -218,6 +218,8 @@ interface ScanState {
   scanning: Promise<void> | null
   /** 上一次**发起**扫描的时间。成功但结果残缺时也要靠它限流。 */
   lastScanAt: number
+  /** 最近一次看到残缺/缺失之后，是否已把完整目录通知给 hooks 重算。 */
+  completeApplied: boolean
 }
 
 const scanStates = new WeakMap<CatalogFeed, ScanState>()
@@ -225,7 +227,7 @@ const scanStates = new WeakMap<CatalogFeed, ScanState>()
 function scanStateOf(feed: CatalogFeed): ScanState {
   let state = scanStates.get(feed)
   if (state === undefined) {
-    state = { scanning: null, lastScanAt: 0 }
+    state = { scanning: null, lastScanAt: 0, completeApplied: true }
     scanStates.set(feed, state)
   }
   return state
@@ -260,6 +262,8 @@ async function currentCatalog(
   } catch (error) {
     ctx.logger.warn('dsh-plugin-pack: 读取插件目录缓存失败：' + String(error))
   }
+  // 看到残缺或缺失就标记「还没把完整目录交给 hooks」；扫描成功完整后触发一次重算。
+  if (catalog === null || catalog.complete === false) state.completeApplied = false
 
   // 残缺缓存也要重扫：有东西可用，但结果不可信。限流用「上次发起扫描的时间」，
   // 否则「扫描成功但结果残缺」会让每个面板请求都再扫一轮。
@@ -274,7 +278,16 @@ async function currentCatalog(
     const scanning = feed
       // 写盘失败不致命，但必须留痕：否则「面板一直识别中」没有任何线索。
       .load({ warn: (message) => ctx.logger.warn(message) })
-      .then(() => undefined)
+      .then(async (loaded) => {
+        if (loaded.complete === false || state.completeApplied) return
+        state.completeApplied = true
+        try {
+          // hooks 只在会话创建与保存策略时重算；冷启动先恢复的会话要靠这一下补遮。
+          await deps.reapply()
+        } catch (error) {
+          ctx.logger.warn('dsh-plugin-pack: 目录完整后重算失败：' + String(error))
+        }
+      })
       .catch((error: unknown) => {
         ctx.logger.warn('dsh-plugin-pack: 扫描插件目录失败：' + String(error))
       })
