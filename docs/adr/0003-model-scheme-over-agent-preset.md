@@ -1,6 +1,8 @@
 # 模型分包（Pack）走自注册的委派工具，不复制官方 agent preset
 
 > 修订说明：本文的“自研档位委派工具、不复制官方 agent preset”核心决定仍有效。工具对外契约以 [ADR-0043](./0043-subagent-tier-align-rc2-tool-contract.md) 为准；旧称“模型方案（Scheme）”已统一为术语 Pack（分包），已过时的调用形状与团队结论一并订正。
+>
+> 0.3.0-rc.2 复核（2026-12-16）：`agent.model.select()` 仍是官方会话路由写面，`dsh-headless` 亦直接调用它；它只 append 会话事件。新版 `agentDefaultModel.saveSelection()` 与 remote `session.selectModel`（内部同时调 `saveSelection`）会写进程级默认模型，采用会破坏工作区隔离，故继续不用。写面已登记在 `docs/dsh-api-watch.md` 的 `session-route-write-seam`。
 
 ## 背景与决定
 

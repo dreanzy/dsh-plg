@@ -10969,16 +10969,16 @@ const RANK_ORDER = {
     }
 
     /**
-     * 「开关没达到预期」的两类提示：关不掉的工具、认不出归属的工具。
+     * 「开关没完全达到预期」的提示：已拦截但仍可见、真正关不掉、认不出归属。
      *
-     * 前者是安全侧：用户关了插件，工具仍对模型可见（宿主把同名工具注册在该会话自己的
-     * 作用域里，掩码只作用于继承来的全局工具）。后者是认知侧：任何插件开关都管不到，
-     * 用户会以为关掉某个插件就省下了它们。
+     * 已拦截的工具安全上不可调用，只余 schema 占位；真正关不掉的连调用也拦不住，
+     * 必须用更重的告警区分。孤儿则是任何插件开关都管不到。
      */
     function OwnershipNotices(props) {
       const stuck = Array.isArray(props.stuck) ? props.stuck : []
+      const guarded = Array.isArray(props.guarded) ? props.guarded : []
       const orphans = Array.isArray(props.orphanTools) ? props.orphanTools : []
-      if (stuck.length === 0 && orphans.length === 0) return null
+      if (stuck.length === 0 && guarded.length === 0 && orphans.length === 0) return null
       return h(
         'div',
         null,
@@ -10987,7 +10987,7 @@ const RANK_ORDER = {
               'div',
               { style: S.probeWarn },
               stuck.length +
-                ' 个工具关不掉：宿主把同名工具注册在该会话自己的作用域里，掩码只作用于继承来的全局工具，它们此刻仍对模型可见。',
+                ' 个工具关不掉：掩码覆盖不到它们，本会话也没有可用的执行守卫，模型此刻仍可调用。',
               h(
                 'div',
                 { style: { ...S.hint, marginTop: '4px', wordBreak: 'break-word' } },
@@ -10995,10 +10995,23 @@ const RANK_ORDER = {
               ),
             )
           : null,
-        orphans.length > 0
+        guarded.length > 0
           ? h(
               'div',
               { style: { ...S.probeWarn, marginTop: stuck.length > 0 ? '6px' : '0' } },
+              guarded.length +
+                ' 个工具仍会出现在模型清单里，但调用已被执行守卫（guard）拦截，实际不可用：',
+              h(
+                'div',
+                { style: { ...S.hint, marginTop: '4px', wordBreak: 'break-word' } },
+                guarded.join('、'),
+              ),
+            )
+          : null,
+        orphans.length > 0
+          ? h(
+              'div',
+              { style: { ...S.probeWarn, marginTop: stuck.length > 0 || guarded.length > 0 ? '6px' : '0' } },
               orphans.length + ' 个工具认不出归属，任何插件开关都管不到它们：',
               h(
                 'div',
@@ -11018,6 +11031,35 @@ const RANK_ORDER = {
         'span',
         { style: S.badgeWarn, title: '这些工具关不掉，仍对模型可见：' + names.join('、') },
         names.length + ' 个关不掉',
+      )
+    }
+
+    /** 行上的「N 个已拦截」中性角标：仍可见但调用会被 guard 拒绝。 */
+    function GuardedBadge(props) {
+      const names = Array.isArray(props.names) ? props.names : []
+      if (names.length === 0) return null
+      return h(
+        'span',
+        { style: S.badge, title: '这些工具仍对模型可见，但调用会被执行守卫拦截：' + names.join('、') },
+        names.length + ' 个已拦截',
+      )
+    }
+
+    /** 工具通道能力提示：restrict 缺失时再按 guard 是否可用区分「仍可调用」与「仅拦截」。 */
+    function ToolSupportNotice(props) {
+      const support = props.support || {}
+      if (support.restrict !== false) return null
+      if (support.guard === false) {
+        return h(
+          'div',
+          { style: S.probeFail },
+          '当前宿主不支持工具限制与执行守卫：关掉插件只影响提示词段，它的工具仍对模型可见且可调用。',
+        )
+      }
+      return h(
+        'div',
+        { style: S.probeWarn },
+        '当前宿主不支持从清单隐藏工具：停用目标仍会出现在模型清单里，但调用会被执行守卫拦截。',
       )
     }
 
@@ -11582,11 +11624,9 @@ const RANK_ORDER = {
         h(
           'div',
           { style: { ...S.hint, marginTop: '4px' } },
-          '一张 pack 是一套具名策略：工作区绑到哪个 pack，就按哪套开关生效；未绑定按默认。关掉一个插件是「摘掉它注册的工具 + 从装配里剔除它注入的提示词段」，插件进程不会被卸载。改动先攒着，点「保存」才写盘。',
+          '一张 pack 是一套具名策略：工作区绑到哪个 pack，就按哪套开关生效；未绑定按默认。关掉一个插件是「从模型清单摘掉它注册的工具（摘不掉的同作用域工具改由执行守卫拦截）+ 从装配里剔除它注入的提示词段」，插件进程不会被卸载。改动先攒着，点「保存」才写盘。',
         ),
-        support.restrict === false
-          ? h('div', { style: S.probeFail }, '当前宿主不支持工具限制：关掉插件只影响提示词段，它的工具仍然对模型可见。')
-          : null,
+        h(ToolSupportNotice, { support }),
         support.promptFilter === false
           ? h('div', { style: S.probeWarn }, '当前宿主不支持提示词段过滤：关掉插件只摘掉它注册的工具，它注入的段仍进装配。')
           : null,
@@ -11605,7 +11645,7 @@ const RANK_ORDER = {
           onClear: (commands) => enqueue(commands),
         }),
         h(WarningsNotice, { warnings: data.warnings }),
-        h(OwnershipNotices, { stuck: data.stuck, orphanTools: data.orphanTools }),
+        h(OwnershipNotices, { stuck: data.stuck, guarded: data.guarded, orphanTools: data.orphanTools }),
 
         h(
           'div',
@@ -11985,6 +12025,7 @@ const RANK_ORDER = {
                               )
                             : null,
                           h(StuckBadge, { names: row.stuckTools }),
+                          h(GuardedBadge, { names: row.guardedTools }),
                         ),
                         h('div', { style: S.rowDesc, title: metaOf(row) }, metaOf(row)),
                       ),
@@ -12503,6 +12544,7 @@ const RANK_ORDER = {
                           )
                         : null,
                       h(StuckBadge, { names: row.stuckTools }),
+                      h(GuardedBadge, { names: row.guardedTools }),
                     ),
                     h('div', { style: S.rowMeta }, metaOf(row)),
                   ),
@@ -12681,7 +12723,7 @@ const RANK_ORDER = {
       /** 合并后的 chip 弹层：外壳按 tab 渲染它，本域不再自己注册 overlay。 */
       chipModal: ChipModal,
       chipHost: () => __chipHost,
-      __internals: { pendingKey, createQueue, frozenGroupNames, usePending, orderPacks, listWorkspaceCwds, TABS, GroupsPage, PackSettings, WorkspacePage, PendingBar, OwnershipNotices, StuckBadge },
+      __internals: { pendingKey, createQueue, frozenGroupNames, usePending, orderPacks, listWorkspaceCwds, TABS, GroupsPage, PackSettings, WorkspacePage, PendingBar, OwnershipNotices, StuckBadge, GuardedBadge, ToolSupportNotice, SettingsPanel },
       // `remote` 与 `remote.session` 都是独立服务名：只声明 `remote` 拿不到 session。
       // 声明是「服务在不在 ctx 上」的唯一开关；取用仍要 try/catch（ctx.get 对取不到的
       // 已声明服务会抛错）。缺了这两个，工作区页读不到任何目录。

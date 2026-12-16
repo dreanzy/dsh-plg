@@ -58,14 +58,17 @@ const rows = [
 function fakeTools(list = rows, options = {}) {
   const calls = []
   const denied = new Set()
+  const ownScope = new Set(options.ownScope ?? [])
+  const guardState = { installed: [], removed: 0 }
   const tools = {
     calls,
     denied,
+    guardState,
     getAll() {
       if (options.ptcRoot === true) {
         return [{ name: 'run_code', description: 'run a program', parameters: { type: 'object' } }]
       }
-      return list.filter((row) => !denied.has(row.name))
+      return list.filter((row) => ownScope.has(row.name) || !denied.has(row.name))
     },
     get(name) {
       return list.find((row) => row.name === name)
@@ -73,10 +76,22 @@ function fakeTools(list = rows, options = {}) {
   }
   if (options.noRestrict !== true) {
     tools.restrict = (filter) => {
+      if (options.restrictError !== undefined) throw options.restrictError
       calls.push([...filter.deny])
       for (const name of filter.deny) denied.add(name)
       return () => {
         for (const name of filter.deny) denied.delete(name)
+      }
+    }
+  }
+  if (options.guard === true) {
+    tools.guard = (guard) => {
+      if (options.guardError !== undefined) throw options.guardError
+      guardState.installed.push(guard)
+      return () => {
+        const index = guardState.installed.indexOf(guard)
+        if (index >= 0) guardState.installed.splice(index, 1)
+        guardState.removed += 1
       }
     }
   }
@@ -465,7 +480,109 @@ test('宿主没有 restrict 时不施加也不抛错，只 warn 一次', async (
 
   const unsupported = ctx.warnings.filter((line) => line.includes('不支持'))
   assert.equal(unsupported.length, 1)
-  assert.deepEqual(hooks.support(), { restrict: false, promptFilter: true })
+  assert.deepEqual(hooks.support(), { restrict: false, guard: false, promptFilter: true })
+})
+
+test('agent 自身作用域同名工具：restrict 隐藏继承工具，guard 拒绝实际调用并单独记入 guarded', async () => {
+  const { cwd } = await makeWorkspace()
+  await applyCommands(null, [{ op: 'packItem', packId: 'default', name: 'plug-a', value: false }])
+  const tools = fakeTools(rows, { guard: true, ownScope: ['alpha'] })
+  const ctx = fakeCtx()
+  const hooks = installHooks(ctx, { catalog: feedFor(catalogFor(defaultPlugins)) })
+
+  await ctx.emit('agent/created', { agent: agentFor(cwd, tools) })
+
+  assert.deepEqual(tools.calls, [['alpha']], '继承工具 alpha 进 deny 掩码')
+  assert.equal(tools.denied.has('alpha'), true)
+  assert.equal(tools.guardState.installed.length, 1, '执行守卫必须安装')
+  assert.deepEqual(hooks.guarded(), ['alpha'], '仍可见但已拦截')
+  assert.deepEqual(hooks.stuck(), [], '不能再把已拦截的名字报成关不掉')
+  assert.deepEqual(hooks.support(), { restrict: true, guard: true, promptFilter: true })
+  const guard = tools.guardState.installed[0]
+  assert.match(guard({ name: 'alpha' }), /插件.*已停用.*alpha/)
+  assert.equal(guard({ name: 'beta' }), undefined, '不在停用集合里的工具照常放行')
+  assert.equal(guard({ name: 'run_code' }), undefined)
+  assert.equal(guard(undefined), undefined)
+
+  await hooks.reapply()
+  assert.deepEqual(tools.calls, [['alpha']], '名单与可用通道没变时不重复施加')
+  assert.equal(tools.guardState.installed.length, 1)
+
+  await applyCommands(null, [{ op: 'packItem', packId: 'default', name: 'plug-a', value: true }])
+  await hooks.reapply()
+  assert.equal(tools.guardState.installed.length, 0, '重新启用后释放执行守卫')
+  assert.equal(tools.guardState.removed, 1)
+  assert.deepEqual([...tools.denied], [])
+  assert.deepEqual(hooks.guarded(), [])
+  assert.deepEqual(hooks.stuck(), [])
+})
+
+test('restrict 抛错但 guard 可用：目标仍可见，但已拦截而不是关不掉', async () => {
+  const { cwd } = await makeWorkspace()
+  await applyCommands(null, [{ op: 'packItem', packId: 'default', name: 'plug-a', value: false }])
+  const tools = fakeTools(rows, { guard: true, restrictError: new Error('restrict boom') })
+  const ctx = fakeCtx()
+  const hooks = installHooks(ctx, { catalog: feedFor(catalogFor(defaultPlugins)) })
+
+  await ctx.emit('agent/created', { agent: agentFor(cwd, tools) })
+
+  assert.deepEqual(tools.calls, [])
+  assert.deepEqual([...tools.denied], [])
+  assert.equal(tools.guardState.installed.length, 1)
+  assert.deepEqual(hooks.guarded(), ['alpha'])
+  assert.deepEqual(hooks.stuck(), [])
+  assert.ok(ctx.warnings.some((line) => /restrict boom/.test(line)))
+})
+
+test('宿主不支持 restrict 但有 guard：告警说明仅执行拦截，不报成关不掉', async () => {
+  const { cwd } = await makeWorkspace()
+  await applyCommands(null, [{ op: 'packItem', packId: 'default', name: 'plug-a', value: false }])
+  const tools = fakeTools(rows, { guard: true, noRestrict: true })
+  const ctx = fakeCtx()
+  const hooks = installHooks(ctx, { catalog: feedFor(catalogFor(defaultPlugins)) })
+
+  await ctx.emit('agent/created', { agent: agentFor(cwd, tools) })
+  await hooks.reapply()
+
+  assert.equal(tools.guardState.installed.length, 1)
+  assert.deepEqual(hooks.guarded(), ['alpha'])
+  assert.deepEqual(hooks.stuck(), [])
+  assert.deepEqual(hooks.support(), { restrict: false, guard: true, promptFilter: true })
+  const unsupported = ctx.warnings.filter((line) => line.includes('不支持 tools.restrict()'))
+  assert.equal(unsupported.length, 1)
+  assert.match(unsupported[0], /guard.*拦截/)
+})
+
+test('guard 安装抛错但 restrict 可用：保留真正关不掉名单并告警', async () => {
+  const { cwd } = await makeWorkspace()
+  await applyCommands(null, [{ op: 'packItem', packId: 'default', name: 'plug-a', value: false }])
+  const tools = fakeTools(rows, { guard: true, ownScope: ['alpha'], guardError: new Error('guard boom') })
+  const ctx = fakeCtx()
+  const hooks = installHooks(ctx, { catalog: feedFor(catalogFor(defaultPlugins)) })
+
+  await ctx.emit('agent/created', { agent: agentFor(cwd, tools) })
+
+  assert.equal(tools.guardState.installed.length, 0)
+  assert.deepEqual([...tools.denied], ['alpha'])
+  assert.deepEqual(hooks.stuck(), ['alpha'], '没有 guard 兜底才是真正关不掉')
+  assert.deepEqual(hooks.guarded(), [])
+  assert.ok(ctx.warnings.some((line) => /执行守卫失败.*guard boom/.test(line)))
+  assert.ok(ctx.warnings.some((line) => /未能隐藏且没有执行守卫拦截.*alpha/.test(line)))
+})
+
+test('restrict 与 guard 都不可用：仍报关不掉并只提示一次不支持', async () => {
+  const { cwd } = await makeWorkspace()
+  await applyCommands(null, [{ op: 'packItem', packId: 'default', name: 'plug-a', value: false }])
+  const tools = fakeTools(rows, { noRestrict: true })
+  const ctx = fakeCtx()
+  const hooks = installHooks(ctx, { catalog: feedFor(catalogFor(defaultPlugins)) })
+
+  await ctx.emit('agent/created', { agent: agentFor(cwd, tools) })
+  await hooks.reapply()
+
+  assert.deepEqual(hooks.stuck(), ['alpha'])
+  assert.deepEqual(hooks.guarded(), [])
+  assert.equal(ctx.warnings.filter((line) => line.includes('不支持 tools.restrict() 或 tools.guard()')).length, 1)
 })
 
 test('插件目录未就绪时本轮不动，只 warn 一次', async () => {

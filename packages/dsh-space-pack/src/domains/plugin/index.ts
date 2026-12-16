@@ -106,10 +106,11 @@ export function apply(
       return
     }
     const routeCtx: RouteContext = { get: (key) => context.get(key), logger: context.logger, label: name }
-    // 三条路由共用同一份 deps：reapply 让保存立即可见，stuck 与 support 供面板标红。
+    // 三条路由共用同一份 deps：reapply 让保存立即可见，stuck/guarded 与 support 供面板如实标注。
     const deps: RouteDeps = {
       reapply: hooks.reapply,
       stuck: hooks.stuck,
+      guarded: hooks.guarded,
       support: hooks.support,
       ...(options.catalog === undefined ? {} : { catalog: options.catalog }),
     }

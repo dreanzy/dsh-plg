@@ -41,6 +41,8 @@ function rowOf(name, extra) {
     rank: 'explicit-on',
     decidedBy: 'default',
     decidedVia: 'builtin',
+    stuckTools: [],
+    guardedTools: [],
     ...extra,
   }
 }
@@ -57,12 +59,32 @@ function viewOf(packs, plugins) {
     groupRanks: {},
     warnings: [],
     stuck: [],
+    guarded: [],
   }
 }
 
 function render(data) {
   const { PackSettings } = loadPanel(CLIENT).plugin
   return PackSettings({ data, base: data, run: () => {}, queue: () => {}, pending: { count: 0, keys: new Set() } })
+}
+
+function textOf(node, out = []) {
+  if (node === null || node === undefined || typeof node === 'boolean') return out.join('')
+  if (Array.isArray(node)) {
+    for (const child of node) textOf(child, out)
+    return out.join('')
+  }
+  if (typeof node === 'string' || typeof node === 'number') {
+    out.push(String(node))
+    return out.join('')
+  }
+  if (typeof node !== 'object') return out.join('')
+  if (typeof node.type === 'function') {
+    textOf(node.type(node.props || {}), out)
+    return out.join('')
+  }
+  textOf(node.props?.children, out)
+  return out.join('')
 }
 
 test('待保存期间沿用改动前的 pack 序，改名不跳位', () => {
@@ -172,6 +194,40 @@ test('新建 pack 会记下改动前的 id 集合，供 effect 选中新出现�
     /wanted\.current = new Set\(\s*packs\.map\(/u,
     'createPack 没有用改动前的 id 集合填 wanted：新建后不会自动选中新包，改动会落在上一张 pack 上',
   )
+})
+
+test('面板把「仍可见但已拦截」与真正关不掉分开显示，行上徽标也分开', () => {
+  const ui = loadPanel(CLIENT).plugin
+  const packs = [{ id: 'default', name: '默认', items: { alpha: false, beta: false }, groups: {}, builtin: true }]
+  const off = { open: false, openGlobal: false, itemGlobal: false }
+  const both = viewOf(packs, [
+    rowOf('alpha', { ...off, stuckTools: ['alpha'] }),
+    rowOf('beta', { ...off, guardedTools: ['beta'] }),
+  ])
+  const rowText = textOf(render(both))
+  assert.match(rowText, /alpha.*1 个关不掉/)
+  assert.match(rowText, /beta.*1 个已拦截/)
+
+  const notice = textOf(ui.OwnershipNotices({ stuck: ['alpha'], guarded: ['beta'], orphanTools: ['gamma'] }))
+  assert.match(notice, /1 个工具关不掉：掩码覆盖不到它们.*alpha/)
+  assert.match(notice, /1 个工具仍会出现在模型清单里，但调用已被执行守卫（guard）拦截.*beta/)
+  assert.match(notice, /1 个工具认不出归属.*gamma/)
+
+  const guardedOnly = textOf(ui.OwnershipNotices({ stuck: [], guarded: ['beta'], orphanTools: [] }))
+  assert.doesNotMatch(guardedOnly, /关不掉/)
+  assert.match(guardedOnly, /已被执行守卫（guard）拦截.*beta/)
+  assert.match(textOf(ui.GuardedBadge({ names: ['beta'] })), /1 个已拦截/)
+  assert.equal(ui.StuckBadge({ names: [] }), null)
+})
+
+test('宿主缺少 restrict 时按是否有 guard 给出不同提示', () => {
+  const { ToolSupportNotice } = loadPanel(CLIENT).plugin
+  const withGuard = textOf(ToolSupportNotice({ support: { restrict: false, guard: true, promptFilter: true } }))
+  assert.match(withGuard, /不支持从清单隐藏工具.*仍会出现在模型清单里.*执行守卫拦截/)
+  assert.doesNotMatch(withGuard, /只影响提示词段/)
+  const without = textOf(ToolSupportNotice({ support: { restrict: false, guard: false, promptFilter: true } }))
+  assert.match(without, /不支持工具限制与执行守卫.*仍对模型可见且可调用/)
+  assert.equal(ToolSupportNotice({ support: { restrict: true, guard: false } }), null)
 })
 
 test('排序是「开 > 关 > 跟随(开) > 跟随(关)」，按选中那张 pack 算', () => {

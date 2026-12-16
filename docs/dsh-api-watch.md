@@ -142,11 +142,11 @@
 ### tools-getall-root-scope
 
 - 包：`@deepseek-ai/dsh-tools`
-- 依赖面：`tools.getAll(scope?)` 只列所选根注册表的可见条目：native 根列全表，PTC 根只有 `run_code`，无公开 API 列 PTC 绑定；`restrict({ deny })` 接受尚无来源提供的名字（0.3.0-rc.2 起不校验未知名）
+- 依赖面：`tools.getAll(scope?)` 只列所选根注册表的可见条目：native 根列全表，PTC 根只有 `run_code`，无公开 API 列 PTC 绑定；`restrict({ deny })` 接受尚无来源提供的名字（0.3.0-rc.2 起不校验未知名）且只隐藏继承工具；`guard(fn)` 在调用作用域注册执行前拒绝，返回精确 disposer，覆盖自身作用域工具
 - 位置：`packages/dsh-space-pack/src/domains/mcp/hooks.ts`（`inheritedToolNames` / `denyNamesFor`）、`src/domains/plugin/hooks.ts`、`src/domains/plugin/routes.ts`
 - 起始版本：0.3.0-rc.2
 - 为什么：两域的遮蔽都不再依赖带 scope 的 `getAll(agent)` 列工具名（见 [ADR-0041](./adr/0041-plugin-shield-cold-catalog-and-ptc-root.md)）：插件域在 PTC 根下按完整目录里停用包的声明名/唯一候选名直接 deny（2026-12-15 实测 ptc 会话停用 `dsh-tool-jobs` 后 `run_code` 的 `tools` 不再含 `job_*`）；MCP 域用不带 scope 的 `getAll()` 列继承层里实际存在的 `mcp__*` 名字，只对真实存在的名字发 `restrict({ deny })`；同名资源工具也按该表遮。已加载到 agent 自身 scope 的工具不在此表，由 `tools.guard` 实时拒绝。带 scope 的视图在 PTC 根只返回 `run_code`、在 native 根会被自己的限制清空，都不能用来算 deny。
-- 判据：确认 `dsh-tools` 的 `get(name, scope?)` / `getAll(scope?)` 仍公开且返回 ToolDefinition；确认 PTC 根下 `getAll(agent)` 只有 `run_code`、`getAll()`（unscoped）仍列全局层工具；确认 `restrict({ deny })` 仍接受目录里声明、当前不可见的名字；跑 `test/domains/plugin/hooks.test.js` 的 PTC 根两条与 `test/domains/mcp/hooks.test.js` 的遮蔽用例
+- 判据：确认 `dsh-tools` 的 `get(name, scope?)` / `getAll(scope?)` 仍公开且返回 ToolDefinition；确认 PTC 根下 `getAll(agent)` 只有 `run_code`、`getAll()`（unscoped）仍列全局层工具；确认 `restrict({ deny })` 仍接受目录里声明、当前不可见的名字，`guard(fn)` 仍返回 disposer 且拒绝自身作用域同名工具；跑 `test/domains/plugin/hooks.test.js` 的 PTC、自身作用域工具与 guard 失败用例及 `test/domains/mcp/hooks.test.js` 的遮蔽用例
 - 退役：上游提供列出全部作用域工具（含 PTC 绑定）的公开 API 后，改用该 API 并删除本条
 
 
@@ -457,6 +457,16 @@
 - 为什么：事件名或 `$on` 消失时模型目录不会随适配器增删刷新，只表现为下拉过期
 - 判据：`client-label.test.js` 的「模型目录走 remote.models.catalog，适配器变化经 remote.$on 触发重读」；真机新增/禁用 provider 后下拉自动更新
 - 退役：宿主提供可观察的模型目录订阅（`remote.models` 自带变更通知）后改用它并删除本条
+
+### session-route-write-seam
+
+- 包：`@deepseek-ai/dsh-agent`（`agent.model.select`）
+- 依赖面：会话路由的写入只走 `agent.model.select(selection)`；它向会话日志 append 一条 `model/selection`，入参由本插件 `selectionOf(route)` 组装为 `{ provider, model }` 或 `{ provider, model, reasoningEffort }`，不改 `agentDefaultModel`。
+- 位置：`packages/dsh-space-pack/src/domains/model/hooks.ts`（`applySessionRoute`）与 `src/domains/model/pack.ts`（`selectionOf`）
+- 起始版本：0.2.2-rc.1；0.3.0-rc.2 复核仍在（官方 `dsh-headless/src/index.ts` 自己也调用它）
+- 为什么：会话与空白会话跟随 pack 都靠这一条写面。若它被删、改名或改入参形状，新会话会停在宿主默认模型，用户看到「pack 已保存但没生效」，编译和单测都不会报。rc.2 新增的 `agentDefaultModel.saveSelection()` 与 `session.selectModel` 会顺带写入进程级默认模型，本插件为保持工作区隔离有意不使用（ADR-0003）。
+- 判据：比对装机 `dsh-agent/src/model-selection.ts` 的 `AgentModel.select(selection: Readonly<ModelSelection>): void`；确认它仍只 append 会话事件。跑 `test/domains/model/hooks.test.js` 的 select 参数、恢复/创建期选择与切 pack 刷新用例；真机切 pack 后新会话的 `request/header.config` 跟随 pack。
+- 退役：官方提供按会话或按工作区生效、且不写全局默认值的模型选择 API 后，改用该 API 并删除本条。
 
 ## blocked
 

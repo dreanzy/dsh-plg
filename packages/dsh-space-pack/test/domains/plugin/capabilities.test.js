@@ -14,29 +14,33 @@ test('确认支持之后不再回退，即使后来探测失败', () => {
   const capabilities = createCapabilities(
     () => {
       if (broken) throw new Error('service unavailable')
-      return { restrict: () => undefined }
+      return { restrict: () => undefined, guard: () => undefined }
     },
     () => undefined,
   )
   assert.equal(capabilities.support().restrict, true)
+  assert.equal(capabilities.support().guard, true)
   capabilities.noteRestrict(true)
+  capabilities.noteGuard(true)
   broken = true
   assert.equal(capabilities.support().restrict, true, '一旦确认支持就不能翻回 false')
+  assert.equal(capabilities.support().guard, true, 'guard 同样只往 true 走')
 })
 
 test('取不到就按不支持显示，不误报', () => {
   const capabilities = createCapabilities(() => undefined, () => undefined)
-  assert.deepEqual(capabilities.support(), { restrict: false, promptFilter: false })
+  assert.deepEqual(capabilities.support(), { restrict: false, guard: false, promptFilter: false })
   const throwing = createCapabilities(() => {
     throw new Error('service unavailable')
   }, () => undefined)
   assert.equal(throwing.support().restrict, false)
+  assert.equal(throwing.support().guard, false)
 })
 
 test('装配事件的订阅结论独立记录', () => {
   const capabilities = createCapabilities(() => undefined, () => undefined)
   capabilities.notePromptFilter(true)
-  assert.deepEqual(capabilities.support(), { restrict: false, promptFilter: true })
+  assert.deepEqual(capabilities.support(), { restrict: false, guard: false, promptFilter: true })
 })
 
 test('同一条降级只提示一次', () => {

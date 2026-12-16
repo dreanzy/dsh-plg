@@ -36,7 +36,8 @@ function deps(overrides = {}) {
   return {
     reapply: async () => {},
     stuck: () => [],
-    support: () => ({ restrict: true, promptFilter: true }),
+    guarded: () => [],
+    support: () => ({ restrict: true, guard: true, promptFilter: true }),
     ...overrides,
   }
 }
@@ -212,7 +213,7 @@ test('全局面板默认不列官方插件，打开开关后才列', async () =>
   // toolVolume 按 getAll(scope) 定义的实测长度折算，不是目录里的静态数。
   assert.ok(byName.get('plug-a').toolVolume > 0)
   assert.equal(on.value.pending, false)
-  assert.deepEqual(on.value.support, { restrict: true, promptFilter: true })
+  assert.deepEqual(on.value.support, { restrict: true, guard: true, promptFilter: true })
   // 行序与加载顺序无关。
   assert.deepEqual(
     on.value.plugins.map((row) => row.pkg),
@@ -595,7 +596,7 @@ test('reapply 失败不会把已成功的写入报成失败', async () => {
   assert.equal(result.ok, true)
 })
 
-test('工作区视图带 cwd、绑定、生效 pack 名与 stuck', async () => {
+test('工作区视图带 cwd、绑定、生效 pack 名与 stuck/guarded', async () => {
   const home = await freshHome()
   const cwd = await mkdtemp(join(tmpdir(), 'dpp-ws-'))
   await writeJson(packsFile(home), {
@@ -616,7 +617,7 @@ test('工作区视图带 cwd、绑定、生效 pack 名与 stuck', async () => {
   const view = await handleWorkspace(
     ctx,
     { sessionId: 'session-1' },
-    deps({ catalog: feedFor(catalogFor(defaultPlugins)), stuck: () => ['alpha'] }),
+    deps({ catalog: feedFor(catalogFor(defaultPlugins)), stuck: () => ['alpha'], guarded: () => ['beta'] }),
   )
 
   assert.equal(view.ok, true)
@@ -626,6 +627,7 @@ test('工作区视图带 cwd、绑定、生效 pack 名与 stuck', async () => {
   assert.equal(view.value.packName, '工作')
   assert.equal(view.value.live, true)
   assert.deepEqual(view.value.stuck, ['alpha'])
+  assert.deepEqual(view.value.guarded, ['beta'])
   assert.deepEqual(
     view.value.plugins.map((entry) => entry.pkg),
     ['@deepseek-ai/dsh-thing', 'plug-a'],
@@ -634,6 +636,8 @@ test('工作区视图带 cwd、绑定、生效 pack 名与 stuck', async () => {
   // 行上的求值字段由宿主算：p1 项级关掉 plug-a，另一行两层都没有记录。
   const byPkg = new Map(view.value.plugins.map((row) => [row.pkg, row]))
   const overridden = byPkg.get('plug-a')
+  assert.deepEqual(overridden.stuckTools, ['alpha'])
+  assert.deepEqual(overridden.guardedTools, [])
   assert.deepEqual(
     [overridden.open, overridden.itemWorkspace, overridden.itemGlobal, overridden.decidedBy, overridden.decidedVia],
     [false, false, null, 'p1', 'item'],
@@ -817,7 +821,7 @@ test('同一个 dryRun 请求连发两次结果一致：命令是绝对状态，
   assert.deepEqual(Object.keys((await readJson(packsFile(home))).packs), ['default'])
 })
 
-test('全局视图带关不掉的工具与孤儿工具', async () => {
+test('全局视图带关不掉、已拦截与孤儿工具', async () => {
   // 改前 `stuck` 只在工作区视图，而面板读的是全局视图——这个字段从来没到过客户端。
   await freshHome()
   const catalog = { ...catalogFor(defaultPlugins), orphanTools: ['ghost-tool'] }
@@ -825,16 +829,21 @@ test('全局视图带关不掉的工具与孤儿工具', async () => {
   const view = await handleGlobal(
     ctx,
     {},
-    deps({ catalog: feedFor(catalog), stuck: () => ['ghost-tool', 'alpha'] }),
+    deps({ catalog: feedFor(catalog), stuck: () => ['ghost-tool'], guarded: () => ['alpha'] }),
   )
   assert.equal(view.ok, true)
   // 并集按名字排序：面板直接渲染，不自己排。
-  assert.equal(view.value.stuck.join(','), 'alpha,ghost-tool')
+  assert.equal(view.value.stuck.join(','), 'ghost-tool')
+  assert.equal(view.value.guarded.join(','), 'alpha')
   // 归属得到的那一条标在行上。
   const plugA = view.value.plugins.find((row) => row.pkg === 'plug-a')
-  assert.equal(plugA.stuckTools.join(','), 'alpha')
+  assert.equal(plugA.stuckTools.length, 0)
+  assert.equal(plugA.guardedTools.join(','), 'alpha')
   // 认不出归属的只留在视图级：行上没有它，但面板要提示「任何开关都管不到」。
   assert.equal(view.value.orphanTools.join(','), 'ghost-tool')
   const onRows = view.value.plugins.flatMap((row) => row.stuckTools)
   assert.equal(onRows.includes('ghost-tool'), false)
+  const guardedOnRows = view.value.plugins.flatMap((row) => row.guardedTools)
+  assert.equal(guardedOnRows.includes('alpha'), true)
+  assert.equal(guardedOnRows.includes('ghost-tool'), false)
 })

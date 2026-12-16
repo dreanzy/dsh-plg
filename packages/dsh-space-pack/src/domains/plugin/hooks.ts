@@ -9,7 +9,9 @@ import { LOCKED_TOOLS, RUN_CODE_TOOL, type Catalog } from './types.js'
  * 生效层：把「停用插件」落到两条通道上。
  *
  * 一个插件对模型的贡献只有两类，通道不同，做法也必须不同：
- * - 工具在装配之后才挂回，agent/pre-step 之类改不了它，只能走 tools.restrict({ deny })；
+ * - 工具在装配之后才挂回，agent/pre-step 之类改不了它：继承来的走
+ *   tools.restrict({ deny }) 从清单隐藏，自身作用域同名工具与掩码失败时的漏网调用走
+ *   tools.guard() 在实际执行前拒绝；
  * - 段在 system-prompt/assemble waterfall 里成形，那边不能 restrict，只能剔数组。
  *
  * 两条通道共用一份「这个 agent 停用了哪些包」的快照：策略读一次，两边同时用。
@@ -53,6 +55,8 @@ export interface ToolDefinitionLike {
 export interface ToolsFace {
   getAll(scope?: unknown): readonly ToolDefinitionLike[]
   restrict?(filter: RestrictFilter): () => unknown
+  /** 执行前单调拒绝；rc.2 起覆盖 `restrict` 管不到的自身作用域工具。 */
+  guard?(guard: (execution: { readonly name?: unknown }) => string | undefined): () => unknown
 }
 
 import { createCapabilities, type Support } from './capabilities.js'
@@ -228,10 +232,12 @@ function isPtcRoot(visible: ReadonlySet<string>): boolean {
 
 interface AgentState {
   readonly agent: AgentLike
-  /** 隐藏集的规范串，用来跳过没有变化的重新施加。 */
+  /** 隐藏集与可用通道的规范串，用来跳过没有变化的重新施加。 */
   key: string
-  /** 施加后复验仍然可见的名字。 */
+  /** 施加后仍可见、且未装成执行守卫的工具名：真正关不掉。 */
   stuck: readonly string[]
+  /** 施加后仍可见、但实际调用会被 guard 拒绝的工具名。 */
+  guarded: readonly string[]
   /** 本轮实际施加的 deny 名单，见 denyFor 的并集说明。 */
   denied: readonly string[]
   /** 段通道读的快照。null 表示这一轮没算成（目录或策略不可用）。 */
@@ -284,8 +290,10 @@ export interface HooksHandle {
   /** 插件重载后补施加：已有会话不会再收到 agent/created。 */
   bootstrap(): Promise<void>
   stopAll(): void
-  /** 各 agent 复验后仍关不掉的名字（并集、排序）。 */
+  /** 各 agent 复验后仍可见且未被 guard 拦截的名字（并集、排序）。 */
   stuck(): readonly string[]
+  /** 各 agent 复验后仍可见、但调用已被 guard 拦截的名字（并集、排序）。 */
+  guarded(): readonly string[]
   /** 两条通道各自是否可用，供面板标红。 */
   support(): Support
 }
@@ -374,12 +382,13 @@ export function installHooks(ctx: PluginContext, options?: HooksOptions): HooksH
     if (!isEnabled()) {
       state.snapshot = EMPTY_SNAPSHOT
       publish(state)
-      if (state.key === '' && state.denied.length === 0) return
+      if (state.key === '' && state.denied.length === 0 && state.stuck.length === 0 && state.guarded.length === 0) return
       const released = await reconcile.apply(state.agent.id, () => null)
       if (released) {
         state.key = ''
         state.denied = []
         state.stuck = []
+        state.guarded = []
       }
       return
     }
@@ -395,6 +404,7 @@ export function installHooks(ctx: PluginContext, options?: HooksOptions): HooksH
       return
     }
     if (typeof tools.restrict === 'function') capabilities.noteRestrict(true)
+    if (typeof tools.guard === 'function') capabilities.noteGuard(true)
 
     let loaded: PolicyState
     try {
@@ -445,15 +455,20 @@ export function installHooks(ctx: PluginContext, options?: HooksOptions): HooksH
     }
 
     const hidden = denyFor(catalog, answer, visible, state.denied, isPtcRoot(visible))
-    const key = hidden.join(',')
+    const restrictAvailable = typeof tools.restrict === 'function'
+    const guardAvailable = typeof tools.guard === 'function'
+    const key = hidden.length === 0 ? '' : `${hidden.join(',')}|${restrictAvailable ? 'r' : '-'}${guardAvailable ? 'g' : '-'}`
     // 计划没变就跳过：这层判断留在调用方，模块只负责落地。
     if (key === state.key) return
 
     // 本轮的结论先记在本地，apply 返回 true 之后才落到 state 上：失败时推进 key
     // 会让下一次事件误以为「已经生效」，于是永远不重试。
     let planned: readonly string[] | null = null
-    let missing = false
-    let stuckNow: readonly string[] = []
+    let guardActive = false
+    let guardAttempted = false
+    let restrictAttempted = false
+    let guardFailure: string | undefined
+    let restrictFailure: string | undefined
 
     const ok = await reconcile.apply(state.agent.id, () => {
       // 空掩码绝不调用：宿主把空过滤当成「配置物化错了」并抛错。
@@ -463,66 +478,119 @@ export function installHooks(ctx: PluginContext, options?: HooksOptions): HooksH
         return null
       }
 
-      const restrict = tools.restrict
-      if (typeof restrict !== 'function') {
-        capabilities.warnOnce('no-restrict', '当前宿主不支持 tools.restrict()，策略已保存但工具不会生效')
-        // 刻意不更新 key：宿主若在运行中补上 restrict，下一次重算还能接上。
-        missing = true
-        return null
+      const cleanups: Array<() => void> = []
+      const blocked = new Set(hidden)
+      const guard = tools.guard
+      if (typeof guard === 'function') {
+        guardAttempted = true
+        try {
+          const dispose = guard.call(tools, (execution) => {
+            const name = execution?.name
+            if (typeof name !== 'string' || !blocked.has(name)) return undefined
+            return `插件在此工作区已停用，工具「${name}」不可用`
+          })
+          if (typeof dispose === 'function') {
+            guardActive = true
+            cleanups.push(() => {
+              try {
+                dispose()
+              } catch {
+                // 释放失败只影响内存，下一次重算会重建。
+              }
+            })
+          } else {
+            guardFailure = 'tools.guard() 未返回 disposer'
+          }
+        } catch (error) {
+          guardFailure = String(error)
+        }
       }
 
-      // 0.3.0 起 restrict({deny}) 不再校验未知名字（接受尚无来源提供的名称），
-      // 旧「剔除未知名后重试」的分支已无对象；失败时按原样告警并保持现状。
-      try {
-        const dispose = restrict.call(tools, { deny: hidden })
-        planned = hidden
-        return () => {
+      const restrict = tools.restrict
+      if (typeof restrict === 'function') {
+        restrictAttempted = true
+        // 0.3.0 起 restrict({deny}) 不再校验未知名字（接受尚无来源提供的名称），
+        // 旧「剔除未知名后重试」的分支已无对象。
+        try {
+          const dispose = restrict.call(tools, { deny: hidden })
+          if (typeof dispose === 'function') {
+            planned = hidden
+            cleanups.push(() => {
+              try {
+                dispose()
+              } catch {
+                // 释放失败只影响内存，下一次重算会重建。
+              }
+            })
+          } else {
+            restrictFailure = 'tools.restrict() 未返回 disposer'
+          }
+        } catch (error) {
+          restrictFailure = String(error)
+        }
+      }
+
+      if (cleanups.length === 0) return null
+      return () => {
+        for (const dispose of cleanups.reverse()) {
           try {
             dispose()
           } catch {
-            // 释放失败只影响内存，下一次重算会重建。
+            // 释放失败只影响这一份资源。
           }
         }
-      } catch (error) {
-        capabilities.warnOnce(
-          'restrict-failed',
-          '施加限制失败，本会话保持原状（agent=' + state.agent.id + '）：' + String(error),
-        )
-        return null
       }
     })
 
     // 被 release 或更新的一次顶掉：这一轮没有落地，一条记录都不要碰。
     if (!ok) return
-    if (missing) return
-    if (planned === null) {
-      // 宿主整批拒绝：退回「没有限制」，下次事件重试。
-      state.key = ''
-      state.denied = []
-      state.stuck = stuckNow
-      return
-    }
-    state.key = key
-    state.denied = planned
-    state.stuck = stuckNow
 
-    // 复验：限制只作用于继承来的全局工具，agent 作用域自己注册的同名工具不受影响。
-    // PTC 根的 getAll() 恒为 run_code，看不到绑定名，这里的 stuck 为空属预期。
+    if (guardFailure !== undefined) {
+      capabilities.warnOnce(
+        'guard-failed',
+        '安装 tools.guard() 执行守卫失败（agent=' + state.agent.id + '）：' + guardFailure,
+      )
+    }
+    if (restrictFailure !== undefined) {
+      capabilities.warnOnce(
+        'restrict-failed',
+        '施加 tools.restrict() 失败（agent=' + state.agent.id + '）：' + restrictFailure,
+      )
+    }
+    if (!restrictAttempted) {
+      capabilities.warnOnce(
+        'no-restrict',
+        guardActive
+          ? '当前宿主不支持 tools.restrict()：停用目标仍在模型清单里，调用由 tools.guard() 拦截'
+          : '当前宿主不支持 tools.restrict() 或 tools.guard()，策略已保存但工具仍可用',
+      )
+    }
+
+    // 复验：restrict 只作用于继承来的全局工具，agent 作用域自己注册的同名工具不受影响；
+    // 这些残留若已装成 guard，就是「仍可见但已拦截」，否则才是真正关不掉。
+    // PTC 根的 getAll() 恒为 run_code，看不到绑定名，这里的残留为空属预期。
+    let remaining: readonly string[] = hidden
     try {
       const after = new Set<string>()
       for (const definition of tools.getAll(state.agent.raw)) {
         if (typeof definition?.name === 'string') after.add(definition.name)
       }
-      const stuck = hidden.filter((name) => after.has(name))
-      if (stuck.length > 0) {
-        state.stuck = [...new Set([...state.stuck, ...stuck])]
-        ctx.logger.warn(
-          'dsh-plugin-pack: 以下工具关不掉（同名工具注册在该 agent 自己的作用域里）：' + stuck.join(', '),
-        )
-      }
+      remaining = hidden.filter((name) => after.has(name))
     } catch {
-      // 复验失败不影响已施加的限制，只是这条路失败时不报「关不掉」名单。
+      // 读不到复验视图时按最保守的解释：目标仍可见。
     }
+    const guardedNow = guardActive ? remaining : []
+    const stuckNow = guardActive ? [] : remaining
+    if (stuckNow.length > 0) {
+      ctx.logger.warn(
+        'dsh-plugin-pack: 以下工具未能隐藏且没有执行守卫拦截，模型仍可调用：' + stuckNow.join(', '),
+      )
+    }
+
+    state.key = planned !== null || guardActive ? key : ''
+    state.denied = planned ?? []
+    state.stuck = stuckNow
+    state.guarded = guardedNow
   }
 
   /**
@@ -537,7 +605,7 @@ export function installHooks(ctx: PluginContext, options?: HooksOptions): HooksH
     logger: ctx.logger,
     agents: () => ctx.get('agents') as { list?: () => unknown } | undefined,
     agentOf: (payload) => asAgentLike(asRecord(payload)?.['agent']),
-    prepare: (agent) => ({ agent, key: '', stuck: [], denied: [], snapshot: null }),
+    prepare: (agent) => ({ agent, key: '', stuck: [], guarded: [], denied: [], snapshot: null }),
     apply: (state) => applyOne(state),
     dispose: (state) => {
       // 释放失败由 reconcile 记 warn，Agent 已经消失，这里没有别的要收尾。
@@ -692,6 +760,11 @@ export function installHooks(ctx: PluginContext, options?: HooksOptions): HooksH
     stuck: () => {
       const out = new Set<string>()
       for (const state of lifecycle.values()) for (const name of state.stuck) out.add(name)
+      return [...out].sort()
+    },
+    guarded: () => {
+      const out = new Set<string>()
+      for (const state of lifecycle.values()) for (const name of state.guarded) out.add(name)
       return [...out].sort()
     },
     support,

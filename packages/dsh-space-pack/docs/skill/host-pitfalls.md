@@ -12,7 +12,7 @@
 
 实测影响：86 个隐藏项，逐个 `get()` 约 22–25ms，合计约 2 秒。这段代码在 `agent/created` 里被宿主串行 `await`，用户看到的就是「点新会话要等很久才出来」。
 
-正确写法：**先把所有定义取完，再统一注册**。分段后只有第一次 `get()` 可能全量，其余命中缓存；注册本身约 0.06ms/次。见 [src/hooks.ts](../../src/domains/skill/hooks.ts) 的 `buildShadows`。
+历史写法是先把所有定义取完再统一注册，以摊薄 `get()` 的缓存重建；现行实现更进一步**完全不取正文**：只用 `snapshot()` 的摘要注册空正文、双 `invocation: false` 的遮蔽副本，见 [src/hooks.ts](../../src/domains/skill/hooks.ts) 的 `registerShadows`。正文没有消费者，不要把这里改回逐项 `get()`，否则 O(n²) 会回来。
 
 ## `snapshot({})` 只查 global 层
 

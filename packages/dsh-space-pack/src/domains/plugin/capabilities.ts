@@ -11,20 +11,25 @@
  * - 取不到时按不支持显示：面板提示「已保存但不生效」，比误报支持安全。
  */
 
-/** 宿主是否提供两条通道的能力，供面板标红。 */
+/** 宿主是否提供停用插件所需的工具与提示词通道，供面板标红。 */
 export interface Support {
   readonly restrict: boolean
+  /** `tools.guard()`：对掩码覆盖不到的调用做执行期拒绝。 */
+  readonly guard: boolean
   readonly promptFilter: boolean
 }
 
 /** 宿主 tools 服务里与本判断有关的那一格。 */
 interface RestrictFace {
   restrict?: unknown
+  guard?: unknown
 }
 
 export interface Capabilities {
   /** 本轮确认宿主支持 `tools.restrict`。只往 true 走，不会翻回。 */
   noteRestrict(found: boolean): void
+  /** 本轮确认宿主支持 `tools.guard`。只往 true 走，不会翻回。 */
+  noteGuard(found: boolean): void
   /** 本轮成功订阅过装配事件。 */
   notePromptFilter(found: boolean): void
   /** 同一条降级只提示一次：这些分支每次重算都会走到，逐次刷日志没有信息量。 */
@@ -35,13 +40,14 @@ export interface Capabilities {
 
 export function createCapabilities(getToolsRoot: () => unknown, warn: (message: string) => void): Capabilities {
   let restrictFound = false
+  let guardFound = false
   let promptFilterFound = false
   const warned = new Set<string>()
 
-  const probe = (): boolean => {
+  const probe = (method: 'restrict' | 'guard'): boolean => {
     try {
       const root = getToolsRoot()
-      return typeof root === 'object' && root !== null && typeof (root as RestrictFace).restrict === 'function'
+      return typeof root === 'object' && root !== null && typeof (root as RestrictFace)[method] === 'function'
     } catch {
       return false
     }
@@ -50,6 +56,9 @@ export function createCapabilities(getToolsRoot: () => unknown, warn: (message: 
   return {
     noteRestrict(found) {
       if (found) restrictFound = true
+    },
+    noteGuard(found) {
+      if (found) guardFound = true
     },
     notePromptFilter(found) {
       if (found) promptFilterFound = true
@@ -60,7 +69,11 @@ export function createCapabilities(getToolsRoot: () => unknown, warn: (message: 
       warn(message)
     },
     support() {
-      return { restrict: restrictFound || probe(), promptFilter: promptFilterFound }
+      return {
+        restrict: restrictFound || probe('restrict'),
+        guard: guardFound || probe('guard'),
+        promptFilter: promptFilterFound,
+      }
     },
   }
 }

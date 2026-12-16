@@ -85,12 +85,18 @@ export interface PluginRow {
   readonly decidedBy: string
   readonly decidedVia: 'item' | 'group' | 'builtin'
   /**
-   * 归属到该插件、但复验仍关不掉的工具名。
+   * 归属到该插件、复验仍可见且没有被执行守卫拦截的工具名。
    *
    * 关不掉的根因是宿主把同名工具注册在该 agent 自己的作用域里，掩码只作用于继承来的
-   * 全局工具。用户以为已经关掉，实际工具仍对模型可见——所以必须标在行上。
+   * 全局工具，而本会话又没装成 guard。用户以为已经关掉，实际工具仍可调用——必须标在行上。
    */
   readonly stuckTools: readonly string[]
+  /**
+   * 归属到该插件、掩码后仍可见、但实际调用会被执行守卫拒绝的工具名。
+   *
+   * 安全上已经拦住，只是 schema 仍在模型上下文里占位，必须与真正关不掉分开显示。
+   */
+  readonly guardedTools: readonly string[]
 }
 
 /** 一个 pack 的面板投影。 */
@@ -157,6 +163,10 @@ export interface PluginView {
    */
   readonly stuck: readonly string[]
   /**
+   * 已施加掩码后仍可见、但调用会被执行守卫拒绝的工具名（各 agent 并集、排序）。
+   */
+  readonly guarded: readonly string[]
+  /**
    * 认不出归属的工具名。
    *
    * 它们照常可见、照常可用，只是任何插件开关都管不到——不提示的话，用户会以为关掉
@@ -180,6 +190,7 @@ export interface WorkspaceView extends PluginView {
 export interface RouteDeps {
   readonly reapply: () => Promise<void>
   readonly stuck: () => readonly string[]
+  readonly guarded: () => readonly string[]
   readonly support: () => Support
   /** 目录来源。缺省走 catalog.ts；测试注入替身以观测「请求不扫描」。 */
   readonly catalog?: CatalogFeed
@@ -389,6 +400,7 @@ function buildPluginView(input: BuildInput): PluginView {
   const volumes = tryVolumes(tools, scope)
   // 关不掉的名字是运行期事实，与目录是否就绪无关；按集合查，避免每行重扫一遍。
   const stuckSet = new Set(deps.stuck())
+  const guardedSet = new Set(deps.guarded())
 
   const warnings = [...loaded.warnings]
   if (names === null && tools !== null) {
@@ -458,6 +470,7 @@ function buildPluginView(input: BuildInput): PluginView {
       decidedBy: answer.decidedBy,
       decidedVia: answer.decidedVia,
       stuckTools: contributed.filter((name) => stuckSet.has(name)),
+      guardedTools: contributed.filter((name) => guardedSet.has(name)),
     })
   }
 
@@ -517,6 +530,7 @@ function buildPluginView(input: BuildInput): PluginView {
     diff: answer.diff,
     groupRanks: answer.groupRanks,
     stuck: [...stuckSet].sort((left, right) => left.localeCompare(right)),
+    guarded: [...guardedSet].sort((left, right) => left.localeCompare(right)),
     orphanTools: [...(catalog?.orphanTools ?? [])].sort((left, right) => left.localeCompare(right)),
   }
 }
