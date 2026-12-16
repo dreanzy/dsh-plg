@@ -18,7 +18,7 @@ const CLIENT = new URL('../../../client/client.js', import.meta.url)
 test('factory 暴露测试出口', () => {
   const __internals = loadClient(CLIENT).__internals.model
   assert.ok(__internals, '缺少 __internals 测试出口')
-  for (const name of ["pendingKey","usePending","TABS","PackRoster","WorkspaceBoard","ChipModal","listWorkspaces"]) assert.ok(__internals[name], '测试出口缺少 ' + name)
+  for (const name of ["pendingKey","usePending","TABS","PackRoster","WorkspaceBoard","ChipModal","currentWorkspaceCwd","listWorkspaceCwds"]) assert.ok(__internals[name], '测试出口缺少 ' + name)
 })
 
 test('apply 在服务缺失时只降级，不抛错', () => {
@@ -171,8 +171,8 @@ test('冻结排序：改动前的 id 序变成 rank 表，未冻结时为空', (
   assert.equal(frozenRank([]).size, 0)
 })
 
-test('工作区清单按路径排序，当前目录按会话解析', async () => {
-  const { listWorkspaces } = loadClient(CLIENT).__internals.model
+test('当前会话目录按会话解析，找不到时退回最近更新的根会话', async () => {
+  const { currentWorkspaceCwd } = loadClient(CLIENT).__internals.model
   const host = {
     remote: {
       session: {
@@ -189,18 +189,16 @@ test('工作区清单按路径排序，当前目录按会话解析', async () =>
       },
     },
   }
-  const listing = await listWorkspaces(host, 's1')
-  assert.equal(listing.cwds.join(','), 'C:/Users/Ann,D:/work/Alpha,D:/work/Zeta')
   // 当前目录按 sessionId 取：既不读清单第一项，也不跟着最近更新走。
-  assert.equal(listing.currentCwd, 'D:/work/Zeta')
+  assert.equal(await currentWorkspaceCwd(host, 's1'), 'D:/work/Zeta')
   // 会话不在清单里时才退回最近更新的根会话。
-  assert.equal((await listWorkspaces(host, 'missing')).currentCwd, 'C:/Users/Ann')
+  assert.equal(await currentWorkspaceCwd(host, 'missing'), 'C:/Users/Ann')
 })
 
-test('已删除的工作区不再出现在清单里，当前目录仍照实解析', async () => {
+test('model 工作区页只列工作区清单，当前会话目录仍照实解析', async () => {
   // 删工作区只删注册，Session 与它的 cwd 都还在；清单要按注册表过滤。
   // currentCwd 不过滤：当前会话确实在那个目录里，用户可能正想把它绑回去。
-  const { listWorkspaces } = loadClient(CLIENT).__internals.model
+  const { currentWorkspaceCwd, listWorkspaceCwds } = loadClient(CLIENT).__internals.model
   const host = {
     remote: {
       session: {
@@ -229,9 +227,21 @@ test('已删除的工作区不再出现在清单里，当前目录仍照实解�
       },
     },
   }
-  const listing = await listWorkspaces(host, 's1')
-  assert.equal(listing.cwds.join(','), 'D:/work/Alpha')
-  assert.equal(listing.currentCwd, 'C:\\Users\\Daniel')
+  assert.equal((await listWorkspaceCwds(host)).join(','), 'D:/work/Alpha')
+  assert.equal(await currentWorkspaceCwd(host, 's1'), 'C:\\Users\\Daniel')
+})
+
+test('model 工作区清单全量返回，不被 30 条截断', async () => {
+  const { listWorkspaceCwds } = loadClient(CLIENT).__internals.model
+  const items = []
+  for (let index = 0; index < 31; index += 1) {
+    items.push({ sessionId: 's' + index, cwd: 'C:/w/' + String(index).padStart(2, '0'), updatedAt: index })
+  }
+  const host = { remote: { session: { list: async () => ({ ok: true, value: { items } }) } } }
+  const cwds = await listWorkspaceCwds(host)
+  assert.equal(cwds.length, 31)
+  assert.equal(cwds[0], 'C:/w/00', '最早用过的目录也保留，展示仍从路径最小开始')
+  assert.equal(cwds[30], 'C:/w/30')
 })
 
 

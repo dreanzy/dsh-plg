@@ -94,8 +94,6 @@ const RANK_ORDER = {
   'follow-on': 2,
   'follow-off': 3,
 }
-    /** 工作区清单上限：会话一多，绑定表会变成一堵墙。 */
-    const MAX_WORKSPACES = 30
     /**
      * 等 `workspaces` 快照到达的上限。
      *
@@ -1481,13 +1479,13 @@ const RANK_ORDER = {
     /**
      * 已知工作区：从会话列表里取 cwd，排除子代理会话，只留仍注册的工作区，按路径去重排序。
      *
-     * 截断仍按最近使用取舍：先按 `updatedAt` 倒序取前 MAX_WORKSPACES 条，
-     * 展示序只由路径决定。取不到会话时返回空列表——面板仍能编辑 pack，
-     * 只是工作区清单读不到，其它页照常。
+     * 不截断：工作区页要能管理全部绑定，第 31 个目录不能从管理页消失。同一目录的
+     * 多种写法按 `updatedAt` 取最近更新的那条，展示序只由路径决定。取不到会话时
+     * 返回空列表——面板仍能编辑 pack，只是工作区清单读不到，其它页照常。
      *
      * 「仍注册」这一步不能省：删掉一个工作区之后，它的 Session 仍在磁盘上，
      * 于是它的 cwd 每次都会作为一行冒出来（见 `registeredWorkspacePaths`）。
-     * 过滤放在截断之前——留下来的名额该给还在用的目录。
+     * 绑定表里残留的键不进清单，见 ADR-0026。
      */
     async function listWorkspaceCwds(host) {
       const session = host && host.remote ? host.remote.session : null
@@ -1513,7 +1511,6 @@ const RANK_ORDER = {
         if (registered !== null && !registered.has(key)) continue
         seen[key] = true
         cwds.push(item.cwd)
-        if (cwds.length >= MAX_WORKSPACES) break
       }
       return cwds.sort((a, b) => compareCwd(normalizeCwd(a), normalizeCwd(b)))
     }

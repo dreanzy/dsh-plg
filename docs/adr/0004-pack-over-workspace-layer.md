@@ -1,5 +1,7 @@
 # 用 pack 取代工作区层，四个领域各管各的名册
 
+> **部分被取代**：决定 3 的「不合并四个包，不抽共享包」已由 [ADR-0023](./0023-merge-four-packs-into-space-pack.md) 取代——四个域现同住单一 Space Pack，并共用共享核心与面板共享层；「四个领域各有一套 pack 名册、互不可见」仍然有效。后果里的工作区清单一段已按 [ADR-0026](./0026-workspace-list-requires-registration.md) 的修订更新为现状。
+
 ## 背景与决定
 
 四个插件原本各有两层策略：全局层在 `$DSH_HOME/<包名>/`，工作区层在 `<cwd>/.dsh/<包名>.json`。后果是「同一批决定要在多个目录里重复维护」：五个美术项目要关同一批 skill，就得在五个 `.dsh/` 里各写一遍。
@@ -48,7 +50,7 @@
 - **全局层消失，改由 `default` pack 承担。** 它可编辑但不可删除、不可改名。原来 `global.json` 的 `items` / `groups` 直接搬进去，语义不变。
 - **工作区目录下不再产生任何状态文件。** `.dsh/` 从「插件状态」退化成「可选的用户配置」。
 - **MCP 补上分组。** 它原本没有组，而「分包」页要在三个领域统一出现，逐个挑 `own:foo` / `global:bar` 这种机器键最容易漏。组级只给一个布尔，四字段（`enabled` / `mode` / `tools` / `description`）只留在行级——组级设 `mode` 会立刻撞上「组说 dynamic、行说 disabled」的合并问题。
-- **工作区清单取自宿主会话**（`ctx.remote.session.list()` 的 cwd 去重），插件不再自建目录记录。代价是只显示有过会话的目录，从未开过会话的目录要手动加一条路径。
+- **工作区清单取自宿主会话与注册工作区**（`ctx.remote.session.list()` 的 cwd 与仍注册的工作区路径取交集，按路径去重排序，全量不截断，展示保留宿主原写法），插件不自建目录记录。早期 `workspaces.json` 的 `extra` 手动添加能力已移除：从未开过会话的目录、以及已删除注册的工作区都不在清单里（[ADR-0026](./0026-workspace-list-requires-registration.md)）。
 - **`scheme` 这个词退役。** `dsh-model-scheme` 改名 `dsh-model-pack`，方案、分包、pack 在四处文档里统一成一个词。
 
 ## 何时重新考虑

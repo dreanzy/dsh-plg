@@ -1,5 +1,7 @@
 # 工作区清单要有注册表：删掉的工作区不再列出
 
+> **2026-12-16 有修订**：四域工作区页统一复用共享清单、清单不再截断、路径显示宿主原值。决定 2 里关于 `MAX_WORKSPACES` 名额的表述已不适用，详见文末「2026-12-16 修订」。
+
 ## 背景与决定
 
 工作区页列的目录一直来自宿主会话列表（[ADR-0015](./0015-workspace-list-path-order.md)）。这条来源漏了一件事：**删工作区只删注册**。上游 `dsh-api-workspace-controller` 的 `delete` 注释原文是 `Delete one Workspace registration without deleting its directory or Sessions`——目录与 Session 都留着，会话 header 的 `cwd` 仍是那个目录，`session.list()` 照常返回。
@@ -29,10 +31,16 @@
 
 ## 后果
 
-- **删掉的工作区不再出现在四个域的工作区页。** 共享层（`scripts/client-shared/panel-base.js`）一份实现供 mcp / plugin / skill 用，model 域自己的 `listWorkspaces` 接同一份过滤。
+- **删掉的工作区不再出现在四个域的工作区页。** 共享层（`scripts/client-shared/panel-base.js`）一份实现供 mcp / plugin / skill / model 四个域的工作区页用。
 - **残留绑定变成看不见的配置。** 用户删工作区前绑过 pack 的目录，行没了就解不了绑，直到重建同名工作区。这与「删了就不该显示」直接冲突，选了后者。`workspaces.json` 里的键仍在，`deletePack` 的「还被 N 个工作区绑定」仍可能把它们计入。
 - **首帧最多多等 1.5 秒。** 只在宿主 follow 流还没吐 baseline 时发生；已就绪时零开销。
 - **可回归的判据有四条**：已删的被滤掉、服务缺失时退回不过滤、快照报错时不等待、快照迟到时等它到。删掉过滤那行，前两条会红。
+
+## 2026-12-16 修订
+
+- **四域工作区页统一复用共享清单。** model 域不再自己维护清单，也不再并入 `workspaces.json` 的键——那些键属于已删工作区的残留绑定，不是工作区清单成员。`currentCwd` 留在 model 域内，只供 chip 与弹层解析当前会话目录，仍不过滤注册表。
+- **清单不截断。** 删除 `MAX_WORKSPACES = 30`：工作区页要能管理全部绑定，不能漏掉第 31 个目录。此前 mcp / plugin / skill 在清单层截断前 30 条的做法（[ADR-0015](./0015-workspace-list-path-order.md)）随之失效。
+- **路径显示宿主原值。** 归一化只用于键匹配、去重和排序；四页展示保持宿主注册表/会话里的写法，不再出现由归一化键补进来的行。
 
 ## 何时重新考虑
 

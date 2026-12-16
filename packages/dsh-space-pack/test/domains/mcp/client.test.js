@@ -151,7 +151,7 @@ test('工作区清单按路径排序，与最近更新无关', async () => {
   assert.equal(cwds.join(','), 'C:/Users/Ann,D:/work/Alpha,D:/work/Zeta')
 })
 
-test('工作区清单截断按最近使用取舍，展示仍按路径', async () => {
+test('工作区清单全量返回，不被 30 条截断', async () => {
   const { listWorkspaceCwds } = loadClient(CLIENT).__internals.mcp
   const items = []
   for (let index = 0; index < 31; index += 1) {
@@ -159,9 +159,9 @@ test('工作区清单截断按最近使用取舍，展示仍按路径', async ()
   }
   const host = { remote: { session: { list: async () => ({ ok: true, value: { items } }) } } }
   const cwds = await listWorkspaceCwds(host)
-  assert.equal(cwds.length, 30)
-  assert.equal(cwds[0], 'C:/w/01', '最早用过的目录被截掉，剩下的仍从路径最小开始')
-  assert.equal(cwds.includes('C:/w/00'), false)
+  assert.equal(cwds.length, 31)
+  assert.equal(cwds[0], 'C:/w/00', '最早用过的目录也保留，展示仍从路径最小开始')
+  assert.equal(cwds[30], 'C:/w/30')
 })
 
 /** `workspaces` 服务的假快照源。删除工作区只删注册，会话还留着，所以两边的差集才是判据。 */

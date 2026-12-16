@@ -91,8 +91,6 @@ const RANK_ORDER = {
   'follow-on': 2,
   'follow-off': 3,
 }
-    /** 工作区清单上限：会话一多，绑定表会变成一堵墙。 */
-    const MAX_WORKSPACES = 30
     /**
      * 等 `workspaces` 快照到达的上限。
      *
@@ -1478,13 +1476,13 @@ const RANK_ORDER = {
     /**
      * 已知工作区：从会话列表里取 cwd，排除子代理会话，只留仍注册的工作区，按路径去重排序。
      *
-     * 截断仍按最近使用取舍：先按 `updatedAt` 倒序取前 MAX_WORKSPACES 条，
-     * 展示序只由路径决定。取不到会话时返回空列表——面板仍能编辑 pack，
-     * 只是工作区清单读不到，其它页照常。
+     * 不截断：工作区页要能管理全部绑定，第 31 个目录不能从管理页消失。同一目录的
+     * 多种写法按 `updatedAt` 取最近更新的那条，展示序只由路径决定。取不到会话时
+     * 返回空列表——面板仍能编辑 pack，只是工作区清单读不到，其它页照常。
      *
      * 「仍注册」这一步不能省：删掉一个工作区之后，它的 Session 仍在磁盘上，
      * 于是它的 cwd 每次都会作为一行冒出来（见 `registeredWorkspacePaths`）。
-     * 过滤放在截断之前——留下来的名额该给还在用的目录。
+     * 绑定表里残留的键不进清单，见 ADR-0026。
      */
     async function listWorkspaceCwds(host) {
       const session = host && host.remote ? host.remote.session : null
@@ -1510,7 +1508,6 @@ const RANK_ORDER = {
         if (registered !== null && !registered.has(key)) continue
         seen[key] = true
         cwds.push(item.cwd)
-        if (cwds.length >= MAX_WORKSPACES) break
       }
       return cwds.sort((a, b) => compareCwd(normalizeCwd(a), normalizeCwd(b)))
     }
@@ -4269,8 +4266,6 @@ const RANK_ORDER = {
   'follow-on': 2,
   'follow-off': 3,
 }
-    /** 工作区清单上限：会话一多，绑定表会变成一堵墙。 */
-    const MAX_WORKSPACES = 30
     /**
      * 等 `workspaces` 快照到达的上限。
      *
@@ -5656,13 +5651,13 @@ const RANK_ORDER = {
     /**
      * 已知工作区：从会话列表里取 cwd，排除子代理会话，只留仍注册的工作区，按路径去重排序。
      *
-     * 截断仍按最近使用取舍：先按 `updatedAt` 倒序取前 MAX_WORKSPACES 条，
-     * 展示序只由路径决定。取不到会话时返回空列表——面板仍能编辑 pack，
-     * 只是工作区清单读不到，其它页照常。
+     * 不截断：工作区页要能管理全部绑定，第 31 个目录不能从管理页消失。同一目录的
+     * 多种写法按 `updatedAt` 取最近更新的那条，展示序只由路径决定。取不到会话时
+     * 返回空列表——面板仍能编辑 pack，只是工作区清单读不到，其它页照常。
      *
      * 「仍注册」这一步不能省：删掉一个工作区之后，它的 Session 仍在磁盘上，
      * 于是它的 cwd 每次都会作为一行冒出来（见 `registeredWorkspacePaths`）。
-     * 过滤放在截断之前——留下来的名额该给还在用的目录。
+     * 绑定表里残留的键不进清单，见 ADR-0026。
      */
     async function listWorkspaceCwds(host) {
       const session = host && host.remote ? host.remote.session : null
@@ -5688,7 +5683,6 @@ const RANK_ORDER = {
         if (registered !== null && !registered.has(key)) continue
         seen[key] = true
         cwds.push(item.cwd)
-        if (cwds.length >= MAX_WORKSPACES) break
       }
       return cwds.sort((a, b) => compareCwd(normalizeCwd(a), normalizeCwd(b)))
     }
@@ -6519,51 +6513,35 @@ const RANK_ORDER = {
     // ---------- 数据 ----------
 
 
-    async function listWorkspaces(host, sessionId) {
+    /**
+     * 当前会话的工作区路径：只喂 chip 与弹层，不用于工作区清单。
+     *
+     * 不过滤注册表：当前会话可能就在一个已从注册表删掉的目录里，用户可能正想把它
+     * 绑回去（ADR-0026）。按 `sessionId` 找根会话，找不到才退回最近更新的根会话。
+     */
+    async function currentWorkspaceCwd(host, sessionId) {
       const session = host && host.remote ? host.remote.session : null
-      if (!session || typeof session.list !== 'function') return { currentCwd: null, cwds: [] }
+      if (!session || typeof session.list !== 'function') return null
       let result
       try {
         result = await session.list({})
       } catch {
-        return { currentCwd: null, cwds: [] }
+        return null
       }
-      if (!result || result.ok !== true) return { currentCwd: null, cwds: [] }
+      if (!result || result.ok !== true) return null
       const items = result.value && Array.isArray(result.value.items) ? result.value.items : []
       const roots = items.filter((item) => item && typeof item.cwd === 'string' && item.cwd !== '' && item.origin !== 'subagent')
-      let currentCwd = null
       if (typeof sessionId === 'string' && sessionId !== '') {
         for (const item of roots) {
           const id = item.sessionId ?? item.id ?? (item.session && item.session.id)
-          if (id === sessionId) {
-            currentCwd = item.cwd
-            break
-          }
+          if (id === sessionId) return item.cwd
         }
       }
-      if (currentCwd === null) {
-        let latest = null
-        for (const item of roots) {
-          if (latest === null || (Number(item.updatedAt) || 0) > (Number(latest.updatedAt) || 0)) latest = item
-        }
-        currentCwd = latest === null ? null : latest.cwd
-      }
-      // 不在这里截断：工作区页要能管理全部绑定，截断只属于模型位缓存那一处。
-      // 但已删的工作区要滤掉：删注册不删 Session，它的 cwd 每次都会从会话列表冒出来
-      // （理由见共享层的 `registeredWorkspacePaths`）。currentCwd 不过滤——当前会话
-      // 就在那个目录里，用户可能正想把它绑回去。
-      const registered = await registeredWorkspacePaths(host)
-      const cwds = []
-      const seen = {}
+      let latest = null
       for (const item of roots) {
-        const key = normalizeCwd(item.cwd)
-        if (key === null || seen[key] === true) continue
-        if (registered !== null && !registered.has(key)) continue
-        seen[key] = true
-        cwds.push(item.cwd)
+        if (latest === null || (Number(item.updatedAt) || 0) > (Number(latest.updatedAt) || 0)) latest = item
       }
-      cwds.sort((a, b) => compareCwd(normalizeCwd(a), normalizeCwd(b)))
-      return { currentCwd: currentCwd, cwds: cwds }
+      return latest === null ? null : latest.cwd
     }
 
     /**
@@ -6574,9 +6552,10 @@ const RANK_ORDER = {
      * 一次 read 就带回全部工作区的绑定。
      */
     async function loadPanel(host) {
-      const listing = await listWorkspaces(host, env.sessionId)
+      // 工作区清单只来自共享层（会话 cwd ∩ 仍注册的工作区路径），不并入绑定表的键。
+      const cwds = await listWorkspaceCwds(host)
       const data = await api.read(null)
-      return { data: data, cwds: listing.cwds }
+      return { data: data, cwds: cwds }
     }
 
     /**
@@ -7918,24 +7897,10 @@ const RANK_ORDER = {
       }, [missingRoutes])
 
       /**
-       * 绑定列表：会话来的目录与绑定表里多出来的目录合并，按归一化键去重，
-       * 再按路径排序——一页只该有一个顺序。
-       *
-       * 绑定表里可能有会话已经删掉的目录：不列出来的话，这些绑定既看不见也解不开。
+       * 工作区清单只来自共享层：会话 cwd ∩ 仍注册的工作区路径，按路径去重排序。
+       * 绑定表里已删工作区的残留键不补行——已删的工作区不该再出现（ADR-0026）。
        */
-      const paths = useMemo(() => {
-        const list = []
-        const seen = {}
-        const add = (cwd) => {
-          const key = normalizeCwd(cwd)
-          if (key === null || seen[key] === true) return
-          seen[key] = true
-          list.push(cwd)
-        }
-        for (const cwd of state.cwds) add(cwd)
-        for (const cwd of Object.keys(bindings.bindings)) add(cwd)
-        return list.sort((a, b) => compareCwd(normalizeCwd(a), normalizeCwd(b)))
-      }, [state.cwds, bindings.bindings])
+      const paths = state.cwds
 
       /**
        * 新建或复制后展开新出现的那一张。
@@ -8423,41 +8388,35 @@ const RANK_ORDER = {
     /** chip 的请求序号：两段串行（列工作区 → 读策略）窗口最大，旧响应必须丢弃。 */
     let chipSeq = 0
 
-    function refreshChipName(host, sessionId) {
+    async function refreshChipName(host, sessionId) {
       if (typeof sessionId !== 'string' || sessionId === '') {
         chipName.set(null)
         return
       }
       const id = ++chipSeq
-      listWorkspaces(host, sessionId).then(
-        (listing) => {
-          if (id !== chipSeq) return
-          const cwd = listing.currentCwd
-          if (cwd === null) {
-            chipName.set(null)
-            return
-          }
-          api.read(cwd).then(
-            (data) => {
-              if (id !== chipSeq) return
-              // 悬空绑定（pack 已删）按「默认」显示：服务端求值链已经回落，
-              // chip 上写「xxx（已删除）」只会让人以为还在用它。
-              const bound = bindingOf(data)
-              const known = bound !== null && isRecord(packsOf(data)[bound])
-              chipName.set(known ? packNameOf(data, bound) : null)
-            },
-            () => {
-              if (id !== chipSeq) return
-              // 读不到就退回默认：chip 本身不能因此消失。
-              chipName.set(null)
-            },
-          )
-        },
-        () => {
-          if (id !== chipSeq) return
-          chipName.set(null)
-        },
-      )
+      const cwd = await currentWorkspaceCwd(host, sessionId)
+      if (id !== chipSeq) return
+      if (cwd === null) {
+        chipName.set(null)
+        return
+      }
+      let data
+      try {
+        data = await api.read(cwd)
+      } catch {
+        // 读不到就退回默认：chip 本身不能因此消失。
+        data = null
+      }
+      if (id !== chipSeq) return
+      if (data === null) {
+        chipName.set(null)
+        return
+      }
+      // 悬空绑定（pack 已删）按「默认」显示：服务端求值链已经回落，
+      // chip 上写「xxx（已删除）」只会让人以为还在用它。
+      const bound = bindingOf(data)
+      const known = bound !== null && isRecord(packsOf(data)[bound])
+      chipName.set(known ? packNameOf(data, bound) : null)
     }
     /**
      * chip 的弹层：这张 pack 与默认差在哪，就地切换。
@@ -8489,8 +8448,7 @@ const RANK_ORDER = {
         let alive = true
         setState((prev) => ({ loading: prev.data === null, error: null, cwd: prev.cwd, data: prev.data }))
         ;(async () => {
-          const listing = await listWorkspaces(host, sessionId)
-          const cwd = listing.currentCwd
+          const cwd = await currentWorkspaceCwd(host, sessionId)
           const data = cwd === null ? null : await api.read(cwd)
           return { cwd: cwd, data: data }
         })().then(
@@ -8711,7 +8669,7 @@ const RANK_ORDER = {
       /** 合并后的 chip 弹层：外壳按 tab 渲染它，本域不再自己注册 overlay。 */
       chipModal: ChipModal,
       chipHost: () => __chipHost,
-      __internals: { pendingKey, createQueue, frozenRank, packListOf, usePending, listWorkspaces, TABS, PackRoster, WorkspaceBoard, SettingsPanel, ChipModal, catalogSettled, providerUnsettled, missingRoutesOf, MissingRoutes },
+      __internals: { pendingKey, createQueue, frozenRank, packListOf, usePending, currentWorkspaceCwd, listWorkspaceCwds, TABS, PackRoster, WorkspaceBoard, SettingsPanel, ChipModal, catalogSettled, providerUnsettled, missingRoutesOf, MissingRoutes },
       // 依赖声明照抄官方 model-selection / settings-models：remote.session 与
       // remote.models 都是独立服务名，只声明 remote 拿不到它们（ctx.remote.xxx
       // 会是空的，模型目录读不到）。session 仍用于 session.list（工作区与会话）。
@@ -8805,6 +8763,7 @@ const RANK_ORDER = {
         return () => clearInterval(timer)
       }, 'model-pack: 模型位 pack 名定时重读')
     }
+
     })()
 
     const __D_plugin = (() => {
@@ -8933,8 +8892,6 @@ const RANK_ORDER = {
   'follow-on': 2,
   'follow-off': 3,
 }
-    /** 工作区清单上限：会话一多，绑定表会变成一堵墙。 */
-    const MAX_WORKSPACES = 30
     /**
      * 等 `workspaces` 快照到达的上限。
      *
@@ -10320,13 +10277,13 @@ const RANK_ORDER = {
     /**
      * 已知工作区：从会话列表里取 cwd，排除子代理会话，只留仍注册的工作区，按路径去重排序。
      *
-     * 截断仍按最近使用取舍：先按 `updatedAt` 倒序取前 MAX_WORKSPACES 条，
-     * 展示序只由路径决定。取不到会话时返回空列表——面板仍能编辑 pack，
-     * 只是工作区清单读不到，其它页照常。
+     * 不截断：工作区页要能管理全部绑定，第 31 个目录不能从管理页消失。同一目录的
+     * 多种写法按 `updatedAt` 取最近更新的那条，展示序只由路径决定。取不到会话时
+     * 返回空列表——面板仍能编辑 pack，只是工作区清单读不到，其它页照常。
      *
      * 「仍注册」这一步不能省：删掉一个工作区之后，它的 Session 仍在磁盘上，
      * 于是它的 cwd 每次都会作为一行冒出来（见 `registeredWorkspacePaths`）。
-     * 过滤放在截断之前——留下来的名额该给还在用的目录。
+     * 绑定表里残留的键不进清单，见 ADR-0026。
      */
     async function listWorkspaceCwds(host) {
       const session = host && host.remote ? host.remote.session : null
@@ -10352,7 +10309,6 @@ const RANK_ORDER = {
         if (registered !== null && !registered.has(key)) continue
         seen[key] = true
         cwds.push(item.cwd)
-        if (cwds.length >= MAX_WORKSPACES) break
       }
       return cwds.sort((a, b) => compareCwd(normalizeCwd(a), normalizeCwd(b)))
     }
@@ -12558,8 +12514,6 @@ const RANK_ORDER = {
   'follow-on': 2,
   'follow-off': 3,
 }
-    /** 工作区清单上限：会话一多，绑定表会变成一堵墙。 */
-    const MAX_WORKSPACES = 30
     /**
      * 等 `workspaces` 快照到达的上限。
      *
@@ -13945,13 +13899,13 @@ const RANK_ORDER = {
     /**
      * 已知工作区：从会话列表里取 cwd，排除子代理会话，只留仍注册的工作区，按路径去重排序。
      *
-     * 截断仍按最近使用取舍：先按 `updatedAt` 倒序取前 MAX_WORKSPACES 条，
-     * 展示序只由路径决定。取不到会话时返回空列表——面板仍能编辑 pack，
-     * 只是工作区清单读不到，其它页照常。
+     * 不截断：工作区页要能管理全部绑定，第 31 个目录不能从管理页消失。同一目录的
+     * 多种写法按 `updatedAt` 取最近更新的那条，展示序只由路径决定。取不到会话时
+     * 返回空列表——面板仍能编辑 pack，只是工作区清单读不到，其它页照常。
      *
      * 「仍注册」这一步不能省：删掉一个工作区之后，它的 Session 仍在磁盘上，
      * 于是它的 cwd 每次都会作为一行冒出来（见 `registeredWorkspacePaths`）。
-     * 过滤放在截断之前——留下来的名额该给还在用的目录。
+     * 绑定表里残留的键不进清单，见 ADR-0026。
      */
     async function listWorkspaceCwds(host) {
       const session = host && host.remote ? host.remote.session : null
@@ -13977,7 +13931,6 @@ const RANK_ORDER = {
         if (registered !== null && !registered.has(key)) continue
         seen[key] = true
         cwds.push(item.cwd)
-        if (cwds.length >= MAX_WORKSPACES) break
       }
       return cwds.sort((a, b) => compareCwd(normalizeCwd(a), normalizeCwd(b)))
     }

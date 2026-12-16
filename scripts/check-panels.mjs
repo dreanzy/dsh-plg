@@ -83,7 +83,16 @@ const RULES = {
   model: {
     must: { '!pack.isDefault': 1, 'labelView': 2, 'dryRun': 1 },
     // 后三条是旧命令契约；localStorage 同理——配置已经搬到服务端。
-    mustNot: ['sidebar.panellist', 'showSidebarEntry', 'putScheme', 'deleteScheme', 'bindWorkspace', 'localStorage'],
+    // 工作区页只列共享清单（会话 cwd ∩ 仍注册路径）；绑定表的残留键不得再补成行（ADR-0026）。
+    mustNot: [
+      'sidebar.panellist',
+      'showSidebarEntry',
+      'putScheme',
+      'deleteScheme',
+      'bindWorkspace',
+      'localStorage',
+      'for (const cwd of Object.keys(bindings.bindings))',
+    ],
   },
 }
 
