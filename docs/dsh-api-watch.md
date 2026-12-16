@@ -80,13 +80,13 @@
 
 ### session-resolve-services
 
-- 包：`@deepseek-ai/dsh-agents` / `@deepseek-ai/dsh-session`（服务名 `agents` 与 `sessionQuery`）
-- 复刻对象：把 `sessionId` 解析成工作目录的两条通道 —— `agents.get(id)` 返回的 Agent 本体（`agent.session.header.cwd`），以及 `sessionQuery.observeSession(id)` 返回的观察体（`observation.header.cwd`）。观察体只暴露 `Symbol.dispose`，没有 `.dispose()`，且必须在 `finally` 里释放
-- 位置：`packages/dsh-space-pack/src/core/session.ts:32`
-- 起始版本：0.2.2-rc.3
-- 为什么：core 里第一个**主动探测宿主服务**的模块。`cwd.ts` 只吃已经拿到的对象，不探测；`session.ts` 按服务名现取、按方法名现调，形状写错时降级路径会静默失效（面板显示「未生效」而不是报错），而漏释放观察体是一条不可见的长期泄漏
-- 判据：`packages/dsh-space-pack/test/core/session.test.js` 断言两条通道的降级顺序、`Symbol.dispose` 被调用一次、释放失败只记一条带包名的 warn
-- 退役：宿主提供官方的「sessionId → 当前工作目录」解析接口，或把 `observeSession` 的释放改成显式 `dispose()` 方法
+- 包：`@deepseek-ai/dsh-agents` / `@deepseek-ai/dsh-session-persistence` / `@deepseek-ai/dsh-session-query`（服务名 `agents`、`sessionPersistence`、`sessionQuery`）
+- 复刻对象：把 `sessionId` 解析成工作目录的三条通道 —— `agents.get(id)` 返回的 Agent 本体（`agent.session.header.cwd`）；`sessionPersistence.stat(id)` 返回的持久化快照（`snapshot.header.cwd`，只读 header、不解压事件日志，会话不存在时返回 `undefined`）；以及 `sessionQuery.observeSession(id)` 返回的观察体（`observation.header.cwd`）。观察体只暴露 `Symbol.dispose`，没有 `.dispose()`，且必须在 `finally` 里释放
+- 位置：`packages/dsh-space-pack/src/core/session.ts:37`
+- 起始版本：0.2.2-rc.3；`sessionPersistence.stat` 通道 0.3.0-rc.2 加入
+- 为什么：core 里第一个**主动探测宿主服务**的模块。`cwd.ts` 只吃已经拿到的对象，不探测；`session.ts` 按服务名现取、按方法名现调，形状写错时降级路径会静默失效（面板显示「未生效」而不是报错），而漏释放观察体是一条不可见的长期泄漏。非 live 会话先问 `sessionPersistence.stat`：header 是独立小文件，而 `observeSession` 在冷路径要载入完整事件日志（隔离实测 2.7–3.2 MB 会话首载 150–780 ms，`stat` 约 2 ms）；`sessionPersistence` 是上游第一方包内部使用的服务，不在插件公开 API 目录里，名字或 `header` 形状变了会静默退回较慢的观察路径
+- 判据：`packages/dsh-space-pack/test/core/session.test.js` 断言三条通道的降级顺序、stat 返回 `undefined`/抛错/无 cwd 时回退观察、`Symbol.dispose` 被调用一次、释放失败只记一条带包名的 warn；确认已安装 `@deepseek-ai/dsh-session-persistence-jsonl` 的 `stat(id)` 仍不读取事件日志（实现注释 “Observe one stored session without reading its event log”）
+- 退役：宿主提供官方的「sessionId → 当前工作目录或会话 header」轻量解析接口（替代 `stat` 通道），或把 `observeSession` 的释放改成显式 `dispose()` 方法；任一条落地时删除对应通道的说明，`session.ts` 不再需要该通道时整条删除
 
 ### session-header-cwd-immutable
 

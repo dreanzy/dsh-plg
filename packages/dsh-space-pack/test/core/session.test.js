@@ -103,7 +103,7 @@ test('释放失败只记一条带包名的 warn，不逃逸', async () => {
   assert.match(warnings[0], /^test-pack: 释放会话观察失败（sessionId=s1）：/)
 })
 
-test('两个服务都不可用时返回 null', async () => {
+test('三个服务都不可用时返回 null', async () => {
   assert.equal(await resolveSession(ctxOf({}), 's1'), null)
   assert.equal(await resolveSession(ctxOf({ agents: {} }), 's1'), null)
   assert.equal(await resolveSession(ctxOf({ sessionQuery: {} }), 's1'), null)
@@ -116,4 +116,108 @@ test('非 live 的结论不带 agent 字段', async () => {
   const resolved = await resolveSession(ctx, 's1')
   assert.equal(resolved.live, false)
   assert.equal('agent' in resolved, false, 'live: false 时不该有 agent 字段')
+})
+
+test('非 live 会话优先读持久化快照的 header，不观察完整日志', async () => {
+  let statCalls = 0
+  let observed = 0
+  const ctx = ctxOf({
+    sessionPersistence: {
+      async stat(id) {
+        statCalls += 1
+        assert.equal(id, 's1')
+        return { header: { cwd: 'C:/stored' }, sizeBytes: 1 }
+      },
+    },
+    sessionQuery: {
+      observeSession: async () => {
+        observed += 1
+        return { header: { cwd: 'C:/observed' } }
+      },
+    },
+  })
+  assert.deepEqual(await resolveSession(ctx, 's1'), { live: false, cwd: 'C:/stored' })
+  assert.equal(statCalls, 1)
+  assert.equal(observed, 0, 'stat 已给出 cwd，不该再载入完整会话日志')
+})
+
+test('live Agent 命中时不读持久化快照', async () => {
+  const agent = agentWith('D:/live')
+  let statCalls = 0
+  const ctx = ctxOf({
+    agents: { get: () => agent },
+    sessionPersistence: {
+      async stat() {
+        statCalls += 1
+        return { header: { cwd: 'D:/stored' } }
+      },
+    },
+  })
+  assert.deepEqual(await resolveSession(ctx, 's1'), { live: true, cwd: 'D:/live', agent })
+  assert.equal(statCalls, 0)
+})
+
+test('stat 返回 undefined 时回退观察，并照常释放观察体', async () => {
+  let statCalls = 0
+  let disposed = 0
+  const observed = {
+    header: { cwd: 'C:/observed' },
+    [Symbol.dispose]() {
+      disposed += 1
+    },
+  }
+  const ctx = ctxOf({
+    sessionPersistence: {
+      async stat() {
+        statCalls += 1
+        return undefined
+      },
+    },
+    sessionQuery: { observeSession: async () => observed },
+  })
+  assert.deepEqual(await resolveSession(ctx, 's1'), { live: false, cwd: 'C:/observed' })
+  assert.equal(statCalls, 1)
+  assert.equal(disposed, 1)
+})
+
+test('stat 抛错时回退观察，不把异常抛给调用方', async () => {
+  const ctx = ctxOf({
+    sessionPersistence: {
+      async stat() {
+        throw new Error('stat boom')
+      },
+    },
+    sessionQuery: { observeSession: async () => ({ header: { cwd: 'C:/observed' } }) },
+  })
+  assert.deepEqual(await resolveSession(ctx, 's1'), { live: false, cwd: 'C:/observed' })
+})
+
+test('快照里没有可用 cwd 时回退观察', async () => {
+  let observed = 0
+  const ctx = ctxOf({
+    sessionPersistence: { stat: async () => ({ header: {} }) },
+    sessionQuery: {
+      observeSession: async () => {
+        observed += 1
+        return { header: { cwd: 'C:/observed' } }
+      },
+    },
+  })
+  assert.deepEqual(await resolveSession(ctx, 's1'), { live: false, cwd: 'C:/observed' })
+  assert.equal(observed, 1)
+})
+
+test('stat 不可用（服务或方法缺失）时照旧回退观察', async () => {
+  let observed = 0
+  const ctx = ctxOf({
+    sessionPersistence: {},
+    sessionQuery: {
+      observeSession: async () => {
+        observed += 1
+        return { header: { cwd: 'C:/observed' } }
+      },
+    },
+  })
+  assert.deepEqual(await resolveSession(ctx, 's1'), { live: false, cwd: 'C:/observed' })
+  assert.equal(observed, 1)
 })

@@ -25,7 +25,7 @@ export function cwdFromAgent(agent: unknown): string | null {
 }
 
 /**
- * `observeSession` 快照所属工作区。
+ * `observeSession` 观察体或 `sessionPersistence.stat` 持久化快照所属工作区。
  *
  * 同样以 header 为准。观察体上的 `projections.values.workingDirectory` 是投影值，
  * 与 `cwdFromAgent` 保持同一口径，否则 live 与非 live 两条路径会给出不同结论。
