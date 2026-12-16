@@ -99,7 +99,7 @@ export function apply(
     })
   })
 
-  // 统一释放：退订两个事件，并把每个 agent 上的工具、限制、段全部注销。
+  // 统一释放：退订会话与 provider 事件，并把每个 agent 上的工具、限制、段全部注销。
   context.effect(() => hooks.stopAll)
 
   /**

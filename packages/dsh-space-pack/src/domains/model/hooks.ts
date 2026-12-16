@@ -23,7 +23,7 @@ import {
   type PromptText,
 } from './prompt.js'
 import type { SupportView } from './routes.js'
-import { describeTiers, probeSupport, registerTierTool, type TierToolDeps } from './tools.js'
+import { TIER_PROVIDER_NAME, describeTiers, probeSupport, registerTierTool, type TierToolDeps } from './tools.js'
 
 /**
  * 被屏蔽的官方工具名。
@@ -88,6 +88,7 @@ interface AgentLike {
 
 /** 一个 agent 上由本插件登记的释放器。 */
 interface AgentState {
+  readonly id: string
   /**
    * 工具注销、restrict 释放、段释放，按登记顺序。
    *
@@ -95,6 +96,11 @@ interface AgentState {
    * 撤销工具之后再 deny 会撞车，模型会完全没有委派能力（spec §6.1）。
    */
   readonly disposers: Array<() => void>
+  /** 最近一次求值得到的 pack 与提示词；provider 晚到时靠它们重挂，不必重新读盘。 */
+  resolved?: ResolvedPack
+  prompt?: PromptText
+  /** 当前是否已由档位工具接管；provider-removed 后清零，等 provider-added 再挂。 */
+  tierMounted: boolean
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -163,8 +169,9 @@ export interface HooksOptions {
 /**
  * 装好两个监听器。
  *
- * 只订阅 `agent/created` 与 `agent/disposed`：`agent/created` 是 serial 派发，
- * 必然早于该 agent 的首次装配，不需要 `agent/pre-step` 每步重算。
+ * 订阅 `agent/created` / `agent/disposed` 管每个会话的施加与释放，另订阅
+ * `subagent/provider-added` / `provider-removed` 跟着 spawn 的存亡挂起或重挂档位资源。
+ * `agent/created` 是 serial 派发，必然早于该 agent 的首次装配，不需要 `agent/pre-step` 每步重算。
  */
 export function installHooks(ctx: PluginContext, options: HooksOptions = {}): HooksHandle {
   const pathOptions: PackPathOptions = options.home === undefined ? {} : { home: options.home }
@@ -188,6 +195,18 @@ export function installHooks(ctx: PluginContext, options: HooksOptions = {}): Ho
   const recordFailure = (agentId: string, error: unknown): void => {
     lastErrorText = 'agent=' + agentId + ' 施加失败：' + String(error)
     ctx.logger.warn('model-pack: ' + lastErrorText)
+  }
+
+  /** 撤掉一个 agent 的档位工具、对官方工具的屏蔽与两段提示词；释放失败只 warn。 */
+  const releaseTier = (state: AgentState): void => {
+    state.tierMounted = false
+    for (const dispose of state.disposers.splice(0)) {
+      try {
+        dispose()
+      } catch (error) {
+        ctx.logger.warn(`model-pack: 释放档位委派资源失败（agent=${state.id}）：${String(error)}`)
+      }
+    }
   }
 
   /** 根 ctx 上的服务。取不到或取值抛错都按「没有」处理。 */
@@ -331,6 +350,7 @@ export function installHooks(ctx: PluginContext, options: HooksOptions = {}): Ho
     prompt: PromptText,
     state: AgentState,
   ): void => {
+    if (state.tierMounted) return
     // 这几条失败路径都把原因写进 lastErrorText：面板上能直接看到「为什么没注入」，
     // 而不是只看到工具凭空消失。排障时最贵的一步永远是「不知道哪一步没走通」。
     // 没有可用档位是正常状态，不是施加失败：不写 lastError，否则面板会一直挂着
@@ -351,6 +371,7 @@ export function installHooks(ctx: PluginContext, options: HooksOptions = {}): Ho
       return
     }
     state.disposers.push(disposeTool)
+    state.tierMounted = true
 
     const tools = scopedService(agent, 'tools')
     const restrict = tools?.['restrict']
@@ -440,6 +461,8 @@ export function installHooks(ctx: PluginContext, options: HooksOptions = {}): Ho
     const resolved = resolve(loaded, cwd)
     // 提示词覆盖随 loadState 一起读上来；合并是纯函数，不额外碰盘。
     const prompt = resolvePrompt(loaded.prompts)
+    state.resolved = resolved
+    state.prompt = prompt
     if (options.rewriteSelection) applySessionRoute(agent, resolved)
     applyTierAndSection(agent, resolved, prompt, state)
   }
@@ -472,7 +495,7 @@ export function installHooks(ctx: PluginContext, options: HooksOptions = {}): Ho
       if (has(agent.id)) return null
       // 子智能体的路由由父级在创建前捕获，这里插手会与 dsh-subagent 打架。
       if (agent.session.header?.origin === 'subagent') return null
-      return { disposers: [] }
+      return { id: agent.id, disposers: [], tierMounted: false }
     },
     apply: async (state, agent, origin) => {
       try {
@@ -484,28 +507,60 @@ export function installHooks(ctx: PluginContext, options: HooksOptions = {}): Ho
         recordFailure(agent.id, error)
       }
     },
-    dispose: (state) => {
-      for (const dispose of state.disposers.splice(0)) {
-        try {
-          dispose()
-        } catch {
-          // 释放失败无副作用：agent 已经消失。
-        }
-      }
-    },
+    dispose: (state) => releaseTier(state),
   })
 
   /* ---------------------------------------------------------------- *
    * 生命周期
    * ---------------------------------------------------------------- */
 
+  const providerNameOf = (payload: unknown): string | undefined => {
+    if (typeof payload === 'string') return payload
+    if (typeof payload !== 'object' || payload === null) return undefined
+    const name = (payload as { name?: unknown }).name
+    return typeof name === 'string' ? name : undefined
+  }
+
+  /** spawn 晚于会话注册：给所有已装配的 agent 补挂档位工具、屏蔽与提示段。 */
+  const onProviderAdded = (payload: unknown): void => {
+    if (providerNameOf(payload) !== TIER_PROVIDER_NAME) return
+    try {
+      if (!isEnabled()) return
+      for (const state of lifecycle.values()) {
+        const agent = lifecycle.agentOfId(state.id)
+        if (agent === undefined || state.resolved === undefined || state.prompt === undefined) continue
+        try {
+          applyTierAndSection(agent, state.resolved, state.prompt, state)
+        } catch (error) {
+          recordFailure(state.id, error)
+        }
+      }
+    } catch (error) {
+      // provider 事件可能发生在子代理注册路径上；失败只记录，不影响其他 agent。
+      ctx.logger.warn('model-pack: 处理 subagent/provider-added 失败：' + String(error))
+    }
+  }
+
+  /** spawn 被注销或热替换：撤掉档位资源，官方 subagent 恢复可用；等再次 added 重挂。 */
+  const onProviderRemoved = (payload: unknown): void => {
+    if (providerNameOf(payload) !== TIER_PROVIDER_NAME) return
+    lastProbe = { subagents: true, agentOptions: false, reason: `provider「${TIER_PROVIDER_NAME}」已注销，档位委派暂停` }
+    try {
+      for (const state of lifecycle.values()) releaseTier(state)
+    } catch (error) {
+      ctx.logger.warn('model-pack: 处理 subagent/provider-removed 失败：' + String(error))
+    }
+  }
+
   const offs: Array<() => void> = []
   // 事件名必须带斜杠，与宿主 emit 的字符串逐字一致；写成点号不会报错，也永远不会被调用。
   try {
     offs.push(ctx.on('agent/created', lifecycle.created))
     offs.push(ctx.on('agent/disposed', lifecycle.disposed))
+    offs.push(ctx.on('subagent/provider-added', onProviderAdded))
+    offs.push(ctx.on('subagent/provider-removed', onProviderRemoved))
   } catch (error) {
-    ctx.logger.warn('model-pack: 订阅会话事件失败，pack 绑定不会在新建会话时生效：' + String(error))
+    ctx.logger.warn('model-pack: 订阅宿主事件失败，pack 绑定或档位工具生命周期可能不生效：' + String(error))
   }
 
   const stopAll = (): void => {

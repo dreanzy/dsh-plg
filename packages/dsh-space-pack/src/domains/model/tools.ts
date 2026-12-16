@@ -8,10 +8,10 @@
  * 与编排层的边界：本文件不 `restrict`、不订阅事件、不注入提示词段。注册成功之后
  * 由编排层决定是否 deny 官方 `subagent`（顺序反过来会让模型完全失去委派能力）。
  *
- * 工具定义不走 `@deepseek-ai/dsh-tools` 的 `defineTool`：那个包不是本包的依赖，
- * 而 package.json 不在本 ticket 的改动范围内。这里直接构造 `defineTool` 产出的
- * 同形状对象（`parameters` 与 `output.schema` 都是原始 JSON Schema），
- * 宿主 `tools.register()` 只读 `name` / `output` / `parameters`，形状一致即可。
+ * 工具定义不走 `@deepseek-ai/dsh-tools` 的 `defineTool`：那个包不是本包的依赖。这里直接构造
+ * 同形状对象（`parameters` 与 `output.schema` 都是原始 JSON Schema），对外契约按
+ * ADR-0043 对齐 DSH 0.3.0-rc.2 官方 `subagent`：成员名与显示标签分开、返回激活名、
+ * 失败抛错、声明为独立于执行宿主的工具。
  */
 
 import { cwdFromAgent } from '../../core/index.js'
@@ -43,14 +43,14 @@ export const TIER_DESCRIPTION_MAX_TOKENS = 200
  * 只有 in-process 的 spawn 后端公布 `capabilities.agentOptions = true`；
  * 跨进程后端一律不支持按档位指定模型（spec §6.4 的降级前提）。
  */
-const PROVIDER_NAME = 'spawn'
+export const TIER_PROVIDER_NAME = 'spawn'
 
 /** 编排层注入的依赖。签名由编排层按此调用，不得改名。 */
 export interface TierToolDeps {
   /** 解析 cwd 当前生效的 pack；由编排层注入，测试用替身 */
   resolveFor(cwd: string | null): Promise<ResolvedPack>
   /** 宿主 llm 服务，只用 resolveCallConfig */
-  llm: { resolveCallConfig(sel: unknown): { provider: string; model: string } } | undefined
+  llm: { resolveCallConfig(sel: unknown, signal?: AbortSignal): unknown } | undefined
   /** 宿主 subagents 服务，只用 startActivation 与 providerOf/能力探测 */
   subagents: Record<string, unknown> | undefined
   logger: { warn(message: string): void }
@@ -76,15 +76,13 @@ interface ToolsLike {
 /** `execute(args, exec)` 的 exec 上本文件用到的字段。 */
 interface ToolExecLike {
   readonly agent?: unknown
-  readonly signal?: unknown
+  readonly signal?: AbortSignal
 }
 
-/** 工具返回值。成功只有 activation；失败是普通结果，不是抛异常。 */
+/** 工具成功返回。失败一律抛错，由宿主标记为工具失败。 */
 interface TierToolResult {
-  readonly kind: 'activation' | 'error'
-  readonly subagentId?: string
-  readonly tier?: string
-  readonly message?: string
+  readonly kind: 'activation'
+  readonly name: string
 }
 
 /** 一档在描述里的那一行。 */
@@ -136,7 +134,7 @@ function defaultCatalog(): TierEntry[] {
  */
 function renderDescription(catalog: readonly TierEntry[]): string {
   const table = catalog.map((entry) => `${entry.id} (${entry.name})`).join(', ')
-  return `Delegate an independent task to a subagent by difficulty tier. The model and reasoning effort for each tier come from the active pack. tier accepts only: ${table}. Parameters: tier — the tier id; prompt — the complete task description (the subagent cannot see this conversation, so include everything it needs); label — a 3-5 word display name; cwd — the subagent's initial working directory, defaults to the caller's. Always use this for independent tasks; use subagent_fork only when the task needs this conversation's context.`
+  return `Delegate a self-contained task to a subagent by difficulty tier; its provider, model, and effort come from the active pack. tier accepts only: ${table}. It offloads independent work without consuming this conversation's context; the subagent returns its result, not its intermediate steps. It starts an independently managed subagent and immediately returns its name. The runtime automatically delivers its completion notice if you are online when it finishes. Use send_message to steer it while running or continue its conversation after it finishes. Always use this for independent tasks; use subagent_fork only when it needs this conversation's context.`
 }
 
 /**
@@ -160,11 +158,11 @@ function parametersFor(ids: readonly string[]): Record<string, unknown> {
     type: 'object',
     properties: {
       tier: { type: 'string', enum: [...ids], description: 'Difficulty tier id; see the tier table in the description.' },
-      prompt: { type: 'string', description: 'The complete task description; the subagent cannot see this conversation.' },
-      label: { type: 'string', description: 'A 3-5 word display name.' },
-      cwd: { type: 'string', description: "The subagent's initial working directory; defaults to the caller's." },
+      prompt: { type: 'string', description: "The complete, self-contained task for the subagent. It does not share this conversation's context, so include everything it needs." },
+      description: { type: 'string', description: "A short (3-5 word) description of the delegated task, for display. Use the language of the user's current request." },
+      name: { type: 'string', description: 'Optional short name for the subagent, unique among the subagents you create: lower-case letters, digits, and hyphens, starting with a letter, at most 32 characters; lead is reserved for the root agent. Omitted names default to agent-1, agent-2, and so on.' },
     },
-    required: ['tier', 'prompt'],
+    required: ['tier', 'prompt', 'description'],
   }
 }
 
@@ -175,15 +173,16 @@ function parametersFor(ids: readonly string[]): Record<string, unknown> {
 function providerOf(subagents: Record<string, unknown>): ProviderLike | undefined {
   const lookup = subagents['getProvider'] ?? subagents['providerOf']
   if (typeof lookup !== 'function') return undefined
-  const provider = (lookup as (name: string) => unknown).call(subagents, PROVIDER_NAME)
+  const provider = (lookup as (name: string) => unknown).call(subagents, TIER_PROVIDER_NAME)
   return typeof provider === 'object' && provider !== null ? (provider as ProviderLike) : undefined
 }
 
 /**
  * 宿主是否支持档位委派（供面板显示）。
  *
- * 三格全过才注册：服务存在、`startActivation` 是函数、provider 公布
- * `capabilities.agentOptions === true`。任何一步失败都只返回原因，不抛。
+ * 全过才注册：服务存在、`startActivation` 是函数、provider 公布
+ * `capabilities.agentOptions === true`，且宿主解析出数值 maxDepth 时 provider 支持 `depthLimit`。
+ * 任何一步失败都只返回原因，不抛。
  */
 export function probeSupport(deps: TierToolDeps): TierSupport {
   try {
@@ -202,11 +201,23 @@ export function probeSupport(deps: TierToolDeps): TierSupport {
       return { subagents: true, agentOptions: false, reason: `查询子智能体 provider 失败：${String(error)}` }
     }
     if (provider === undefined) {
-      return { subagents: true, agentOptions: false, reason: `没有注册名为「${PROVIDER_NAME}」的子智能体 provider` }
+      return { subagents: true, agentOptions: false, reason: `没有注册名为「${TIER_PROVIDER_NAME}」的子智能体 provider` }
     }
     const capabilities = provider.capabilities
     if (capabilities?.['agentOptions'] !== true) {
-      return { subagents: true, agentOptions: false, reason: `provider「${PROVIDER_NAME}」不支持 agentOptions，无法按档位指定模型` }
+      return { subagents: true, agentOptions: false, reason: `provider「${TIER_PROVIDER_NAME}」不支持 agentOptions，无法按档位指定模型` }
+    }
+    const resolveMaxDepth = subagents['resolveMaxDepth']
+    if (typeof resolveMaxDepth === 'function') {
+      let maxDepth: unknown
+      try {
+        maxDepth = (resolveMaxDepth as (configured?: unknown) => unknown).call(subagents, undefined)
+      } catch (error) {
+        return { subagents: true, agentOptions: false, reason: `解析子智能体 maxDepth 失败：${String(error)}` }
+      }
+      if (typeof maxDepth === 'number' && capabilities?.['depthLimit'] !== true) {
+        return { subagents: true, agentOptions: false, reason: `provider「${TIER_PROVIDER_NAME}」不支持 depthLimit，无法执行 maxDepth` }
+      }
     }
     return { subagents: true, agentOptions: true }
   } catch (error) {
@@ -265,32 +276,37 @@ function routeLabel(route: Route): string {
  * 没有 llm 服务时跳过探测（返回 `undefined` = 当作可用）：探测不了不等于不可用，
  * 而挡住整条链会让插件在退化环境里彻底失效。
  */
-async function probeRoute(deps: TierToolDeps, route: Route): Promise<string | undefined> {
+async function probeRoute(deps: TierToolDeps, route: Route, signal: AbortSignal | undefined): Promise<string | undefined> {
   const llm = deps.llm
   if (llm === undefined || llm === null || typeof llm.resolveCallConfig !== 'function') return undefined
   try {
-    await llm.resolveCallConfig(selectionOf(route))
+    await llm.resolveCallConfig(selectionOf(route), signal)
     return undefined
   } catch (error) {
+    signal?.throwIfAborted()
     return String(error)
   }
 }
 
 /**
- * 启动一个子智能体，返回 childId。
+ * 启动一个子智能体，返回运行时的模型可见成员名。
  *
  * 宿主的 `SubagentActivationSpec` 把 `prompt` / `parent` / `agentOptions` / `cwd` /
  * `maxDepth` 全部声明在 **spec 顶层**（它 `extends Omit<SubagentStartRequest, 'label'|'signal'>`），
  * 没有 `request` 这一层。早期版本按嵌套的 `request` 构造，宿主读 `spec.parent.id` 时
  * 直接崩在 undefined 上——探测通过、启动失败，正是这个形状差异造成的。
+ * rc.2 的 `SubagentActivation` 同时返回 `childId` 与 `name`；模型寻址、任务板 owner
+ * 都认后者，所以这里只取 `name`。
  */
 async function startSubagent(
   deps: TierToolDeps,
   route: Route,
   prompt: string,
-  args: Record<string, unknown>,
+  tier: TierId,
+  description: string,
+  requestedName: string | undefined,
   parent: unknown,
-  signal: unknown,
+  signal: AbortSignal | undefined,
 ): Promise<string> {
   const subagents = deps.subagents
   if (subagents === undefined || subagents === null) throw new Error('subagents service unavailable')
@@ -303,7 +319,7 @@ async function startSubagent(
   }
 
   const spec: Record<string, unknown> = {
-    provider: PROVIDER_NAME,
+    provider: TIER_PROVIDER_NAME,
     delivery: 'parent',
     prompt: [{ type: 'text', text: prompt }],
     agentOptions: selectionOf(route),
@@ -311,8 +327,7 @@ async function startSubagent(
     // 宿主把 signal 声明为必填；调用方没给就补一个永不中止的，语义等于「不取消」。
     signal: signal ?? new AbortController().signal,
   }
-  const cwd = args['cwd']
-  if (typeof cwd === 'string' && cwd.trim() !== '') spec['cwd'] = cwd
+  if (requestedName !== undefined) spec['name'] = requestedName
 
   // 宿主默认的递归预算（maxDepth，缺省 1）必须由调用方带上：官方 subagent 工具传
   // resolveMaxDepth 的结果，本工具不传就会绕过它——用户把 maxDepth 设成 0 时，
@@ -322,20 +337,15 @@ async function startSubagent(
     const maxDepth = (resolveMaxDepth as (configured?: unknown) => unknown).call(subagents, undefined)
     if (typeof maxDepth === 'number') spec['maxDepth'] = maxDepth
   }
-  // 标签前缀 `t1`…`t4`：委派一多，光看名字分不出哪条是深算、哪条是侦察。
-  // 用户给的 label 接在后面，没有 label 就只留前缀。
-  const given = typeof args['label'] === 'string' ? args['label'].trim() : ''
-  const prefix = TIER_SHORT[args['tier'] as TierId] ?? ''
-  if (prefix !== '') spec['label'] = given === '' ? prefix : prefix + ' ' + given
+  // 档位前缀只进显示标签；成员名由 name / 运行时分配，两件事不能混。
+  const given = description.trim()
+  const prefix = TIER_SHORT[tier]
+  spec['label'] = given === '' ? prefix : prefix + ' ' + given
 
   const activation = await (start as (value: unknown) => Promise<unknown>).call(subagents, spec)
-  const childId = (activation as { childId?: unknown } | null | undefined)?.childId
-  if (typeof childId !== 'string' || childId === '') throw new Error('startActivation did not return a childId')
-  return childId
-}
-
-function errorResult(message: string, tier?: string): TierToolResult {
-  return { kind: 'error', message, ...(tier === undefined ? {} : { tier }) }
+  const name = (activation as { name?: unknown } | null | undefined)?.name
+  if (typeof name !== 'string' || name === '') throw new Error('startActivation did not return a name')
+  return name
 }
 
 async function runTool(
@@ -346,61 +356,70 @@ async function runTool(
 ): Promise<TierToolResult> {
   const args = (typeof rawArgs === 'object' && rawArgs !== null ? rawArgs : {}) as Record<string, unknown>
   const tierArg = typeof args['tier'] === 'string' ? args['tier'] : ''
+  const signal = exec?.signal
+  signal?.throwIfAborted()
 
-  try {
-    if (!isTierId(tierArg)) {
-      return errorResult(`tier must be one of ${TIER_IDS.join(' / ')}; got "${tierArg}".`)
-    }
-    const prompt = typeof args['prompt'] === 'string' ? args['prompt'] : ''
-    if (prompt.trim() === '') return errorResult('prompt must not be empty: the subagent cannot see this conversation, so it needs a complete description.', tierArg)
-
-    if (typeof deps.resolveFor !== 'function') return errorResult('pack resolution unavailable (resolveFor not injected).', tierArg)
-
-    const agent = exec?.agent ?? registeredAgent
-    let resolved: ResolvedPack
-    try {
-      // 只按调用方会话的目录求值：cwd 参数是子智能体的工作目录，不参与 pack 选择。
-      // 否则模型传一个别的目录就能换一套路由，面板上配的绑定对它不成立。
-      resolved = await deps.resolveFor(callerCwd(agent))
-    } catch (error) {
-      return errorResult(`Failed to resolve pack; subagent not started: ${String(error)}`, tierArg)
-    }
-
-    const tier = resolved?.pack?.tiers?.[tierArg]
-    if (tier === undefined || tier.primary === undefined) {
-      const available = catalogOf(resolved).map((entry) => `${entry.id} (${entry.name})`).join(', ') || '(none)'
-      return errorResult(`Pack "${resolved?.id ?? '?'}" has no tier ${tierArg}; available tiers: ${available}.`, tierArg)
-    }
-
-    if (deps.llm === undefined || deps.llm === null) {
-      warn(deps, 'subagent_tier：llm 服务不可用，跳过路由探测，直接用该档首选启动')
-    }
-
-    const chain: Route[] = [tier.primary, ...tier.fallbacks]
-    const failures: string[] = []
-    for (const route of chain) {
-      const probeError = await probeRoute(deps, route)
-      if (probeError !== undefined) {
-        failures.push(`${routeLabel(route)}（${probeError}）`)
-        warn(deps, `subagent_tier：档 ${tierArg} 的路由 ${routeLabel(route)} 探测失败，试下一条：${probeError}`)
-        continue
-      }
-      let subagentId: string
-      try {
-        subagentId = await startSubagent(deps, route, prompt, args, agent, exec?.signal)
-      } catch (error) {
-        warn(deps, `subagent_tier：档 ${tierArg} 用 ${routeLabel(route)} 启动失败：${String(error)}`)
-        return errorResult(`Tier ${tierArg} route ${routeLabel(route)} passed the probe but failed to start: ${String(error)}. Per policy, no fallback retry.`, tierArg)
-      }
-      return { kind: 'activation', subagentId, tier: tierArg }
-    }
-
-    const tried = failures.length === 0 ? '（无可尝试的路由）' : failures.join('；')
-    return errorResult(`All ${String(chain.length)} routes for tier ${tierArg} are unavailable; subagent not started: ${tried}`, tierArg)
-  } catch (error) {
-    warn(deps, `subagent_tier 执行失败：${String(error)}`)
-    return errorResult(`Execution failed: ${String(error)}`, tierArg === '' ? undefined : tierArg)
+  if (!isTierId(tierArg)) {
+    throw new Error(`tier must be one of ${TIER_IDS.join(' / ')}; got "${tierArg}".`)
   }
+  const prompt = typeof args['prompt'] === 'string' ? args['prompt'] : ''
+  if (prompt.trim() === '') {
+    throw new Error('prompt must not be empty: the subagent cannot see this conversation, so it needs a complete description.')
+  }
+  if (typeof args['description'] !== 'string') {
+    throw new Error('description is required: pass a 3-5 word display label for the delegated task.')
+  }
+  const description = args['description']
+  if (args['name'] !== undefined && typeof args['name'] !== 'string') {
+    throw new Error('name must be a string when provided.')
+  }
+  const requestedName = args['name'] as string | undefined
+
+  if (typeof deps.resolveFor !== 'function') throw new Error('pack resolution unavailable (resolveFor not injected).')
+
+  const agent = exec?.agent ?? registeredAgent
+  let resolved: ResolvedPack
+  try {
+    // pack 只按调用方会话的工作区路径求值；子智能体目录由运行时从父会话继承。
+    resolved = await deps.resolveFor(callerCwd(agent))
+  } catch (error) {
+    throw new Error(`Failed to resolve pack; subagent not started: ${String(error)}`)
+  }
+
+  const tier = resolved?.pack?.tiers?.[tierArg]
+  if (tier === undefined || tier.primary === undefined) {
+    const available = catalogOf(resolved).map((entry) => `${entry.id} (${entry.name})`).join(', ') || '(none)'
+    throw new Error(`Pack "${resolved?.id ?? '?'}" has no tier ${tierArg}; available tiers: ${available}.`)
+  }
+
+  if (deps.llm === undefined || deps.llm === null) {
+    warn(deps, 'subagent_tier：llm 服务不可用，跳过路由探测，直接用该档首选启动')
+  }
+
+  const chain: Route[] = [tier.primary, ...tier.fallbacks]
+  const failures: string[] = []
+  for (const route of chain) {
+    signal?.throwIfAborted()
+    const probeError = await probeRoute(deps, route, signal)
+    signal?.throwIfAborted()
+    if (probeError !== undefined) {
+      failures.push(`${routeLabel(route)}（${probeError}）`)
+      warn(deps, `subagent_tier：档 ${tierArg} 的路由 ${routeLabel(route)} 探测失败，试下一条：${probeError}`)
+      continue
+    }
+    let name: string
+    try {
+      name = await startSubagent(deps, route, prompt, tierArg, description, requestedName, agent, signal)
+    } catch (error) {
+      warn(deps, `subagent_tier：档 ${tierArg} 用 ${routeLabel(route)} 启动失败：${String(error)}`)
+      if (signal?.aborted) throw error
+      throw new Error(`Tier ${tierArg} route ${routeLabel(route)} passed the probe but failed to start: ${String(error)}. Per policy, no fallback retry.`)
+    }
+    return { kind: 'activation', name }
+  }
+
+  const tried = failures.length === 0 ? '（无可尝试的路由）' : failures.join('；')
+  throw new Error(`All ${String(chain.length)} routes for tier ${tierArg} are unavailable; subagent not started: ${tried}`)
 }
 
 /* ------------------------------------------------------------------ *
@@ -411,12 +430,10 @@ const OUTPUT_SCHEMA = {
   type: 'object',
   additionalProperties: false,
   properties: {
-    kind: { type: 'string', enum: ['activation', 'error'], description: 'activation = started; error = not started, see message.' },
-    subagentId: { type: 'string', description: 'Session id of the started subagent.' },
-    tier: { type: 'string', description: 'The tier id used for this dispatch.' },
-    message: { type: 'string', description: 'Failure reason, including the routes that were tried.' },
+    kind: { type: 'string', const: 'activation' },
+    name: { type: 'string' },
   },
-  required: ['kind'],
+  required: ['kind', 'name'],
 }
 
 function toolsOf(agent: unknown): ToolsLike | null {
@@ -489,6 +506,8 @@ export function registerTierTool(
     let disposed = false
     const definition = {
       name: TIER_TOOL_NAME,
+      // 委派由宿主进程内的 subagents 服务完成，不依赖这次调用指向哪个执行宿主。
+      host: 'independent',
       get description(): string {
         return state.description
       },
@@ -497,14 +516,8 @@ export function registerTierTool(
       },
       output: {
         schema: OUTPUT_SCHEMA,
-        render: (args: unknown, value: TierToolResult) => {
-          const tier = (args as { tier?: unknown } | null)?.tier
-          const suffix = typeof tier === 'string' ? `（${tier}）` : ''
-          return [{
-            type: 'text',
-            text: value.kind === 'activation' ? `已启动子智能体 ${value.subagentId ?? ''}${suffix}` : (value.message ?? '未启动子智能体'),
-          }]
-        },
+        render: (_args: unknown, value: TierToolResult) => [{ type: 'text', text: `started subagent ${value.name}` }],
+        presentationMeta: (_args: unknown, value: TierToolResult) => ({ kind: value.kind, name: value.name }),
       },
       isConcurrencySafe: () => true,
       async execute(rawArgs: unknown, exec?: ToolExecLike): Promise<TierToolResult> {

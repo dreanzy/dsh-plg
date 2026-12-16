@@ -74,8 +74,21 @@ function makeContext({ subagents, llm, agents } = {}) {
 
 function makeSubagents() {
   return {
-    startActivation: async () => ({ childId: 'child-1' }),
+    startActivation: async () => ({ childId: 'child-1', name: 'agent-1' }),
     getProvider: (name) => ({ name, capabilities: { agentOptions: true } }),
+  }
+}
+
+/** 可动态注册/注销 spawn 的替身：provider-added/removed 事件由用例手动触发。 */
+function makeDynamicSubagents(initial) {
+  let registered = initial ? { name: 'spawn', capabilities: { agentOptions: true, depthLimit: true } } : undefined
+  return {
+    startActivation: async () => ({ childId: 'child-1', name: 'agent-1' }),
+    getProvider: (name) => (registered?.name === name ? registered : undefined),
+    resolveMaxDepth: () => 1,
+    set(next) {
+      registered = next
+    },
   }
 }
 
@@ -459,6 +472,104 @@ test('同一 agent 重复 created：第二次不再施加', async (t) => {
 })
 
 /* ------------------------------------------------------------------ *
+ * Provider 动态生命周期（ADR-0043）
+ * ------------------------------------------------------------------ */
+
+test('spawn 在会话创建后才注册：provider-added 补挂工具、屏蔽与两段提示词，不重写会话路由', async (t) => {
+  const ws = await makeWorkspace()
+  t.after(ws.cleanup)
+  const dynamic = makeDynamicSubagents(false)
+  const { ctx, listeners } = makeContext({ subagents: dynamic })
+  const { agent, calls } = makeAgent({ cwd: ws.cwd, subagents: dynamic })
+  const hooks = install({ ctx, home: ws.home })
+
+  await fire(listeners, 'agent/created', { agent, source: 'startup' })
+  await settle()
+  assert.equal(calls.register.length, 0, 'provider 还没出现，不注册档位工具')
+  assert.deepEqual(calls.restrict, [], '没有档位工具就不能屏蔽官方 subagent')
+  assert.equal(calls.section.length, 0)
+  assert.equal(hooks.support().subagents, false)
+  assert.equal(calls.select.length, 1, '会话路由照常施加')
+
+  dynamic.set({ name: 'spawn', capabilities: { agentOptions: true, depthLimit: true } })
+  await fire(listeners, 'subagent/provider-added', { name: 'spawn', capabilities: { agentOptions: true, depthLimit: true } })
+  await settle()
+
+  assert.equal(calls.register.length, 1)
+  assert.equal(calls.register[0].name, 'subagent_tier')
+  assert.deepEqual(calls.restrict[0], { deny: ['subagent'] })
+  assert.equal(calls.section.length, 2)
+  assert.equal(calls.section[0].name, 'model-pack.delegation')
+  assert.equal(calls.section[1].name, 'model-pack.team')
+  assert.equal(calls.select.length, 1, 'provider 晚到不该再改一次会话模型')
+  assert.equal(hooks.support().subagents, true)
+
+  await fire(listeners, 'subagent/provider-added', { name: 'spawn' })
+  assert.equal(calls.register.length, 1, '已在册时不重复挂载')
+  assert.equal(calls.restrict.length, 1)
+  assert.equal(calls.section.length, 2)
+})
+
+test('provider-removed 撤掉档位资源；再次 added 重挂；其他 provider 事件忽略', async (t) => {
+  const ws = await makeWorkspace()
+  t.after(ws.cleanup)
+  const dynamic = makeDynamicSubagents(true)
+  const { ctx, listeners } = makeContext({ subagents: dynamic })
+  const { agent, calls } = makeAgent({ cwd: ws.cwd, subagents: dynamic })
+  const hooks = install({ ctx, home: ws.home })
+
+  await fire(listeners, 'agent/created', { agent, source: 'startup' })
+  await settle()
+  assert.equal(calls.register.length, 1)
+  assert.equal(calls.section.length, 2)
+
+  dynamic.set(undefined)
+  await fire(listeners, 'subagent/provider-removed', 'spawn')
+  assert.deepEqual(calls.disposed, ['tool', 'restrict', 'section', 'section'], '工具、deny、两段提示词一起撤下')
+  assert.equal(hooks.support().subagents, false)
+  await fire(listeners, 'subagent/provider-removed', 'spawn')
+  assert.deepEqual(calls.disposed, ['tool', 'restrict', 'section', 'section'], '重复 removed 幂等')
+  await fire(listeners, 'subagent/provider-removed', 'fork')
+  await fire(listeners, 'subagent/provider-added', { name: 'fork' })
+  assert.equal(calls.register.length, 1, '只跟随 spawn')
+
+  dynamic.set({ name: 'spawn', capabilities: { agentOptions: true, depthLimit: true } })
+  await fire(listeners, 'subagent/provider-added', { name: 'spawn' })
+  await settle()
+  assert.equal(calls.register.length, 2, '重挂一份新的工具')
+  assert.equal(calls.restrict.length, 2)
+  assert.equal(calls.section.length, 4)
+  assert.equal(calls.select.length, 1, '重挂不碰会话模型')
+  assert.equal(hooks.support().subagents, true)
+})
+
+test('provider-added 时能力仍不足：不注册、不屏蔽、不注入，等下次事件再判', async (t) => {
+  const ws = await makeWorkspace()
+  t.after(ws.cleanup)
+  const dynamic = makeDynamicSubagents(false)
+  const { ctx, listeners } = makeContext({ subagents: dynamic })
+  const { agent, calls } = makeAgent({ cwd: ws.cwd, subagents: dynamic })
+  const hooks = install({ ctx, home: ws.home })
+
+  await fire(listeners, 'agent/created', { agent, source: 'startup' })
+  await settle()
+  dynamic.set({ name: 'spawn', capabilities: { agentOptions: false } })
+  await fire(listeners, 'subagent/provider-added', { name: 'spawn', capabilities: { agentOptions: false } })
+  await settle()
+  assert.deepEqual(calls.register, [])
+  assert.deepEqual(calls.restrict, [])
+  assert.deepEqual(calls.section, [])
+  assert.match(hooks.lastError() ?? '', /agentOptions/)
+
+  dynamic.set({ name: 'spawn', capabilities: { agentOptions: true, depthLimit: true } })
+  await fire(listeners, 'subagent/provider-added', { name: 'spawn' })
+  await settle()
+  assert.equal(calls.register.length, 1)
+  assert.equal(calls.restrict.length, 1)
+  assert.equal(calls.section.length, 2)
+})
+
+/* ------------------------------------------------------------------ *
  * 释放
  * ------------------------------------------------------------------ */
 
@@ -538,6 +649,8 @@ test('stopAll：退订事件并释放全部登记项，重复调用不抛', asyn
   hooks.stopAll()
   assert.deepEqual(calls.disposed, ['tool', 'restrict', 'section', 'section'])
   assert.equal(listeners.has('agent/created'), false)
+  assert.equal(listeners.has('subagent/provider-added'), false)
+  assert.equal(listeners.has('subagent/provider-removed'), false)
   hooks.stopAll()
 })
 

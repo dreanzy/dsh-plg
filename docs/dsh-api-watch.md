@@ -41,22 +41,32 @@
 ### model-defineTool-shape
 
 - 包：`@deepseek-ai/dsh-tools`
-- 复刻对象：注册面 `ToolDefinition` 的对象形状 —— `name` / `output`（`ToolOutputDefinition`）/ `parameters`（原始 JSON Schema）
+- 复刻对象：注册面 `ToolDefinition` 的对象形状 —— `name` / `description` / `parameters`（原始 JSON Schema）/ `host` / `output`（`schema` 原始 JSON Schema、`render`、`presentationMeta?`）/ `isConcurrencySafe`。0.3.0-rc.2 起 `subagent_tier` 还声明 `host: 'independent'` 与 `output.presentationMeta`
 - 位置：`packages/dsh-space-pack/src/domains/model/tools.ts:12`
 - 起始版本：0.2.2-rc.1
 - 为什么：`@deepseek-ai/dsh-tools` 不在 `@dreanzy/dsh-space-pack` 的依赖里，只能手工构造同形状对象
-- 判据：比对 dsh-tools/src/contracts.ts 的 `ToolDefinition` / `ToolOutputDefinition` 字段与 `src/entries.ts` 的注册断言；`defineTool` 的入参是作者 DSL，不属于本地使用面（本地直接 `tools.register()` 手工定义）
+- 判据：比对 dsh-tools/src/contracts.ts 的 `ToolDefinition` / `ToolOutputDefinition` / `ToolHostMode` 字段与 `src/entries.ts` 的 `assertToolDefinition`；用实际安装的 `assertSupportedJsonSchema` 与 `validateJsonSchemaValue` 校验工具参数和输出。`defineTool` 的入参是作者 DSL，不属于本地使用面（本地直接 `tools.register()` 手工定义）
 - 退役：把 dsh-tools 加进依赖并改用 `defineTool`，或宿主导出构造器
 
 ### subagent-activation-spec-shape
 
 - 包：`@deepseek-ai/dsh-subagent`
-- 复刻对象：`SubagentActivationSpec` 的形状 —— `provider` / `delivery` / `label` / `prompt` / `parent` / `agentOptions` / `cwd` / `maxDepth` / `signal` 全部在 **spec 顶层**，没有 `request` 这一层；`signal` 与 `label` 必填（0.3.0-rc.2 起 `label` 从可选变必填）
-- 位置：`packages/dsh-space-pack/src/domains/model/tools.ts:306`
+- 复刻对象：`SubagentActivationSpec` 的形状 —— `provider` / `delivery` / `label` / `prompt` / `parent` / `agentOptions` / `maxDepth` / `signal` 全部在 **spec 顶层**，没有 `request` 这一层；`signal` 与 `label` 必填（0.3.0-rc.2 起 `label` 从可选变必填），可选 `name` 是成员名。`SubagentActivation` 返回 `childId` 与 `name`，模型寻址用的是 `activation.name`。本插件不传 `cwd`，让运行时按父会话起始目录继承
+- 位置：`packages/dsh-space-pack/src/domains/model/tools.ts:301`
 - 起始版本：0.2.2-rc.1
 - 为什么：`@deepseek-ai/dsh-subagent` 不在 `@dreanzy/dsh-space-pack` 的依赖里，spec 只能以 `Record<string, unknown>` 手工构造，没有 import 宿主类型，签名比对抓不到。形状写错时 `startActivation` 在 `spec.parent.id` 处抛 `TypeError`，探测通过、启动失败，只在真正调用工具时暴露
-- 判据：比对 `dsh-subagent/src/types.ts` 的 `SubagentActivationSpec` 字段集与嵌套层级，并确认 `signal`、`label` 是否仍必填
+- 判据：比对 `dsh-subagent/src/types.ts` 的 `SubagentActivationSpec` / `SubagentActivation` 字段集、嵌套层级与可选性；确认 `signal`、`label` 仍必填，`name` 原样透传且成功结果读 `activation.name`；跑 `test/domains/model/tools.test.js` 的正常路径与取消用例
 - 退役：把 `@deepseek-ai/dsh-subagent` 加进依赖并直接 import `SubagentActivationSpec` 类型，让编译器而不是测试来守这个形状
+
+### subagent-tool-contract-parity
+
+- 包：`@deepseek-ai/dsh-tool-subagent`
+- 复刻对象：官方默认 `spawn` + `toolName: subagent` 工具的对外契约 —— 必填 `description` / `prompt`、可选 `name`；`description` 写 `spec.label`、`name` 写 `spec.name`；成功返回 `{ kind: 'activation', name: activation.name }`，模型渲染 `started subagent <name>`，`presentationMeta` 为 `{ kind, name }`；声明 `host: 'independent'`、`isConcurrencySafe: () => true`；工具随 `subagent/provider-added` / `provider-removed` 挂载注销，数值 `maxDepth` 要求 provider 的 `depthLimit` 能力。官方模型自选路由参数与 agent preset 参数属于 [ADR-0043](./adr/0043-subagent-tier-align-rc2-tool-contract.md) 有意不继承的差异，不在本条
+- 位置：`packages/dsh-space-pack/src/domains/model/tools.ts`（参数、输出、执行、能力探测）与 `src/domains/model/hooks.ts`（provider 事件、挂起与重挂）
+- 起始版本：0.3.0-rc.2（ADR-0043，2026-12-16）
+- 为什么：本插件提供自己的 `subagent_tier` 薄适配层，只调用官方运行时的 `startActivation`，不实例化官方工具。官方改 schema、返回名、错误或挂载时机时，编译不会提醒，模型看到的工具契约会静默漂移，团队 `owner` 与远程宿主也受影响
+- 判据：比对 `dsh-tool-subagent/src/index.ts` 的 `Config`、`mount()` 的 `defineTool` 参数与输出、`execute` 的 `startActivation` 入参、provider 事件监听；跑 `test/domains/model/tools.test.js` 的公开 schema、工具定义、抛错与取消用例，以及 `test/domains/model/hooks.test.js` 的 provider 晚到/注销/重挂用例
+- 退役：官方工具提供可插拔的逐次路由解析钩子，或允许从插件侧配置并实例化官方工具后，删掉本地工具定义并改用官方实现
 
 ### agent-teams-is-enabled
 
