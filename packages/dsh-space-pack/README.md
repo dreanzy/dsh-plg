@@ -18,6 +18,20 @@ dsh plugin --profile <profile> add @dreanzy/dsh-space-pack
 
 从源码安装：`dsh plugin --profile <profile> add "github:dreanzy/dsh-plg#<sha>&path:/packages/dsh-space-pack"`（会触发 `prepare` 构建服务端；客户端产物已入库）。
 
+## 档位委派（subagent_tier）
+
+模型域启用时，Space Pack 为非子智能体会话注册 `subagent_tier` 并隐藏官方 `subagent`；`subagent_fork` 保持官方原样。模型只选 `tier1`–`tier4`，路由由当前工作区 pack 的对应档位决定：档内首选探测失败才按序换备选，启动失败不换模型重试。
+
+默认组合下，工具对外契约对齐 DSH 0.3.0-rc.2 官方 spawn `subagent`：`tier`、`prompt`、`description` 必填，`name` 可选。`description` 是显示标签，存为 `spec.label` 时只在这里加 `t1`…`t4` 前缀；`name` 是成员名，省略时由运行时分配 `agent-N`。成功返回 `{ kind: 'activation', name }`，失败按工具错误上报。子智能体继承父会话起始目录，不公开 `cwd`。
+
+兼容边界：
+
+- **部署基线**：只承诺官方 base 默认组合 `provider: spawn`、`toolName: subagent`。自定义 `tool-subagent` 实例配置（`agentOptions`、`agentPreset` / `allowedAgentPresets`、单实例 `maxDepth`、`modelSelection`、自定义 `toolName`）不继承；非 `spawn` provider 不支持。
+- **路由权威**：档位路由是本次委派的唯一路由来源，不经过官方 `subagentModelSelection` 的模型自选允许列表，也不被官方子代理默认模型覆盖。
+- **provider 生命周期**：`subagent_tier` 随 `spawn` provider 注册而挂载、注销而撤下，并同步屏蔽或恢复官方 `subagent`；provider 缺席时不注册档位工具也不屏蔽官方工具。
+
+决定与取舍见 [ADR-0043](../../docs/adr/0043-subagent-tier-align-rc2-tool-contract.md)。
+
 ## 设置页
 
 设置 → **Space Pack**。侧栏标签用与 chip 相同的四宫格图标。顶部四个 tab，顺序是「启用的域优先，组内 模型 > 技能 > MCP > 插件」，默认选中第一个。每个 tab 里就是原来那个域的一整页（分包 / 开关 / 工作区）。
