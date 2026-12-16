@@ -107,7 +107,7 @@ _Avoid_: 条目、开关、节点
 _Avoid_: 孤儿、失效项、脏数据、无效配置
 
 **当前名册（Current roster）**:
-一次求值里「此刻真实存在的能力项」的集合：插件用当前 profile 装了的包名，skill 用宿主快照，MCP 用 Loader 里的行。它只覆盖当前 profile，不跨 profile 汇总——别的 profile 装没装，对这里的开关没有决策价值。
+一次求值里「此刻真实存在的能力项」的集合：插件用当前 profile 装了的包名，skill 用宿主快照，MCP 用官方 `mcp-manager` 清单里的服务器。它只覆盖当前 profile，不跨 profile 汇总——别的 profile 装没装，对这里的开关没有决策价值。
 _Avoid_: 全量清单、可用项、已安装列表
 
 **一包一 entry**:
@@ -127,11 +127,11 @@ _Avoid_: 解析器、加载器、parsePacks
 _Avoid_: 工具函数、辅助函数、helper
 
 **生命周期骨架（Lifecycle skeleton）**:
-三域（技能、模型、插件）共用的 per-agent 编排，住 `src/core/` 的 `lifecycle.ts`：一张状态表与「哪一格属于哪个 agent」、两个事件入口、补施加、全表重算、全释放。落地内容（注册遮蔽副本、限制工具、选会话路由）仍在各域的 `apply` 里；**域关闭的语义与计划去重也留域内**——它们在模型与技能上相反。MCP 不接：它的 `AgentScope` 是 `apply` 的产物而不是入参（[ADR-0035](./docs/adr/0035-agent-lifecycle-into-core.md)）。
+三域（技能、模型、插件）共用的 per-agent 编排，住 `src/core/` 的 `lifecycle.ts`：一张状态表与「哪一格属于哪个 agent」、两个事件入口、补施加、全表重算、全释放。落地内容（注册遮蔽副本、限制工具、选会话路由）仍在各域的 `apply` 里；**域关闭的语义与计划去重也留域内**——它们在模型与技能上相反。MCP 不接：它按服务器名与工作区策略在 MCP 域 `hooks.ts` 内自行按 agent 记账并去抖（见 [ADR-0035](./docs/adr/0035-agent-lifecycle-into-core.md) 与 [MCP ADR-0003](./packages/dsh-space-pack/docs/mcp/adr/0003-use-official-on-demand-and-manager.md)）。
 _Avoid_: 生命周期管理、编排层、钩子框架
 
 **快照记账（Snapshot bookkeeping）**:
-两份域快照（技能、MCP）共用的缓存记账，住 `src/core/` 的 `snapshot-cache.ts`：entry 表、cwd → 键反查、在飞单飞、世代号、三种失效（全量 / 按 cwd / 按 cwd + scope）。求值本身由各域以 `compute` 交进来。世代号那条不变式——「失效之后不许回填旧值」——补全缓存原先也漏了，修在 `bindCommand.ts`（[ADR-0036](./docs/adr/0036-snapshot-cache-into-core.md)）。
+域快照的缓存记账，住 `src/core/` 的 `snapshot-cache.ts`：entry 表、cwd → 键反查、在飞单飞、世代号、三种失效（全量 / 按 cwd / 按 cwd + scope）。求值本身由各域以 `compute` 交进来；MCP 域改为直接用官方 `mcp-manager` 后不再使用这份快照记账，现由技能域使用。世代号那条不变式——「失效之后不许回填旧值」——补全缓存原先也漏了，修在 `bindCommand.ts`（[ADR-0036](./docs/adr/0036-snapshot-cache-into-core.md)）。
 _Avoid_: 缓存层、通用缓存、快照合并
 
 **源码安装**:

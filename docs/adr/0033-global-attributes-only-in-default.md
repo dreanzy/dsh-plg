@@ -1,5 +1,7 @@
 # 全局属性只存 default，pack 只覆盖开合
 
+> 状态：MCP 部分已被 [MCP ADR-0003](../packages/dsh-space-pack/docs/mcp/adr/0003-use-official-on-demand-and-manager.md) 取代（2026-12-16）。MCP 的 `mode` / `tools` / `description` 三个全局属性已删除，加载方式归官方每台服务器的 `toolLoading`，工具过滤规则与描述已废弃；MCP pack 只剩 `enabled`。其余域与「pack 只覆盖开合、全局属性不随 pack 变化」的一般原则仍有效。以下为历史决策记录。
+
 ## 背景与决定
 
 MCP 的一行有四个字段：`enabled` / `mode` / `tools` / `description`。后三项回答的是「这台 server 本身怎么加载、说什么」，与工作区无关；只有 `enabled`（列不列给模型）才按目录变化。

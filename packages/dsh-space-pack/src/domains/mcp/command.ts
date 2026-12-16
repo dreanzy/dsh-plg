@@ -9,6 +9,7 @@
  */
 
 import { summarizeNames, type BindChoice, type BindDomain, type BindView } from '../../core/index.js'
+import { readOfficial, type GetService } from './official.js'
 import { defaultPackOf } from './policy.js'
 import { applyCommands, loadState } from './store.js'
 import { DEFAULT_PACK_ID, DEFAULT_PACK_NAME, type GroupRegistry, type McpPack } from './types.js'
@@ -43,7 +44,10 @@ function summaryOf(pack: McpPack, base: McpPack, registry: GroupRegistry): strin
   ].filter((part) => part !== '').join(' · ')
 }
 
-async function viewOf(cwd: string): Promise<BindView> {
+async function viewOf(context: CommandContext, cwd: string): Promise<BindView> {
+  const official = readOfficial(context as unknown as GetService)
+  // R8：官方 mcp-manager 不在时 MCP 域显式不可用；/sp mcp 报同一原因。
+  if (!official.available) throw new Error(official.reason ?? '官方 mcp-manager 不可用')
   const state = await loadState(cwd)
   const base = defaultPackOf(state.packs)
   const choices: BindChoice[] = []
@@ -65,7 +69,7 @@ async function viewOf(cwd: string): Promise<BindView> {
 export function bindDomain(context: CommandContext, reapply: () => Promise<void>): BindDomain {
   return {
     id: 'mcp',
-    view: (cwd) => viewOf(cwd),
+    view: (cwd) => viewOf(context, cwd),
     apply: async (cwd, packId) => {
       const state = await applyCommands(cwd, [{ op: 'bind', cwd, packId }])
       // 不等写后动作：命令只回一行文本，让用户为「重新落地」的耗时买单不值得。

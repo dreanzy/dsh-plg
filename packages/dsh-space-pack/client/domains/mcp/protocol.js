@@ -1,17 +1,12 @@
-/**
+    /**
 
- * mcp 的协议层：五条路径、四字段行模型、以及它们各自的求值。
+     * mcp 的协议层：五条路径、行模型（RowPolicy 只有 enabled）、以及它们的求值。
 
- *
-
- * 覆盖共享的 `scripts/client-shared/panel-protocol.js`——mcp 管的不是布尔项，
-
- * 而是一行四个字段（enabled / mode / tools / description），求值链与待保存键都不同
-
- * （见 ADR-0017）。组件与展示逻辑仍来自 `panel-base.js`。
-
- */
-
+     *
+     * 覆盖共享的 `scripts/client-shared/panel-protocol.js`——mcp 的行是官方
+     * mcp-manager 的服务器（`server:<name>`）；加载方式 toolLoading 是官方每台
+     * 服务器的配置，不再存 pack。组件与展示逻辑仍来自 `panel-base.js`。
+     */
 
 
     const PATHS = {
@@ -23,7 +18,7 @@
     }
 
     /**
-     * 五个路由共用一套信封：{ ok: true, value } 或 { ok: false, error }。
+     * 五条路由共用一套信封：{ ok: true, value } 或 { ok: false, error }。
      * HTTP 状态恒为 200，所以判定只能看 ok 字段，不能看 response.ok。
      */
     async function post(path, body) {
@@ -63,6 +58,7 @@
         return post(PATHS.apply, body)
       },
       diag: () => post(PATHS.diag, {}),
+      // save / patch / remove / restart：body 原样透传给官方服务器路由，由 op 分派。
       servers: (payload) => post(PATHS.servers, payload),
     }
 
@@ -88,25 +84,6 @@
           return null
       }
     }
-
-    /**
-     * 待保存改动。
-     *
-     * 点一下只入队，不发写请求；队列非空时每次变化都用 `dryRun` 试算一次，
-     * 拿服务端算好的视图来渲染——浏览器不复制求值链（根术语表「生效视图」）。
-     * 点「保存」才把整批命令写盘。
-     *
-     * 队列活在这一次挂载里：关闭面板即丢。跨面板保留会被「我到底存了没」拖住，
-     * 而用户关掉面板再回来时通常已经不记得点过什么了。
-     */
-    /**
-     * 待保存队列的纯部分：只有条目数组与键规则，不碰 React（见 ADR 0006）。
-     *
-     * `keyOf` 决定「同键后写覆盖」：键不为 null 时先删掉同键的旧条目再追加；新建与
-     * 删除这类没有可覆盖目标的命令键为 null，每条都独立存在。
-     *
-     * 每次变更都换一个新数组：试算 effect 靠引用变化重跑。
-     */
 
     function orderPacks(packs, basePacks, frozen) {
       if (!frozen) return packs
@@ -155,41 +132,50 @@
     }
 
     /**
-     * 行的稳定键：`own:<name>` / `global:<name>`。
+     * 行的稳定键：`server:<name>`。
      *
      * pack 的 rows 以它为键，所以这个字符串本身就是发出去的命令的一部分——不做任何
-     * 归一化（大小写、前后缀都不动）。
+     * 归一化（大小写、前后缀都不动）。缺字段的快照由 serverName 补回同一种键。
      */
     function rowKeyOf(row) {
       if (row && typeof row.rowKey === 'string' && row.rowKey !== '') return row.rowKey
-      return row && typeof row.key === 'string' ? row.key : ''
+      if (row && typeof row.serverName === 'string' && row.serverName !== '') return 'server:' + row.serverName
+      return ''
     }
 
     function rowNameOf(row) {
       if (row && typeof row.serverName === 'string' && row.serverName !== '') return row.serverName
+      const key = rowKeyOf(row)
+      if (key.indexOf('server:') === 0) return key.slice('server:'.length)
       if (row && typeof row.name === 'string' && row.name !== '') return row.name
-      return rowKeyOf(row)
+      return key
     }
 
+    /** 官方传输名原样展示：stdio / streamable-http / unknown。 */
     function rowTransportOf(row) {
-      return row && row.transport === 'stdio' ? 'stdio' : 'HTTP'
+      const transport = row && row.transport
+      if (transport === 'stdio' || transport === 'streamable-http') return transport
+      return 'unknown'
     }
 
+    /** 官方来源：只有 settings 条目经官方 Settings 的 servers 字典可编辑。 */
     function isOwned(row) {
-      return Boolean(row) && (row.owned === true || row.source === 'managed')
+      return Boolean(row) && row.editable === true
     }
 
     function rowSourceOf(row) {
-      if (!row) return ''
-      if (row.source === 'managed') return '托管'
-      return typeof row.source === 'string' ? row.source : ''
+      const source = row && row.source
+      if (source === 'settings') return '官方设置'
+      if (source === 'registered') return '已注册'
+      if (source === 'retained') return '保留'
+      return typeof source === 'string' ? source : ''
     }
 
-    /** 行描述：宿主求出的描述优先，空时退回定义摘要。 */
-    function rowDescriptionOf(row) {
-      const description = row && typeof row.description === 'string' ? row.description : ''
-      if (description !== '') return description
-      return row && typeof row.definition === 'string' ? row.definition : ''
+    /** 官方每台服务器的加载方式标签：eager=常驻，on-demand=按需，null/未知=未知。 */
+    function toolLoadingLabel(value) {
+      if (value === 'eager') return '常驻'
+      if (value === 'on-demand') return '按需'
+      return '未知'
     }
 
     /** pack 里某行的原始条目；没有条目返回 null（整行跟随）。 */
@@ -202,22 +188,13 @@
     /**
      * 一条行条目里某字段的显式值；没有键返回 null（跟随）。
      *
-     * 空串与缺席等价（描述与工具规则都是这个语义），所以空串也返回 null。
+     * RowPolicy 只剩 enabled；mode/tools/description 已随旧加载方式一起废弃。
      * 取值规则只写一处：pack 条目与 `defaultEntry` 都走它。
      */
     function entryField(entry, field) {
       if (entry === null || entry === undefined) return null
-      const value = entry[field]
-      if (field === 'enabled') return typeof value === 'boolean' ? value : null
-      if (field === 'mode') return typeof value === 'string' && value !== '' ? value : null
-      if (field === 'tools') return Array.isArray(value) ? value : null
-      if (field === 'description') return typeof value === 'string' && value !== '' ? value : null
-      return null
-    }
-
-    /** pack 里某行某字段的显式值；没有键返回 null（跟随）。 */
-    function fieldOf(pack, rowKey, field) {
-      return entryField(policyOf(pack, rowKey), field)
+      if (field !== 'enabled') return null
+      return typeof entry.enabled === 'boolean' ? entry.enabled : null
     }
 
     /**
@@ -239,7 +216,6 @@
      * 宿主求值时已校验注册表：悬空引用在那里按未分组处理，这里直接信 `groupId`，
      * 不再读 `assignments` 复核——两套规则必然分叉。
      */
-
     function groupIdOf(row) {
       const gid = row && row.groupId
       return typeof gid === 'string' && gid !== '' ? gid : null
@@ -262,7 +238,6 @@
      *
      * 这里只做「读原始记录 + 算档位」，不碰求值链：链仍由服务端算，行上的 `open` 就是它。
      */
-
     function packEnabledOf(pack, rowKey) {
       return entryField(policyOf(pack, rowKey), 'enabled')
     }
@@ -279,26 +254,62 @@
      * 这一行在选中 pack 里「跟随」时会落到哪。
      *
      * 与 `resolveRow` 的 `landing` 同一条规则，只是把「工作区绑定的 pack」换成
-     * 「选中的 pack」：先看这张 pack 的组记录，再走 default 层的行、组，最后内置缺省。
+     * 「选中的 pack」：先看这张 pack 的组记录，再走 default 层的行、组，最后内置缺省开。
+     * 链里只有 enabled：pack.rows.enabled ?? pack.groups[gid] ?? default.rows.enabled ??
+     * default.groups[gid] ?? true。
      *
-     * `declaredDisabled` 是用户在 `cordis.patch.yml` 里写的 `disabled: true`。它只影响
-     * 内置缺省——不传的话「跟随」会恒落到开，把宿主层关掉的行显示成「跟随（开）」，
-     * 正好是相反的值。
+     * 第五参只为共享层签名兼容保留（旧宿主声明的禁用位已不在行形状里），不再参与求值。
      */
-    function landingOf(pack, defaultPack, rowKey, gid, declaredDisabled) {
+    function landingOf(pack, defaultPack, rowKey, gid, _legacyIgnored) {
+      const ownRow = packEnabledOf(pack, rowKey)
+      if (ownRow !== null) return ownRow
       const byGroup = packGroupOf(pack, gid)
       if (byGroup !== null) return byGroup
-      const byRow = packEnabledOf(defaultPack, rowKey)
-      if (byRow !== null) return byRow
+      const defaultRow = packEnabledOf(defaultPack, rowKey)
+      if (defaultRow !== null) return defaultRow
       const defaultGroup = packGroupOf(defaultPack, gid)
       if (defaultGroup !== null) return defaultGroup
-      return declaredDisabled !== true
+      return true
     }
 
     /**
-     * 分包页的排序档位。
+     * 把 KEY=VALUE 的多行文本解析成字符串对象（env / headers 共用）。
      *
-     * 与 core 的 `rankOf` 同一条规则，输入换成「选中 pack 的显式记录」。名字带 `pack`
-     * 前缀是为了与工作区那条链区分：`scripts/check-panels.mjs` 禁止客户端再写一遍
-     * `rankOf`，挡的是工作区求值链回潮，不是这里。
+     * 空行跳过；每行必须有非空键与等号，否则抛出带行号的可读错误。值里可以再有等号。
+     * 用 defineProperty 赋值，`__proto__` 这类键不会改写原型。
      */
+    function parseKeyValueText(text, label) {
+      const name = typeof label === 'string' && label !== '' ? label : '条目'
+      const out = {}
+      const lines = String(text === null || text === undefined ? '' : text).split(/\r?\n/)
+      for (let index = 0; index < lines.length; index += 1) {
+        const line = lines[index].trim()
+        if (line === '') continue
+        const at = line.indexOf('=')
+        if (at < 0) throw new Error(name + '第 ' + (index + 1) + ' 行缺少「=」，格式应为 KEY=VALUE')
+        const key = line.slice(0, at).trim()
+        if (key === '') throw new Error(name + '第 ' + (index + 1) + ' 行缺少键名，格式应为 KEY=VALUE')
+        const value = line.slice(at + 1).trim()
+        Object.defineProperty(out, key, { value: value, enumerable: true, writable: true, configurable: true })
+      }
+      return out
+    }
+
+    /** 把对象格式化成每行一项的 KEY=VALUE 文本，供表单回显。 */
+    function formatKeyValueText(value) {
+      if (value === null || value === undefined || typeof value !== 'object' || Array.isArray(value)) return ''
+      return Object.keys(value)
+        .map((key) => {
+          const item = value[key]
+          const text = typeof item === 'string' ? item : item === null || item === undefined ? '' : String(item)
+          return key + '=' + text
+        })
+        .join('\n')
+    }
+
+    /** 把视图的 revision 附到写请求上：只有拿到数字修订号才带 expectedRevision。 */
+    function withRevision(body, revision) {
+      return typeof revision === 'number' && Number.isFinite(revision)
+        ? { ...body, expectedRevision: revision }
+        : body
+    }

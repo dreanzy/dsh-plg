@@ -1,5 +1,8 @@
 # 0002 闸门先遮蔽 disabled，再处置 fiber
 
+状态：已被 [0003](./0003-use-official-on-demand-and-manager.md) 取代（2026-12-16）。以下保留为历史决策记录。
+
+
 ## 背景与决定
 
 `dynamic`/`lazy` 要做到「启动零连接、工具根本不存在」，必须让 Loader 不挂载那行——只靠 `restrict` 屏蔽是遮不住 `mcp-resources` 的，它按挂载注册，屏蔽工具表对它无效。

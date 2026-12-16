@@ -18,25 +18,25 @@
 
 ## replica
 
-### mcp-public-tool-name
+### mcp-resource-servers-section
+
+- 包：`@deepseek-ai/dsh-mcp-resources`
+- 复刻对象：官方资源名册段的段名 `mcp-resource-servers`、排序 `MCP_SERVERS` 与文本格式：`## MCP resource servers` + `Use list_mcp_resources, list_mcp_resource_templates, or read_mcp_resource with one of these names as the server argument: ["…"].`
+- 位置：`packages/dsh-space-pack/src/domains/mcp/resource-section.ts`（`resourceServersText`），由 `src/domains/mcp/hooks.ts` 在 agent 作用域以同名段顶掉官方 root 段
+- 起始版本：0.3.0-rc.2（改为直接用官方 mcp-manager 后新增）
+- 为什么：官方没有按 agent 过滤资源名册的入口；为了让被工作区禁用的服务器既不出现在资源名册里、也不被资源工具读取，只能同名顶掉并重写段文本。官方改段名或措辞时模型看到的资源名册会过时或重复
+- 判据：比对 `dsh-mcp-resources/src/index.ts` 的 `name: 'mcp-resource-servers'`、`getSectionOrder('MCP_SERVERS')` 与 `text` 模板；确认 `test/domains/mcp/hooks.test.js` 的段文本用例仍逐字一致
+- 退役：上游提供按作用域过滤资源服务器名册的公开能力后，改用该能力并删除本条与同名段副本
+
+### mcp-server-instructions-section
 
 - 包：`@deepseek-ai/dsh-mcp-client`
-- 复刻对象：`publicToolName` —— `mcp__<server>__<raw>`，非法字符换 `_`，超 64 位截断并追加 12 位 SHA-256
-- 位置：`packages/dsh-space-pack/src/domains/mcp/public-name.ts:18`
-- 起始版本：0.2.2-rc.1
-- 为什么：宿主没导出公开名生成规则，本地按源码逐字复刻；规则一变，toolview 与命名空间会静默失准
-- 判据：比对 dsh-mcp-client 公开名生成函数的前缀、字符集、长度上限与哈希长度
-- 退役：上游导出该函数，或提供公开名校验入口
-
-### mcp-server-config-shape
-
-- 包：`@deepseek-ai/dsh-mcp-client`
-- 复刻对象：`ServerDef` 形状对齐宿主 `Config` —— stdio 的 `command`/`args`/`env`/`cwd`，streamable-http 的 `url`/`headers`；0.2.2-rc.3 起宿主另有 `startupTimeoutMs`/`closeTimeoutMs`/`expandTemplates`，0.2.2-rc.5 起另有 `failOnStartupError`/`maxInstructionBytes`/`reconnect`，0.3.0-rc.2 起另有 `toolCallTimeoutMs`/`toolLoading`/`catalogDescriptionMaxLength`（http 另有 `oauth`），本地均未复刻
-- 位置：`packages/dsh-space-pack/src/domains/mcp/servers.ts:10`
-- 起始版本：0.2.2-rc.1
-- 为什么：托管定义直接写进宿主的配置结构，字段增减不会编译报错，只会在运行时被忽略或拒绝
-- 判据：比对 dsh-mcp-client 的 `StdioConfig` 与 `StreamableHttpConfig` 字段
-- 退役：改为 import 宿主的 `Config` 类型校验，或宿主导出构造函数
+- 复刻对象：官方为每台服务器注册的 server instructions 提示段，段名 `mcp:<serverName>`，排序 `getSectionOrder('MCP_SERVERS')`，文本带 `### MCP server: <serverName>`；本地不复制正文，只在被工作区禁用时用 agent 作用域同名空段顶掉它
+- 位置：`packages/dsh-space-pack/src/domains/mcp/hooks.ts`（`reconcileOnce` 内按 `mcp:<serverName>` 注册空同名段的循环）
+- 起始版本：0.3.0-rc.2（真机迁移后实测 blender 被禁仍出现说明段，随即补入）
+- 为什么：官方说明段独立于 loader 与资源工具，`restrict`/`guard` 遮不住；宿主若改段名、排序或不再允许 agent 作用域同名段覆盖，被工作区禁用的服务器说明会重新进入系统提示，或产生重复/空段
+- 判据：比对 `dsh-mcp-client/src/server-context.ts` 的 `name` 取 `mcp:<server>` 规则与 `getSectionOrder('MCP_SERVERS')`；确认 `dsh-system-prompt` 仍按最近作用域解析同名段且空文本段被渲染丢弃；跑 `test/domains/mcp/hooks.test.js` 的说明段遮蔽与恢复用例及隔离 e2e 的 `shadowedInstructions` 断言
+- 退役：官方提供按 agent 作用域过滤服务器说明段或注册可查询 server instructions 的公开接口后，改用该接口并删除本条与空段副本
 
 ### model-defineTool-shape
 
@@ -123,7 +123,7 @@
 ### mcp-server-name-pattern
 
 - 包：`@deepseek-ai/dsh-mcp-client`
-- 依赖面：`serverName` 的约束 `SERVER_NAME_PATTERN = /^[A-Za-z0-9_-]{1,32}$/`（本地逐字复刻在 `packages/dsh-space-pack/src/domains/mcp/servers.ts:7`）
+- 依赖面：`serverName` 的约束 `SERVER_NAME_PATTERN = /^[A-Za-z0-9_-]{1,32}$/`（本地逐字复刻在 `packages/dsh-space-pack/src/domains/mcp/official.ts` 的 `SERVER_NAME_PATTERN`，用于面板入参校验）
 - 起始版本：0.2.2-rc.1（复刻）；0.3.0-rc.2 起入口不再导出该常量
 - 为什么：宿主对 `serverName` 的约束，超出即无法挂载；常量已不在入口，只能按上游源码比对
 - 判据：比对 `dsh-mcp-client/src/config.ts` 的 `SERVER_NAME_PATTERN` 字符集与长度
@@ -133,9 +133,9 @@
 
 - 包：`@deepseek-ai/dsh-tools`
 - 依赖面：`tools.getAll(scope?)` 只列所选根注册表的可见条目：native 根列全表，PTC 根只有 `run_code`，无公开 API 列 PTC 绑定；`restrict({ deny })` 接受尚无来源提供的名字（0.3.0-rc.2 起不校验未知名）
-- 位置：`packages/dsh-space-pack/src/domains/mcp/hooks.ts`（`denyFor`）、`src/domains/plugin/hooks.ts`、`src/domains/plugin/routes.ts`
+- 位置：`packages/dsh-space-pack/src/domains/mcp/hooks.ts`（`inheritedToolNames` / `denyNamesFor`）、`src/domains/plugin/hooks.ts`、`src/domains/plugin/routes.ts`
 - 起始版本：0.3.0-rc.2
-- 为什么：两域的遮蔽都不再依赖带 scope 的 `getAll(agent)` 列工具名（见 [ADR-0041](./adr/0041-plugin-shield-cold-catalog-and-ptc-root.md)）：插件域在 PTC 根下按完整目录里停用包的声明名/唯一候选名直接 deny（2026-12-15 实测 ptc 会话停用 `dsh-tool-jobs` 后 `run_code` 的 `tools` 不再含 `job_*`）；MCP 域统一用不带 scope 的 `getAll()` 列全局层的 `mcp__*` 名字（该视图不受 agent 自身限制影响；实测切 `dynamic` 后 `standard` 与 `ptc` 会话都遮住、切回 `eager` 恢复）。带 scope 的视图在 PTC 根只返回 `run_code`、在 native 根会被自己的限制清空，都不能用来算 deny。
+- 为什么：两域的遮蔽都不再依赖带 scope 的 `getAll(agent)` 列工具名（见 [ADR-0041](./adr/0041-plugin-shield-cold-catalog-and-ptc-root.md)）：插件域在 PTC 根下按完整目录里停用包的声明名/唯一候选名直接 deny（2026-12-15 实测 ptc 会话停用 `dsh-tool-jobs` 后 `run_code` 的 `tools` 不再含 `job_*`）；MCP 域用不带 scope 的 `getAll()` 列继承层里实际存在的 `mcp__*` 名字，只对真实存在的名字发 `restrict({ deny })`；同名资源工具也按该表遮。已加载到 agent 自身 scope 的工具不在此表，由 `tools.guard` 实时拒绝。带 scope 的视图在 PTC 根只返回 `run_code`、在 native 根会被自己的限制清空，都不能用来算 deny。
 - 判据：确认 `dsh-tools` 的 `get(name, scope?)` / `getAll(scope?)` 仍公开且返回 ToolDefinition；确认 PTC 根下 `getAll(agent)` 只有 `run_code`、`getAll()`（unscoped）仍列全局层工具；确认 `restrict({ deny })` 仍接受目录里声明、当前不可见的名字；跑 `test/domains/plugin/hooks.test.js` 的 PTC 根两条与 `test/domains/mcp/hooks.test.js` 的遮蔽用例
 - 退役：上游提供列出全部作用域工具（含 PTC 绑定）的公开 API 后，改用该 API 并删除本条
 
@@ -150,25 +150,45 @@
 - 判据：确认 `dsh-agent` 的派发实现仍逐个 `await` 监听器，且失败会冒泡到 `agents.create`；grep 宿主的 `serial(` 与 `"agent/created"` 调用点。
 - 退役：宿主公开「创建期监听器失败只记录、不影响创建」的契约后，本条删除。
 
-### internal-import-receiver
-
-- 包：`@deepseek-ai/cordis-plugin-loader`
-- 依赖面：`loader.internal.import(name, baseUrl)` 是 private API，且**必须保住接收者**（`call(internal, …)`）
-- 位置：`packages/dsh-space-pack/src/domains/mcp/adapter.ts:30-31`
-- 起始版本：0.2.2-rc.5（本机实测）
-- 为什么：`internal` 是宿主内部对象，不在任何公开类型里。它改名或被删时 `probeAdapters` 会报错降级（有 warning，不静默），但按档位指定模型的委派能力会整体消失。详见 `packages/dsh-space-pack/docs/mcp/host-pitfalls.md` 的「`loader.internal.import` 必须保住接收者」。
-- 判据：在装机宿主上确认 `loader.internal.import` 仍是函数，且脱离接收者调用会抛错（说明依赖 `this`）。
-- 退役：上游导出公开的模块解析入口后，本条删除。
-
 ### prompt-section-scope-precedence
 
 - 包：`@deepseek-ai/dsh-system-prompt`
 - 依赖面：`systemPrompt.section(spec)` 按作用域层取用：0.3.0-rc.2 起**同层同名不再抛错，后注册胜出**，渲染取最近作用域优先；空文本的段在渲染阶段仍被丢弃；`replacement` 省略时宿主自动生成「上一版不再适用」的通知
 - 位置：`packages/dsh-space-pack/src/domains/mcp/hooks.ts`（名册段）、`packages/dsh-space-pack/src/domains/model/hooks.ts`（委派段与团队段）
 - 起始版本：0.2.2-rc.5（0.3.0-rc.2 改为后注册胜出）
-- 为什么：本地在 agent 作用域注册的是自有命名段——mcp 名册段 `mcp-manager:on-demand`，model 的 `model-pack.delegation` / `model-pack.team`——与上游 `mcp:<server>`、`team:policy` 不同名，不是同名顶掉上游。名册段无内容时依赖空文本被丢，团队段靠空串做条件注入；若上游改回同层同名抛错、改优先级方向或让空文本也渲染，注入就失效或留下空段。详见 `packages/dsh-space-pack/docs/mcp/host-pitfalls.md`。
-- 判据：确认宿主对同层同名不再抛错、后注册胜出；确认渲染作用域优先级；确认 `renderPrompt` 仍跳过 `text.length === 0` 的段；确认本地段仍为自有命名段（`mcp-manager:on-demand`、`model-pack.*`），不与上游同名。
+- 为什么：MCP 域现在在 agent 作用域注册与官方同名（`mcp-resource-servers`）的段，靠「最近作用域胜出」顶掉 root 的资源名册段；无可见服务器时返回空文本，依赖渲染阶段丢弃空段，从而不列出任何资源服务器。model 域仍用自有命名段 `model-pack.*`，无同名冲突。若上游改回同层同名抛错、改优先级方向或让空文本也渲染，资源名册遮蔽就失效或露出空段。详见 `packages/dsh-space-pack/docs/mcp/host-pitfalls.md`。
+- 判据：确认宿主对同层同名不再抛错、后注册胜出；确认渲染作用域优先级；确认 `renderPrompt` 仍跳过 `text.length === 0` 的段；确认 agent 作用域的同名段能顶掉官方 root 段，且空文本的同名段不会回退显示 root 文本；model 的 `model-pack.*` 仍不与上游同名。
 - 退役：宿主提供「按 agent 过滤段」的公开能力后，本条与遮蔽段机制一并删除。
+
+### mcp-manager-service-shape
+
+- 包：`@deepseek-ai/dsh-mcp-manager`
+- 依赖面：Host 服务 `ctx.mcpManager` 的 `list()` 返回 `{ name, configured, status, authorization? }`，`restart(name)` 重建实例；`ctx.get('mcpManager')` 为可选探测（未挂载返回空），不把官方包加入编译依赖
+- 位置：`packages/dsh-space-pack/src/domains/mcp/official.ts`（`managerOf` / `readOfficial` / `restartServer`）
+- 起始版本：0.3.0-rc.2（改为接官方 manager 后新增）
+- 为什么：面板的服务器名册、可编辑判断与状态全部来自该视图。服务名、方法签名或视图字段改名会表现为面板不可用或把所有条目当成未知；本地是鸭子类型调用，编译器不会提醒
+- 判据：比对 `dsh-mcp-manager/src/index.ts` 的 `list()`/`restart()` 与 `src/types.ts` 的 `McpManagedServerView`；跑 `test/domains/mcp/official.test.js` 的四类行用例
+- 退役：把 `@deepseek-ai/dsh-mcp-manager` 加进依赖并直接用其公开类型/服务契约后，删除本条（仍保留运行时行为测试）
+
+### mcp-settings-servers-shape
+
+- 包：`@deepseek-ai/dsh-mcp-manager`、`@deepseek-ai/dsh-settings`、`@deepseek-ai/dsh-credentials-local`
+- 依赖面：官方 `config.servers` 是 `mcp-manager` entry 的 volatile 字段；经 Host `ctx.settings.describe()` 发现命名空间（默认 id `mcp-manager`），用 `ctx.settings.mutate(ns, [{op:'set'|'unset', path:['servers', name,...]}], expectedRevision)` 写入；条目字段含 `transport/command/args/env/cwd/url/headers/enabled/toolLoading` 等；迁移脚本（`scripts/migrate-mcp-to-official.mjs` 处理 `env`/`headers`，`scripts/migrate-mcp-url-secrets.mjs` 补迁 URL query 敏感参数）直接写 `.credentials.yaml` 的 `refs`。官方 `mcp-manager` 对 `mcp-client` 开启 `expandTemplates: true`，`url`/`env`/`headers`/`command`/`args`/`cwd` 字符串中的 `${credential:REF}` 按 `refs` 值逐字替换；补迁的 URL 引用名为 `MCP_<SERVER>_URL_<PARAM>`，存储原始 URL 编码文本，不做 decode/re-encode，使展开后 URL 与原值逐字相同。面板保存时本地自动把 URL 敏感 query/userinfo/路径段、env/headers 的敏感名称或像密钥的值、stdio args 敏感参数与像密钥的路径段改写成 `${credential:REF}` 并写入官方凭据存储（见下一条 `mcp-credentials-service-shape`）；普通值（`MODE=fast`、`X-Trace=trace-1`）保留明文。官方设置页直接写 `cordis.patch.yml` 时不经过面板，不会自动改写
+- 位置：`packages/dsh-space-pack/src/domains/mcp/official.ts`（`findNamespace` / `saveServer` / `patchServer` / `removeServer`）、`scripts/migrate-mcp-to-official.mjs`、`scripts/migrate-mcp-url-secrets.mjs`
+- 起始版本：0.3.0-rc.2（改为经 Settings 写官方配置后新增）
+- 为什么：官方 manager 不提供写配置方法，配置写入只能借 Settings 的路径写与修订检查。命名空间 id、`volatile` 标记、`servers` 形状或凭据文件结构变化会让保存/迁移被拒或写错位置
+- 判据：确认 `mcp-manager/src/entry.ts` 的 `ServerEntrySchema` 字段与 `index.ts` 的 `Config.servers` 仍为 volatile；确认 `dsh-settings` 的 `describe/mutate` 签名与 `SettingsConflictError` 不变；确认本机安装里 mcp-manager 的 entry id（bundle 默认为 `mcp-manager`）；确认 `dsh-mcp-manager` 传给 `mcp-client` 的 `expandTemplates` 仍为 `true` 且 `mcp-client` 仍把 `url` 纳入模板字段、`TOKEN` 语法为 `${credential:[A-Za-z_][A-Za-z0-9_]*}`，`dsh-credentials-local` 仍只接受非空字符串 `refs` 且 POSIX 下要求 owner-only；跑 `official.test.js`（含自动凭据改写与回滚用例）、`migrate.test.js`、`migrate-url-secrets.test.js` 与隔离 e2e 的保存用例
+- 退役：官方 manager 提供直接写服务器配置的公开 API 后，改走该 API 并删除 Settings 依赖条目；迁移完成后迁移脚本与对应条目一并删除
+
+### mcp-credentials-service-shape
+
+- 包：`@deepseek-ai/dsh-credentials`、`@deepseek-ai/dsh-credentials-local`
+- 依赖面：Host 可选服务 `ctx.get('credentials')`（`CredentialProvider`）：`resolve(ref)` 返回 `{ value, source } | undefined`（store 优先、环境回退）、`describe(ref)` 返回 `{ configured, source?, writable?, masked? }`（`source: 'file'` 表示存在 provider 管理的可写值）、`set(ref, value)` 写入 `.credentials.yaml` 的 `refs` 并拒绝空字符串、`unset(ref)` 移除托管值恢复环境回退；ref 名须匹配 `^[A-Za-z_][A-Za-z0-9_]*$`。本地提供者负责文件锁与热重载
+- 位置：`packages/dsh-space-pack/src/domains/mcp/official.ts`（`credentialsOf`、`CredentialPlanner`、`looksLikeSecretValue`、`convertUrlToTemplates`、`convertArgsToTemplates`、`sweepManagedCredentials`、`saveServer` 的写入/回滚与 `removeServer` 的回收）；受管归属存 `state/space-pack/mcp/managed-credentials.json`；`dsh-space-pack` 未把 `@deepseek-ai/dsh-credentials` 列为依赖，使用鸭子类型调用
+- 起始版本：0.3.0-rc.2（面板保存自动把明文 key/token 写入凭据存储后新增）
+- 为什么：UI 保存服务器定义时明文自动写进 `refs` 并把官方配置改成模板；移除字段/改参数名/删服务器后又要 `unset` 不再引用的受管引用。服务名、方法签名、`source` 取值或 ref 语法变化会导致自动写入失败、冲突换名失效、失败回滚把原本来自环境的引用误写进 store（或该删未删），或回收误删仍被引用的凭据；凭据服务缺失时含明文的保存会显式报错
+- 判据：比对 `dsh-credentials/src/index.ts` 的 `CredentialProvider` 抽象方法签名与 `REF_PATTERN`；比对 `dsh-credentials-local` 的 `describe` 中 `'file'`/`'env'` 来源；确认 `ctx.get('credentials')` 在 web profile 可用、`set`/`unset` 后 `.credentials.yaml` 的 `refs` 即刻更新且 `resolve` 能读到；跑 `test/domains/mcp/official.test.js`（fake credentials：新增/复用/轮换/冲突/回滚/服务缺失/字段移除与删除服务器回收/仍被其它配置引用时保留）与隔离 e2e 的自动写入与删除回收用例（真实凭据服务，核对 `.credentials.yaml` 与 profile patch 无明文）
+- 退役：上游提供「保存服务器配置时声明并托管凭据」的公开 API 后，改走该 API，删除 `CredentialPlanner` 及本条（保留行为测试）
 
 ### skills-register-cache-invalidation
 
@@ -187,7 +207,7 @@
 - 位置：四个域的 `index.ts`（`context.inject(['agents'], …)` 里挂 `bootstrap`）与各域 `hooks.ts` 的 `bootstrap`
 - 起始版本：0.2.2-rc.5（本机实测）
 - 为什么：恢复的会话不会再收到 `agent/created`，补施加只能靠 `agents.list()`。同步 `get` 拿到 `undefined` 时若直接 `return`，补施加整段静默跳过——插件装上了但老会话没有工具。详见 `packages/dsh-space-pack/docs/mcp/host-pitfalls.md` 的「`ctx.get('agents')` 在 apply 时可能未就绪」。
-- 判据：确认 `ctx.inject` 的回调在服务就绪后才跑；确认 `agents.list()` 能枚举当前全部活跃 agent。四域各有一条装配层用例钉住「`apply` 期不枚举、`inject` 回调触发后才枚举」（`test/domains/{skill,model}/…`，mcp 由 `plugin.test.js` 覆盖）。
+- 判据：确认 `ctx.inject` 的回调在服务就绪后才跑；确认 `agents.list()` 能枚举当前全部活跃 agent。四域各有一条装配层用例钉住「`apply` 期不枚举、`inject` 回调触发后才枚举」（`test/domains/{skill,model}/…`；mcp 由 hooks 的 `bootstrap` 用例覆盖）。
 - 退役：宿主保证 `apply` 阶段所有声明依赖的服务已就绪后，本条删除。
 - 备注（2026-12-12）：此前只有 mcp 用 `inject` 形态，skill / model / plugin 在 `apply` 期直接调 `bootstrap()`。那一步实际上空跑（`get` 拿到 `undefined`），而三处注释都写着「重载后补一次施加」——承诺没有兑现，也没有第二次机会。现已统一成 mcp 的形态；三域原先静默的降级分支（服务在册却没有 `list()`、枚举抛错）也各补了一条 warn。
 

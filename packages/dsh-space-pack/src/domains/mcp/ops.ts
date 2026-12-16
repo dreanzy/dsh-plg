@@ -81,35 +81,16 @@ function readTab(record: Record<string, unknown>): SettingsTab | null {
 function readPatch(raw: unknown): RowPatch | string {
   const record = asRecord(raw)
   if (record === null) return 'patch 必须是对象'
-  const patch: {
-    enabled?: boolean | null
-    mode?: RowPatch['mode']
-    tools?: readonly string[] | null
-    description?: string | null
-  } = {}
+  const patch: { enabled?: boolean | null } = {}
+  for (const key of Object.keys(record)) {
+    if (key !== 'enabled') {
+      return `patch.${key} 已不再支持：加载方式与工具说明迁回官方服务器配置，pack 只覆盖 enabled`
+    }
+  }
   if ('enabled' in record) {
     const value = record['enabled']
     if (value !== null && typeof value !== 'boolean') return 'patch.enabled 必须是布尔或 null'
     patch.enabled = value
-  }
-  if ('mode' in record) {
-    const value = record['mode']
-    if (value !== null && value !== 'eager' && value !== 'dynamic' && value !== 'lazy') {
-      return 'patch.mode 必须是合法模式或 null'
-    }
-    patch.mode = value
-  }
-  if ('tools' in record) {
-    const value = record['tools']
-    if (value !== null && !(Array.isArray(value) && value.every((item): item is string => typeof item === 'string'))) {
-      return 'patch.tools 必须是字符串数组或 null'
-    }
-    patch.tools = value
-  }
-  if ('description' in record) {
-    const value = record['description']
-    if (value !== null && typeof value !== 'string') return 'patch.description 必须是字符串或 null'
-    patch.description = value
   }
   return patch
 }
@@ -127,24 +108,10 @@ function applyPatch(
   patch: RowPatch,
 ): Record<string, RowPolicy> {
   const source = rows[rowKey]
-  const next: { enabled?: boolean; mode?: RowPolicy['mode']; tools?: readonly string[]; description?: string } = {
-    ...(source === undefined ? {} : source),
-  }
+  const next: { enabled?: boolean } = { ...(source === undefined ? {} : source) }
   if ('enabled' in patch) {
     if (patch.enabled === null || patch.enabled === undefined) delete next.enabled
     else next.enabled = patch.enabled
-  }
-  if ('mode' in patch) {
-    if (patch.mode === null || patch.mode === undefined) delete next.mode
-    else next.mode = patch.mode
-  }
-  if ('tools' in patch) {
-    if (patch.tools === null || patch.tools === undefined) delete next.tools
-    else next.tools = patch.tools
-  }
-  if ('description' in patch) {
-    if (patch.description === null || patch.description === undefined) delete next.description
-    else next.description = patch.description
   }
   const out = { ...rows }
   if (Object.keys(next).length === 0) {
@@ -178,22 +145,6 @@ function groupNameOf(command: Extract<Command, { op: 'createGroup' | 'renameGrou
   return requireName(command.name, '分组')
 }
 
-/**
- * 非默认 pack 里设值了三项全局属性，返回那项的键。
- *
- * `mode` / `tools` / `description` 只按 `default` 求值（见 `policy.ts` 的 `pickField`），
- * 别的 pack 里写了也不生效——落盘却不生效果是最难自诊断的一类问题，所以直接拒。
- * `null` 不算设值：删托管定义时要用全 `null` 的补丁清掉各 pack 里的残留键（见
- * `routes.ts` 的 `CLEAR_PATCH`），拦掉它残留键就再也清不掉。
- */
-function localGlobalOf(packId: string, patch: RowPatch): string | null {
-  if (packId === DEFAULT_PACK_ID) return null
-  for (const key of ['mode', 'tools', 'description'] as const) {
-    if (patch[key] !== undefined && patch[key] !== null) return key
-  }
-  return null
-}
-
 const PACK_ROW: McpOpSpec = {
   op: 'packRow',
   files: ['packs'],
@@ -204,10 +155,6 @@ const PACK_ROW: McpOpSpec = {
     if (rowKey === null) return 'rowKey 必须是非空字符串'
     const patch = readPatch(record['patch'])
     if (typeof patch === 'string') return patch
-    const forbidden = localGlobalOf(packId, patch)
-    if (forbidden !== null) {
-      return `pack.${packId} 不能设置 ${forbidden}：加载方式、工具规则与描述是全局属性，只在默认 pack 里设置`
-    }
     return { op: 'packRow', packId, rowKey, patch }
   },
   applyPacks(draft, command) {

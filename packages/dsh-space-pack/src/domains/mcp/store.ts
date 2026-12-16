@@ -1,6 +1,5 @@
 import { OPS, filesOf, type BindingsDraft, type GroupsDraft, type PacksDraft } from './ops.js'
 import { previewText, readText, resolveBound, storePaths, transact } from '../../core/index.js'
-import { spacePackPath } from '../../core/paths.js'
 import {
   normalizeCwd,
   parseBindings,
@@ -41,12 +40,6 @@ export function groupsPath(): string {
 export function workspacesPath(): string {
   return PATHS.workspaces()
 }
-
-/** 运行期自检快照。不是策略，只是排查用的证据。 */
-export function diagPath(): string {
-  return spacePackPath('state', 'mcp', 'diag.json')
-}
-
 
 /** 读失败的说明要带文件名：它最终进 warnings，用户只看得见这一串字。 */
 function readFailure(label: string, error: unknown): Error {
@@ -256,7 +249,15 @@ async function writeCommands(commands: readonly Command[]): Promise<void> {
   }
   if (files.has('bindings')) {
     // bind 的合法目标要在 pack 写完之后再读：同一批命令里可能有 createPack / deletePack。
-    await writeFileSafely(workspacesPath(), 'workspaces.json', (current) => applyToBindings(current, commands, known))
+    let targetPacks = known
+    if (files.has('packs')) {
+      try {
+        targetPacks = new Set(Object.keys((await loadPacks()).book.packs))
+      } catch {
+        // 回退到写前名册：至少不会把原本合法的绑定全部拒掉。
+      }
+    }
+    await writeFileSafely(workspacesPath(), 'workspaces.json', (current) => applyToBindings(current, commands, targetPacks))
   }
 }
 

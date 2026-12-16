@@ -212,22 +212,6 @@ const SERVER = [
     to: '      return true',
   },
   {
-    // 关闭的域仍注册名册段：模型继续看得到本不该出现的服务器。
-    name: '关闭的 MCP 域仍注册名册段',
-    file: 'packages/dsh-space-pack/src/domains/mcp/hooks.ts',
-    from: "      if (typeof section === 'function' && isEnabled()) {",
-    to: "      if (typeof section === 'function') {",
-  },
-  {
-    // 2026-11-17 实测故障：服务端 30 分钟空闲超时回收 session，此后每个请求都
-    // 返回 404 `Session not found`。SDK 不清 `_sessionId`、不触发 `onclose`，
-    // 连接看起来一直活着——一次超时就让这台 server 永久废掉。
-    name: '连接失效后不自愈',
-    file: 'packages/dsh-space-pack/src/domains/mcp/mcp-connection.ts',
-    from: '      if (!isConnectionLost(error)) throw error',
-    to: '      throw error',
-  },
-  {
     // 全局面板也走工作区链：开关值变成「被这个工作区覆盖成什么」，
     // 而全局面板的开关列本该显示默认值。
     name: 'global 视图也从工作区链起跳',
@@ -342,14 +326,6 @@ const SERVER = [
     to: "  return typeof error === 'object'",
   },
   {
-    // 2026-12-01 修 mount 的 bind 时引入：把绑定挪回 dispose() 里，每次都是新函数，
-    // `disposeQuietly` 的幂等键失效，宿主撤销函数被调两次。
-    name: "mount 每次 dispose 都重新绑定（去重失效）",
-    file: "packages/dsh-space-pack/src/domains/mcp/mount.ts",
-    from: "      if (hostDispose !== null) disposeQuietly(hostDispose)",
-    to: "      if (hostDispose !== null) disposeQuietly(hostDispose.bind(null))",
-  },
-  {
     // 域名参数被忽略：`/sp skill ...` 落到第一个域。症状是「绑定成功，但改的是另一个
     // 域」——四个域的策略文件互不可见，用户很难发现绑错了地方。
     name: '域参数被忽略（恒取第一个域）',
@@ -459,20 +435,47 @@ const SERVER = [
     to: '    return catalog',
   },
   {
-    // 2026-12-15 真出过：MCP 域用带 scope 的可见视图算 deny——PTC 根下只返回
-    // run_code 而漏遮；native 根下限制生效后名字从视图消失、下一轮误释放并振荡。
-    name: 'MCP 域改回按 agent 可见视图算 deny',
+    // 新机制：执行守卫按实时禁用集合拒绝被禁服务器的已加载工具；去掉它，官方加载进 agent 自身 scope 的工具就绕过遮蔽。
+    name: 'MCP 执行守卫不再按禁用集合拒绝已加载工具',
     file: 'packages/dsh-space-pack/src/domains/mcp/hooks.ts',
-    from: '  const definitions = (getAll as (target?: unknown) => unknown).call(tools) as readonly { name?: unknown }[] | undefined',
-    to: '  const definitions = (getAll as (target?: unknown) => unknown).call(tools, agent) as readonly { name?: unknown }[] | undefined',
+    from: '              if (isServerTool(name, live.disabled)) {',
+    to: '              if (isServerTool(name, new Set())) {',
   },
   {
-    // 2026-12-15 同轮：MCP 域 tools/change 改回「首个事件后 200ms 只跑一次」，
-    // 连发的事件不再把重算推到安静之后，最后注册的那批工具落在计时器盲区里。
-    name: 'MCP 域 tools/change 去抖不再是尾随',
+    // 新机制：pack 策略只允许 enabled；改回接受 mode 会让旧三档语义在求值前被悄悄接收。
+    name: 'MCP pack 策略重新接受旧 mode 字段',
+    file: 'packages/dsh-space-pack/src/domains/mcp/ops.ts',
+    from: "    if (key !== 'enabled') {",
+    to: "    if (key !== 'enabled' && key !== 'mode') {",
+  },
+  {
+    // 新机制：写官方 Settings 必须带 expectedRevision 做并发冲突检查；丢掉它旧编辑器会静默覆盖并发改动。
+    name: '写官方 mcp-manager 配置丢掉 expectedRevision',
+    file: 'packages/dsh-space-pack/src/domains/mcp/official.ts',
+    from: "    await settings.mutate(ns, [{ op: 'set', path: ['servers', name], value: next }], expectedRevision)",
+    to: "    await settings.mutate(ns, [{ op: 'set', path: ['servers', name], value: next }], undefined)",
+  },
+  {
+    // 新机制：资源工具也要按 server 参数拒绝被禁服务器；只遮工具名会漏掉共享资源工具。
+    name: 'MCP 资源工具守卫不再看 server 参数',
     file: 'packages/dsh-space-pack/src/domains/mcp/hooks.ts',
-    from: '    if (toolsChangeTimer !== null) clearTimeout(toolsChangeTimer)',
-    to: '    if (toolsChangeTimer !== null) return',
+    from: '                if (server !== null && live.disabled.has(server)) return `MCP server "${server}" 在此工作区已禁用`',
+    to: '                if (server !== null && live.disabled.has(server) && false) return `MCP server "${server}" 在此工作区已禁用`',
+  },
+  {
+    // 真机上漏过的一面：官方 mcp-client 给每台服务器注册独立的 `mcp:<server>` 说明段，
+    // 它不随 loader/工具被 restrict 遮住；不注册空同名段，被禁工作区的服务器说明仍会进系统提示。
+    name: 'MCP 被禁服务器不再遮蔽官方说明段',
+    file: 'packages/dsh-space-pack/src/domains/mcp/hooks.ts',
+    from: '          for (const serverName of [...disabledSet].sort()) {',
+    to: '          for (const serverName of ([] as string[])) {',
+  },
+  {
+    // 面板保存自动凭据：URL 不再改写，粘贴带 token/apikey 的 URL 会原样写进 profile patch。
+    name: 'MCP 面板保存不再自动改写 URL 明文凭据',
+    file: 'packages/dsh-space-pack/src/domains/mcp/official.ts',
+    from: '        url: await convertUrlToTemplates(rawDef.url, name, plannerOf),',
+    to: '        url: rawDef.url,',
   },
 ]
 

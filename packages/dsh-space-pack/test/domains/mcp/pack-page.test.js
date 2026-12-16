@@ -21,10 +21,18 @@ const PANEL = new URL('../../../client/domains/mcp/panel.js', import.meta.url)
 
 function rowOf(name, extra) {
   return {
-    rowKey: name,
+    rowKey: 'server:' + name,
     serverName: name,
     transport: 'stdio',
-    source: 'discovered',
+    definition: 'npx -y ' + name,
+    source: 'settings',
+    configured: true,
+    editable: true,
+    removable: true,
+    officialEnabled: true,
+    toolLoading: 'on-demand',
+    status: { state: 'ready' },
+    config: { transport: 'stdio', command: 'npx', args: ['-y', name], env: {}, cwd: '' },
     groupId: null,
     open: true,
     itemGlobal: null,
@@ -36,14 +44,16 @@ function rowOf(name, extra) {
     rank: 'explicit-on',
     decidedBy: 'default',
     decidedVia: 'builtin',
+    packEntry: null,
+    defaultEntry: null,
     ...extra,
   }
 }
 
-function viewOf(packs, rows) {
+function viewOf(packs, rows, extra) {
   return {
     packs,
-    ui: { showOfficialServers: true, showChip: true, defaultTab: 'packs' },
+    ui: { showChip: true, defaultTab: 'packs' },
     groups: { groups: [], assignments: {} },
     bindings: { bindings: {} },
     rows,
@@ -51,7 +61,9 @@ function viewOf(packs, rows) {
     diff: [],
     groupRanks: {},
     warnings: [],
-    stuck: [],
+    availability: { ok: true, reason: null, manager: true, settings: true, namespace: 'mcp-manager' },
+    revision: 1,
+    ...extra,
   }
 }
 
@@ -93,16 +105,16 @@ test('待保存期间新建的 pack 落到末尾，不插进改动前的序里',
 })
 
 test('默认 pack 里显式关掉的行，分包页显示「关」而不是「开」', () => {
-  const packs = [{ id: 'default', name: '默认', groups: {}, rows: { alpha: { enabled: false } }, builtin: true }]
+  const packs = [{ id: 'default', name: '默认', groups: {}, rows: { 'server:alpha': { enabled: false } }, builtin: true }]
   const tree = render(viewOf(packs, [rowOf('alpha', { open: false, itemGlobal: false })]))
-  const label = pressedLabelOfRow(tree, 'alpha')
+  const label = pressedLabelOfRow(tree, 'server:alpha')
   assert.equal(label, '关', '默认 pack 里 alpha 是显式关，分包页却显示成「' + String(label) + '」')
 })
 
 test('default pack 里没记录的行排在显式关之前（它们等于开，不是跟随）', () => {
-  const packs = [{ id: 'default', name: '默认', groups: {}, rows: { alpha: { enabled: false } }, builtin: true }]
+  const packs = [{ id: 'default', name: '默认', groups: {}, rows: { 'server:alpha': { enabled: false } }, builtin: true }]
   const tree = render(viewOf(packs, [rowOf('alpha'), rowOf('beta')]))
-  assert.deepEqual(orderOfRows(tree, ['alpha', 'beta']), ['beta', 'alpha'])
+  assert.deepEqual(orderOfRows(tree, ['server:alpha', 'server:beta']), ['server:beta', 'server:alpha'])
 })
 
 test('未保存的组级改动立刻显示（试算视图，不是冻结的改动前视图）', () => {
@@ -148,7 +160,7 @@ test('新建 pack 后自动选中它，接着改开关改的是新包', () => {
   })
   let row = null
   walk(tree, (node) => {
-    if (row === null && node.props && node.props.key === 'alpha') row = node
+    if (row === null && node.props && node.props.key === 'server:alpha') row = node
   })
   walk(row, (node) => {
     if (node.type === 'button' && node.props.key === 'off') node.props.onClick()
@@ -171,10 +183,125 @@ test('新建 pack 会记下改动前的 id 集合，供 effect 选中新出现�
 
 test('排序是「开 > 关 > 跟随(开) > 跟随(关)」，按选中那张 pack 算', () => {
   const packs = [
-    { id: 'default', name: '默认', groups: {}, rows: { beta: { enabled: false }, gamma: { enabled: true } }, builtin: true },
+    {
+      id: 'default',
+      name: '默认',
+      groups: {},
+      rows: { 'server:beta': { enabled: false }, 'server:gamma': { enabled: true } },
+      builtin: true,
+    },
   ]
   const tree = render(viewOf(packs, [rowOf('alpha'), rowOf('beta'), rowOf('gamma'), rowOf('delta')]))
   // default 没有上一层：没记录就是开。alpha / delta / gamma 同属「开」档，按名字排；
   // beta 显式关，排最后。default 里不存在「跟随」这一档。
-  assert.deepEqual(orderOfRows(tree, ['alpha', 'beta', 'gamma', 'delta']), ['alpha', 'delta', 'gamma', 'beta'])
+  assert.deepEqual(
+    orderOfRows(tree, ['server:alpha', 'server:beta', 'server:gamma', 'server:delta']),
+    ['server:alpha', 'server:delta', 'server:gamma', 'server:beta'],
+  )
+})
+
+function renderedText(tree) {
+  const parts = []
+  walk(tree, (node) => {
+    const children = node.props ? node.props.children : undefined
+    if (typeof children === 'string' || typeof children === 'number') parts.push(String(children))
+    else if (Array.isArray(children)) {
+      for (const child of children) if (typeof child === 'string' || typeof child === 'number') parts.push(String(child))
+    }
+  })
+  return parts.join('\n')
+}
+
+test('分包页按新 rows 形状渲染：只读官方 toolLoading，显示分组与 server: 行键', () => {
+  const packs = [{ id: 'default', name: '默认', groups: {}, rows: {}, builtin: true }]
+  const groups = { groups: [{ id: 'g1', name: 'database' }], assignments: {} }
+  const rows = [
+    rowOf('alpha', { toolLoading: 'eager', groupId: 'g1' }),
+    rowOf('beta', { toolLoading: null, source: 'registered', editable: false, removable: false, config: null }),
+    rowOf('gamma'),
+  ]
+  const data = viewOf(packs, rows, { groups })
+  const { PackSettings } = loadPanel(CLIENT).mcp
+  const tree = PackSettings({
+    data,
+    base: data,
+    run: () => {},
+    queue: () => {},
+    pending: { count: 0, keys: new Set() },
+  })
+  const text = renderedText(tree)
+  assert.match(text, /server:alpha/)
+  assert.match(text, /server:beta/)
+  assert.match(text, /加载：常驻/, 'toolLoading=eager 只读展示为常驻')
+  assert.match(text, /加载：未知/, 'toolLoading=null 显示未知')
+  assert.match(text, /加载：按需/, 'toolLoading=on-demand 展示为按需')
+  assert.match(text, /database/, '分组名展示')
+  assert.match(text, /未分组/, '未分组中文展示')
+  assert.match(text, /官方设置|已注册/)
+  assert.ok(!text.includes('工具规则'), '分包页不再展示工具规则')
+  assert.ok(!text.includes('跟随 = 加载方式'), '不再展示旧「跟随 = 加载方式」提示')
+  assert.ok(!text.includes('描述'), '分包页不再展示描述')
+})
+
+test('pack 三态仍只发 enabled 补丁（开/关/跟随）', () => {
+  const packs = [
+    { id: 'default', name: '默认', groups: {}, rows: {}, builtin: true },
+    { id: 'p1', name: '工作', groups: {}, rows: {}, builtin: false },
+  ]
+  const queued = []
+  const { PackSettings } = loadPanel(CLIENT, { initialStates: ['p1'] }).mcp
+  const data = viewOf(packs, [rowOf('alpha')])
+  const tree = PackSettings({
+    data,
+    base: data,
+    run: () => {},
+    queue: (commands) => queued.push(...commands),
+    pending: { count: 0, keys: new Set() },
+  })
+  let row = null
+  walk(tree, (node) => {
+    if (row === null && node.props && node.props.key === 'server:alpha') row = node
+  })
+  assert.ok(row, '应找到 server:alpha 行')
+  const buttons = {}
+  walk(row, (node) => {
+    if (node.type === 'button' && (node.props.key === 'on' || node.props.key === 'off' || node.props.key === 'follow')) {
+      buttons[node.props.key] = node
+    }
+  })
+  assert.deepEqual(Object.keys(buttons).sort(), ['follow', 'off', 'on'], '分包行应保留三态按钮')
+  buttons.off.props.onClick()
+  buttons.follow.props.onClick()
+  buttons.on.props.onClick()
+  assert.deepEqual(JSON.parse(JSON.stringify(queued)), [
+    { op: 'packRow', packId: 'p1', rowKey: 'server:alpha', patch: { enabled: false } },
+    { op: 'packRow', packId: 'p1', rowKey: 'server:alpha', patch: { enabled: null } },
+    { op: 'packRow', packId: 'p1', rowKey: 'server:alpha', patch: { enabled: true } },
+  ])
+})
+
+test('分组页按新 rows 形状渲染 server 行，不再显示旧描述', () => {
+  const groups = { groups: [{ id: 'g1', name: 'database' }], assignments: {} }
+  const rows = [
+    rowOf('alpha', { toolLoading: 'eager' }),
+    rowOf('beta', { source: 'registered', editable: false, removable: false, config: null, toolLoading: null }),
+  ]
+  const packs = [{ id: 'default', name: '默认', groups: {}, rows: {}, builtin: true }]
+  const data = viewOf(packs, rows, { groups })
+  const { GroupsPage } = loadPanel(CLIENT).mcp
+  const tree = GroupsPage({
+    data,
+    base: data,
+    queue: () => {},
+    pending: { count: 0, keys: new Set() },
+  })
+  const text = renderedText(tree)
+  assert.match(text, /alpha/)
+  assert.match(text, /beta/)
+  assert.match(text, /server:alpha/)
+  assert.match(text, /server:beta/)
+  assert.match(text, /官方设置/)
+  assert.match(text, /已注册/)
+  assert.ok(!text.includes('（无描述）'))
+  assert.ok(!text.includes('加载方式不在这里'))
 })

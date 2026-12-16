@@ -2,20 +2,17 @@
 export { normalizeCwd }
 import { normalizeCwd, parseRoster, rankOf, readJson, type RosterConfig } from '../../core/index.js'
 import {
-  DEFAULT_MODE,
   DEFAULT_PACK_ID,
   DEFAULT_PACK_NAME,
   EMPTY_BINDINGS,
   EMPTY_GROUPS,
   EMPTY_PACK,
   EMPTY_UI,
-  MODES,
   type Bindings,
   type DecisionVia,
   type GroupDef,
   type GroupRegistry,
   type McpPack,
-  type Mode,
   type PackBook,
   type ParseResult,
   type ResolvedRow,
@@ -43,10 +40,6 @@ function sortMap(map: Readonly<Record<string, boolean>>): Record<string, boolean
     }
   }
   return out
-}
-
-function isMode(value: unknown): value is Mode {
-  return typeof value === 'string' && (MODES as readonly string[]).includes(value)
 }
 
 /**
@@ -80,36 +73,18 @@ function parseBoolMap(raw: unknown, label: string, warnings: string[]): Record<s
 /**
 
 /**
- * 解析一条行策略。
- *
- * 四个字段各自独立：坏字段只丢自己，不牵连同行的好字段。未知键忽略不报错。
+ * 解析一条行策略。只有 `enabled` 一个字段；加载方式与工具规则已迁回官方配置。
+ * 未知键忽略不报错（一次性迁移负责清理旧字段）。
  */
 function parseRow(rowKey: string, raw: unknown, warnings: string[]): RowPolicy | null {
   if (!isRecord(raw)) {
     warnings.push(`忽略 ${rowKey}：不是对象`)
     return null
   }
-  const policy: { enabled?: boolean; mode?: Mode; tools?: readonly string[]; description?: string } = {}
+  const policy: { enabled?: boolean } = {}
   if ('enabled' in raw) {
     if (typeof raw['enabled'] === 'boolean') policy.enabled = raw['enabled']
     else warnings.push(`忽略 ${rowKey}.enabled：不是布尔值`)
-  }
-  if ('mode' in raw) {
-    if (isMode(raw['mode'])) policy.mode = raw['mode']
-    else warnings.push(`忽略 ${rowKey}.mode：不是合法的模式`)
-  }
-  if ('tools' in raw) {
-    const tools = raw['tools']
-    if (Array.isArray(tools) && tools.every((item): item is string => typeof item === 'string')) {
-      policy.tools = tools
-    } else {
-      warnings.push(`忽略 ${rowKey}.tools：不是字符串数组`)
-    }
-  }
-  if ('description' in raw) {
-    const description = raw['description']
-    if (typeof description === 'string') policy.description = description
-    else warnings.push(`忽略 ${rowKey}.description：不是字符串`)
   }
   return policy
 }
@@ -128,7 +103,7 @@ function parseRows(raw: unknown, label: string, warnings: string[]): Record<stri
   }
   for (const rowKey of keys) {
     const parsed = parseRow(rowKey, raw[rowKey], warnings)
-    if (parsed !== null) {
+    if (parsed !== null && Object.keys(parsed).length > 0) {
       Object.defineProperty(out, rowKey, { value: parsed, enumerable: true, writable: true, configurable: true })
     }
   }
@@ -294,11 +269,8 @@ function serializeRecord(entries: Record<string, unknown>): string {
 }
 
 function serializeRow(source: RowPolicy): RowPolicy {
-  const row: { enabled?: boolean; mode?: Mode; tools?: readonly string[]; description?: string } = {}
+  const row: { enabled?: boolean } = {}
   if (source.enabled !== undefined) row.enabled = source.enabled
-  if (source.mode !== undefined) row.mode = source.mode
-  if (source.tools !== undefined) row.tools = source.tools
-  if (source.description !== undefined) row.description = source.description
   return row
 }
 
@@ -425,32 +397,10 @@ function pickEnabled(
 }
 
 /**
- * `mode` / `tools` / `description` 的求值：**只读 `default` pack**。
+ * 求值一行的 `enabled`：行级 → 组级 → 上一层的行级 → 上一层的组级 → 开。
  *
- * 这三项描述的是「这台服务器本身怎么加载、说什么」，天然是全局的；按工作区
- * 换加载方式没有意义，反而会让同一个服务在不同目录表现不同，排查成本极高。
- * 只有 `enabled`（列不列给模型）才按 pack 覆盖。
- *
- * 非 default pack 里若残留这三个字段（旧工作区层迁移而来），一律不参与求值。
- */
-function pickField<T>(
-  rowKey: string,
-  defaultPack: McpPack,
-  key: 'mode' | 'tools' | 'description',
-): FieldPick<T> {
-  const top = defaultPack.rows[rowKey]?.[key]
-  if (top !== undefined) return { value: top as T, source: 'default' }
-  return { value: undefined, source: 'builtin' }
-}
-
-/**
- * 求值一行：四个字段各自独立走「绑定 pack → default → 内置缺省」。
- *
- * 字段级独立是刻意的：某个 pack 只关了某行、模式仍沿用 default，是常见组合。
- * 合并成「整行取最具体的那个 pack」会让这种组合表达不出来。
- *
- * `groups` 默认空注册表：没有分组信息时组级两环自然跳过，逐字段链不受影响。
- * `packId` 只用于标注决定来自哪张 pack（`pack` 层时才有意义），求值本身不读它。
+ * `groups` 默认空注册表：没有分组信息时组级两环自然跳过。
+ * `packId` 只用于标注决定来自哪张 pack。
  */
 export function resolveRow(
   rowKey: string,
@@ -458,36 +408,21 @@ export function resolveRow(
   packId: string,
   defaultPack: McpPack,
   groups: GroupRegistry = EMPTY_GROUPS,
-  /**
-   * 用户在 `cordis.patch.yml` 里写的 `disabled: true`。
-   *
-   * 只影响**内置缺省**：pack 里显式写了 enabled 时仍以 pack 为准。不读它的话，
-   * 宿主层面的禁用开关对本插件无效——用户标了 disabled，模型仍能在名册里看到
-   * 并加载，闸门还会把 `disabled: true` 覆盖成 false。
-   */
-  declaredDisabled = false,
 ): ResolvedRow {
   const groupId = groupOf(groups, rowKey) ?? null
   const enabled = pickEnabled(rowKey, pack, defaultPack, groupId ?? undefined)
-  // 只按 default 求值的那一份：面板在任意 pack 页显示「跟随」落点，链本身只有一条。
   const global = pickEnabled(rowKey, null, defaultPack, groupId ?? undefined)
-  const mode = pickField<Mode>(rowKey, defaultPack, 'mode')
-  const tools = pickField<readonly string[]>(rowKey, defaultPack, 'tools')
-  const description = pickField<string>(rowKey, defaultPack, 'description')
 
   const itemWorkspace = pack?.rows[rowKey]?.enabled ?? null
   const itemGlobal = defaultPack.rows[rowKey]?.enabled ?? null
   const groupWorkspace = groupValueOf(pack, groupId)
   const groupGlobal = groupValueOf(defaultPack, groupId)
-  const landing = groupWorkspace ?? (global.value ?? !declaredDisabled)
+  const landing = groupWorkspace ?? (global.value ?? true)
   return {
     rowKey,
     groupId,
-    open: enabled.value ?? !declaredDisabled,
-    openGlobal: global.value ?? !declaredDisabled,
-    mode: mode.value ?? DEFAULT_MODE,
-    tools: tools.value ?? [],
-    description: description.value ?? '',
+    open: enabled.value ?? true,
+    openGlobal: global.value ?? true,
     itemWorkspace,
     itemGlobal,
     groupGlobal,

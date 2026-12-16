@@ -22,7 +22,7 @@ const S_EXTRA = () => ({
         padding: '10px 0',
         borderTop: '1px solid ' + T.border,
       },
-      /** 分包页的一行：行头常驻，点开才出现四个字段的编辑器。 */
+      /** 分包页的一行：行头常驻；服务器详情与编辑在「MCP」页展开。 */
       mono: { fontFamily: 'ui-monospace, monospace' },
       stat: {
         fontSize: '12px',
@@ -53,5 +53,19 @@ const S_EXTRA = () => ({
         background: 'transparent',
         color: T.text,
         fontSize: '12px',
+      },
+      /** 环境变量 / 请求头：每行 KEY=VALUE 的多行输入。 */
+      multiInput: {
+        flex: '1 1 320px',
+        minWidth: '180px',
+        minHeight: '64px',
+        padding: '5px 8px',
+        border: '1px solid ' + T.border,
+        borderRadius: '6px',
+        background: 'transparent',
+        color: T.text,
+        fontSize: '12px',
+        fontFamily: 'ui-monospace, monospace',
+        resize: 'vertical',
       },
 })

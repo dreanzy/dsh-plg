@@ -1,5 +1,7 @@
 # mcp 落地用安装指纹跳过同计划重装，并用 tools/change 替代 1500 ms 定时器
 
+> 状态：已被 [MCP ADR-0003](../packages/dsh-space-pack/docs/mcp/adr/0003-use-official-on-demand-and-manager.md) 取代（2026-12-16）。MCP 域改为直接用官方 `mcp-client` 的 `toolLoading: on-demand` 与官方 `mcp-manager`，不再注册自研名册段、不再做连接池/工具注册；遮蔽的安装指纹与 `tools/change` 去抖保留在新的 `src/domains/mcp/hooks.ts` 中。以下为历史决策记录。
+
 ## 背景与决定
 
 `packages/dsh-mcp-pack/src/hooks.ts` 原先有两条相互纠缠的缺陷：

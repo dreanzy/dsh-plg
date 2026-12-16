@@ -446,6 +446,121 @@ async function main() {
       const tabBack = await post(P + '/apply', { commands: [{ op: 'defaultTab', value: 'groups' }] })
       check('mcp: 默认页可改回分组', tabBack.json.ok === true && tabBack.json.value.ui.defaultTab === 'groups',
         tabBack.json.error ?? tabBack.json.value?.ui)
+
+      // 官方 mcp-manager 接入：面板路由直接写官方 Settings 的 servers，再经官方 manager 视图读回。
+      // 定义用 node 跑一个立刻退出的脚本：连接失败不影响 manager 挂载该项与列出它。
+      const viewWith = async (name) => {
+        const v = await post(P + '/global', {})
+        return { view: v.json.value, row: (v.json.value?.rows ?? []).find((entry) => entry.serverName === name) }
+      }
+      // UI 自动凭据：用户在表单里直接粘贴明文 URL token / 请求头，保存后应自动写入 .credentials.yaml 并改写成引用模板。
+      const autoToken = 'fake-url-token-e2e'
+      const autoHeader = 'Bearer fake-header-token-e2e'
+      const auto = await post(P + '/servers', {
+        op: 'save', name: 'e2e-auto-secret',
+        def: {
+          transport: 'streamable-http',
+          url: 'http://127.0.0.1:1/mcp?token=' + autoToken + '&lang=zh',
+          headers: { Authorization: autoHeader },
+        },
+        toolLoading: 'on-demand',
+      })
+      const saveTiming = auto.json.value?.timing
+      if (saveTiming !== undefined) console.log('mcp 添加耗时(ms): ' + JSON.stringify(saveTiming))
+      check('mcp: 添加返回分阶段耗时日志',
+        saveTiming?.handler?.op === 'save-server'
+          && typeof saveTiming.handler.totalMs === 'number'
+          && ['precheck', 'planCredentials', 'writeCredentials', 'writeSettings', 'cleanupCredentials', 'readBack'].every((stage) => typeof saveTiming.handler.stages?.[stage] === 'number')
+          && saveTiming.route?.op === 'servers-route' && typeof saveTiming.route.totalMs === 'number'
+          && typeof saveTiming.route.stages?.afterWriteMs === 'number',
+        saveTiming ?? auto.json.value)
+      check('mcp: 保存明文凭据的服务器成功并返回自动生成的引用',
+        auto.json.ok === true
+          && auto.json.value?.credentials?.some((item) => item.ref === 'MCP_E2E_AUTO_SECRET_URL_TOKEN' && item.action === 'added')
+          && auto.json.value?.credentials?.some((item) => item.ref === 'MCP_E2E_AUTO_SECRET_HEADER_AUTHORIZATION' && item.action === 'added'),
+        auto.json.error ?? auto.json.value)
+      check('mcp: 保存响应已回填模板且不含明文',
+        auto.json.value?.fields?.url === 'http://127.0.0.1:1/mcp?token=${credential:MCP_E2E_AUTO_SECRET_URL_TOKEN}&lang=zh'
+          && auto.json.value?.fields?.headers?.Authorization === '${credential:MCP_E2E_AUTO_SECRET_HEADER_AUTHORIZATION}'
+          && !JSON.stringify(auto.json).includes(autoToken)
+          && !JSON.stringify(auto.json).includes('fake-header-token-e2e'),
+        auto.json.value?.fields)
+      const autoView = await viewWith('e2e-auto-secret')
+      check('mcp: 官方服务器配置只保存引用模板',
+        autoView.row?.config?.url === 'http://127.0.0.1:1/mcp?token=${credential:MCP_E2E_AUTO_SECRET_URL_TOKEN}&lang=zh'
+          && autoView.row?.config?.headers?.Authorization === '${credential:MCP_E2E_AUTO_SECRET_HEADER_AUTHORIZATION}'
+          && autoView.row?.config?.url?.includes('lang=zh'),
+        autoView.row?.config)
+      let credText = ''
+      try { credText = await readFile(join(HOME, '.credentials.yaml'), 'utf8') } catch {}
+      check('mcp: 明文已自动写入官方凭据存储 .credentials.yaml',
+        credText.includes('MCP_E2E_AUTO_SECRET_URL_TOKEN') && credText.includes(autoToken)
+          && credText.includes('MCP_E2E_AUTO_SECRET_HEADER_AUTHORIZATION') && credText.includes(autoHeader),
+        credText ? 'credentials file lacks expected refs/values' : 'credentials file missing')
+      let patchText = ''
+      try { patchText = await readFile(join(HOME, 'profiles', PROFILE, 'cordis.patch.yml'), 'utf8') } catch {}
+      check('mcp: profile patch 不落明文 token',
+        patchText !== '' && !patchText.includes(autoToken) && !patchText.includes('fake-header-token-e2e') && patchText.includes('MCP_E2E_AUTO_SECRET_URL_TOKEN'),
+        patchText === '' ? 'profile patch missing' : 'plaintext remains in profile patch')
+      const autoRemoved = await post(P + '/servers', { op: 'remove', name: 'e2e-auto-secret', expectedRevision: autoView.view?.revision })
+      check('mcp: 自动凭据测试服务器清理成功', autoRemoved.json.ok === true, autoRemoved.json.error)
+      const removeTiming = autoRemoved.json.value?.timing
+      if (removeTiming !== undefined) console.log('mcp 删除耗时(ms): ' + JSON.stringify(removeTiming))
+      check('mcp: 删除返回分阶段耗时日志',
+        removeTiming?.handler?.op === 'remove-server'
+          && ['precheck', 'writeSettings', 'cleanupCredentials', 'readBack'].every((stage) => typeof removeTiming.handler.stages?.[stage] === 'number')
+          && typeof removeTiming.route?.totalMs === 'number',
+        removeTiming ?? autoRemoved.json.value)
+      const diagTiming = await post(P + '/diag', {})
+      check('mcp: /diag 暴露最近操作耗时',
+        Array.isArray(diagTiming.json.value?.timings)
+          && diagTiming.json.value.timings.some((entry) => entry.op === 'save-server' && entry.server === 'e2e-auto-secret')
+          && diagTiming.json.value.timings.some((entry) => entry.op === 'remove-server' && entry.server === 'e2e-auto-secret'),
+        diagTiming.json.value?.timings)
+      let credAfterRemove = ''
+      try { credAfterRemove = await readFile(join(HOME, '.credentials.yaml'), 'utf8') } catch {}
+      check('mcp: 删除服务器后自动生成的凭据已回收',
+        credAfterRemove !== '' && !credAfterRemove.includes('MCP_E2E_AUTO_SECRET_URL_TOKEN')
+          && !credAfterRemove.includes('MCP_E2E_AUTO_SECRET_HEADER_AUTHORIZATION') && !credAfterRemove.includes(autoToken) && !credAfterRemove.includes('fake-header-token-e2e'),
+        'stale auto credential remains after removing server')
+      const saved = await post(P + '/servers', {
+        op: 'save', name: 'e2e-probe',
+        def: { transport: 'stdio', command: process.execPath, args: ['-e', 'process.exit(0)'] },
+        toolLoading: 'on-demand',
+      })
+      check('mcp: 官方接口新增服务器成功', saved.json.ok === true, saved.json.error)
+      let seen = null
+      for (let i = 0; i < 20; i += 1) {
+        seen = await viewWith('e2e-probe')
+        if (seen.row !== undefined) break
+        await new Promise((resolve) => setTimeout(resolve, 100))
+      }
+      check('mcp: 新增后官方 manager 视图列出该服务器',
+        seen?.row?.rowKey === 'server:e2e-probe' && seen.row?.source === 'settings' && seen.row?.editable === true,
+        seen?.row ?? seen?.view?.warnings)
+      check('mcp: 加载方式来自官方 toolLoading', seen?.row?.toolLoading === 'on-demand', seen?.row?.toolLoading)
+      check('mcp: 官方视图可用', seen?.view?.availability?.ok === true && seen?.view?.availability?.namespace === 'mcp-manager',
+        seen?.view?.availability)
+      const listed = await post(P + '/apply', { commands: [{ op: 'packRow', packId: 'default', rowKey: 'server:e2e-probe', patch: { enabled: false } }] })
+      check('mcp: 可按官方行键设策略开合',
+        listed.json.ok === true && (listed.json.value?.rows ?? []).find((entry) => entry.serverName === 'e2e-probe')?.open === false,
+        listed.json.error ?? listed.json.value?.rows?.map((entry) => [entry.serverName, entry.open]))
+      const patched = await post(P + '/servers', { op: 'patch', name: 'e2e-probe', patch: { officialEnabled: false, toolLoading: 'eager' }, expectedRevision: seen?.view?.revision })
+      check('mcp: 可改官方全局开关与加载方式', patched.json.ok === true, patched.json.error)
+      const afterPatch = await viewWith('e2e-probe')
+      check('mcp: 官方全局停用与 eager 生效',
+        afterPatch.row?.officialEnabled === false && afterPatch.row?.toolLoading === 'eager' && afterPatch.row?.open === false,
+        afterPatch.row)
+      const removed = await post(P + '/servers', { op: 'remove', name: 'e2e-probe', expectedRevision: afterPatch.view?.revision })
+      check('mcp: 可删除用户层服务器定义', removed.json.ok === true, removed.json.error)
+      let gone = null
+      for (let i = 0; i < 30; i += 1) {
+        gone = await viewWith('e2e-probe')
+        if (gone.row === undefined) break
+        await new Promise((resolve) => setTimeout(resolve, 100))
+      }
+      check('mcp: 删除后官方 manager 视图不再列出', gone?.row === undefined, gone?.row)
+      await post(P + '/apply', { commands: [{ op: 'packRow', packId: 'default', rowKey: 'server:e2e-probe', patch: { enabled: null } }] })
     }
 
     // ---------- 会话所属工作区 ----------
@@ -511,6 +626,31 @@ async function main() {
             check(pkg + ': 会话 B 的工作区是 B',
               typeof vb.json.value?.cwd === 'string' && vb.json.value.cwd.toLowerCase().endsWith('e2e-ws-b'),
               vb.json.value?.cwd ?? vb.json.error)
+          }
+
+          // 真实装配的 agent 上验遮蔽记账：按工作区禁用官方 on-demand 服务器后，
+          // 已落地会话应观察到禁用集、资源名册段与执行守卫（单测只能验假 ctx）。
+          {
+            const PM = '/api/mcp-pack'
+            const savedShield = await post(PM + '/servers', {
+              op: 'save', name: 'e2e-shield',
+              def: { transport: 'stdio', command: process.execPath, args: ['-e', 'process.exit(0)'] },
+              toolLoading: 'on-demand',
+            })
+            const disabledShield = await post(PM + '/apply', { commands: [{ op: 'packRow', packId: 'default', rowKey: 'server:e2e-shield', patch: { enabled: false } }] })
+            check('mcp: 真实会话可保存并禁用 e2e-shield', savedShield.json.ok === true && disabledShield.json.ok === true, savedShield.json.error ?? disabledShield.json.error)
+            let hooked = null
+            for (let i = 0; i < 25; i += 1) {
+              const d = await post(PM + '/diag', {})
+              const agents = d.json.value?.agents ?? []
+              hooked = agents.find((a) => Array.isArray(a.disabled) && a.disabled.includes('e2e-shield') && a.guardInstalled === true && a.hasResourceSection === true && Array.isArray(a.visibleResources) && !a.visibleResources.includes('e2e-shield') && Array.isArray(a.shadowedInstructions) && a.shadowedInstructions.includes('e2e-shield'))
+              if (hooked !== undefined) break
+              await new Promise((resolve) => setTimeout(resolve, 120))
+            }
+            check('mcp: 真实会话落地了禁用集、执行守卫、资源名册段与服务器说明遮蔽', hooked !== undefined, (await post(PM + '/diag', {})).json.value?.agents)
+            await post(PM + '/apply', { commands: [{ op: 'packRow', packId: 'default', rowKey: 'server:e2e-shield', patch: { enabled: null } }] })
+            const removedShield = await post(PM + '/servers', { op: 'remove', name: 'e2e-shield' })
+            check('mcp: e2e-shield 清理成功', removedShield.json.ok === true, removedShield.json.error)
           }
 
           // 两个会话各自读到自己的工作区：验的是真实装配出来的 Agent 上

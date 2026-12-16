@@ -1,5 +1,7 @@
 # 工具遮蔽补齐：完整目录、PTC 根、晚注册与 MCP 域
 
+> 状态：MCP 部分已被 [MCP ADR-0003](../packages/dsh-space-pack/docs/mcp/adr/0003-use-official-on-demand-and-manager.md) 修订（2026-12-16）。插件域与「不依赖带 scope 的 `getAll(agent)`、用 `tools/change` 补晚注册工具」仍有效；MCP 域的旧 `denyFor` 实现已删除，现为：对官方 `mcp-manager` 挂载的服务器按工作区策略做服务器级遮蔽——继承工具用 `restrict({ deny })`，已加载到 agent 自身 scope 的工具与资源工具用 `tools.guard` 实时拒绝，资源名册与官方说明段用同名空/过滤段顶掉。以下为历史决策记录。
+
 DSH 0.3.0-rc.2 上补齐 space-pack 插件域与 MCP 域的工具遮蔽，改动在 `src/domains/plugin/` 与 `src/domains/mcp/`。修订 [ADR-0040](./0040-upgrade-dsh-0.3.0-rc.2.md) 第 2 条与「后果」里「PTC 根下 MCP 遮蔽与插件域工具裁剪不生效」的部分：两域都不再依赖带 scope 的 `getAll(agent)` 列工具名。
 
 ## 背景
