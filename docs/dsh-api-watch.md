@@ -111,11 +111,11 @@
 ### client-ctx-cross-domain-channel
 
 - 包：`@deepseek-ai/cordis`（client boot 传给插件 `apply` 的 `ctx`）
-- 依赖面：同一个 entry 内的面板与外壳之间**没有**现成的通信通道。外壳往共用的 `ctx` 上挂私有属性 `__spacePack.refreshChip()`，三域设置页的「显示入口」开关写盘成功后调它
-- 位置：`packages/dsh-space-pack/client/shell.js`（挂载）、`client/domains/{skill,plugin,mcp}/panel.js`（调用）
+- 依赖面：同一个 entry 内的面板与外壳之间**没有**现成的通信通道。外壳往共用的 `ctx` 上挂私有属性 `__spacePack.refreshChip()`；四域面板在自己的 `apply(ctx)` 里把写后钩子 `onWriteCommitted` 接到它上面（写盘成功且非 dryRun 时调），设置页切换域开关后也直接调它。外壳收到后重读四域摘要与三域 `showChip` 开关
+- 位置：`packages/dsh-space-pack/client/shell.js`（挂载、摘要 store 与设置页开关）、`client/domains/*/panel.js`（接线）、`scripts/client-shared/panel-protocol.js` 与 `client/domains/{mcp,model}/protocol.js`（写成功后调 `onWriteCommitted`）
 - 起始版本：0.2.2-rc.5（2026-12-12 实装）
-- 为什么：合并 chip 之后，「在输入框右侧显示入口」要靠外壳重算可见性，而四个域是**独立 IIFE**（构建期文本拼接，共享层传不过去）——它们拿到的同一个 `ctx` 是唯一现成的共享对象。宿主一旦冻结 `ctx`、换成按插件隔离的实例，或改成不可扩展的代理，这条通道就静默失效：`ctx.__spacePack` 是 `undefined`，可选链把它跳过，表现是「关了开关 chip 还在」，两边都不报错
-- 判据：`test/shell.test.js` 断言 `apply` 之后 `ctx.__spacePack.refreshChip` 是函数、且调用不抛（通道被吞时那条会红）。真实宿主里还要手工验一次：改一次开关，chip 立刻消失/出现
+- 为什么：合并 chip 之后，chip 文案、入口显隐与弹层的域摘要都要外壳重算，而四个域是**独立 IIFE**（构建期文本拼接，共享层传不过去）——它们拿到的同一个 `ctx` 是唯一现成的共享对象。宿主一旦冻结 `ctx`、换成按插件隔离的实例，或改成不可扩展的代理，这条通道就静默失效：`ctx.__spacePack` 是 `undefined`，可选链把它跳过，表现是「关了开关/切了 pack 后 chip 还是旧的」，要刷新或切会话才恢复，两边都不报错
+- 判据：`test/shell.test.js` 断言 `apply` 之后 `ctx.__spacePack.refreshChip` 是函数、且调用不抛（通道被吞时那条会红），以及同一会话内 `refreshChip()` 后 chip 从默认→强调→四域全关隐藏随快照更新。真实宿主里还要手工验一次：改一次开关或绑定，chip 立刻变化
 - 退役：宿主提供 client 插件间的通信（事件总线、共享状态容器），或允许同一 entry 的多个模块互相注入服务之后，改用它并删除本条
 
 ## fragile

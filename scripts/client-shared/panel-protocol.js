@@ -7,6 +7,12 @@
  * 包可以提供自己的 `client/protocol.js` 覆盖这一份；构建器优先用它。
  */
 
+    /**
+     * 写盘成功（非 dryRun）后调用一次的钩子；由面板在自己的 `apply(ctx)` 里接线，
+     * 例如 space-pack 的四域用它通知外壳重读摘要。不赋值即无操作。
+     */
+    let onWriteCommitted = null
+
     const PATHS = {
       global: '/api/__PACK__/global',
       workspace: '/api/__PACK__/workspace',
@@ -47,7 +53,10 @@
         const body = { commands: commands }
         if (sessionId) body.sessionId = sessionId
         if (dryRun === true) body.dryRun = true
-        return post(PATHS.apply, body)
+        return post(PATHS.apply, body).then((value) => {
+          if (dryRun !== true) onWriteCommitted?.()
+          return value
+        })
       },
     }
 

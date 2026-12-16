@@ -12,6 +12,12 @@
 
 
 
+    /**
+     * 写盘成功后通知外壳重读四域摘要的钩子；由本域 `applyPanel(ctx)` 注入。
+     * dryRun 不改盘，也不通知。
+     */
+    let onWriteCommitted = null
+
     const PATHS = {
       read: '/api/model-pack/read',
       apply: '/api/model-pack/apply',
@@ -58,7 +64,10 @@
         if (cwd) body.cwd = cwd
         body.commands = commands
         if (dryRun === true) body.dryRun = true
-        return post(PATHS.apply, body)
+        return post(PATHS.apply, body).then((value) => {
+          if (dryRun !== true) onWriteCommitted?.()
+          return value
+        })
       },
     }
 

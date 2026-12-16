@@ -520,13 +520,7 @@
             label: '在输入框右侧显示入口',
             hint: '关掉后合并 chip 里不再出现技能那一段；三个域全关掉才隐藏入口。立刻生效。',
             on: ui.showChip !== false,
-            onChange: (value) =>
-              run([{ op: 'showChip', value: value }]).then((ok) => {
-                if (!ok) return
-                // 合并 chip 由外壳管：它重新读三个开关，决定文案里出现哪几段。
-                // `ctx` 是四域共用的那一个，外壳在上面挂了 `__spacePack`。
-                ctx.__spacePack?.refreshChip?.()
-              }),
+            onChange: (value) => run([{ op: 'showChip', value: value }]),
           }),
         ),
         h(
@@ -1477,6 +1471,7 @@
         // 兜底：client 模块的 apply 抛错会把 web boot 判成 entry failed，桌面端整个起不来。
         // 任何意外都只降级成「面板不出来」，绝不连坐宿主。
         try {
+          onWriteCommitted = () => ctx.__spacePack?.refreshChip?.()
           const host = createHost(ctx)
 
           // 组件必须是稳定标识符：内联箭头每次渲染都是新类型，React 会整棵卸载重挂

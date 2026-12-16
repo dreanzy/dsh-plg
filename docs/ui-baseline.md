@@ -34,13 +34,23 @@
 
 **6. 输入框右侧的 chip 尺寸对齐官方控件。**
 `conversation.input.right` 里官方没注册任何东西，但紧邻的 `conversation.input.model`
-（ModelSelect trigger）与输入栏左侧的 `PlanChip` 给了两套可直接抄的规格：都是
+（ModelSelect trigger）、输入栏左侧的 `PlanChip` 与权限 trigger 给了可直接抄的规格：都是
 `height: 28px`、`font-size: 13px`、`border-radius: var(--dsw-radius-sm)`（8px）、
-`gap: 4px`、glyph 14×14。弱化态（未配置）抄 trigger：透明底、`label-secondary` 字、
-`border: none`、hover 用 `--dsw-alias-interactive-bg-hover`；强调态（已配置）抄 PlanChip：
+`gap: 4px`、glyph 16×16（权限 trigger 的 `.triggerIcon svg`）。弱化态（未配置）抄 trigger：
+透明底、无边框（`border: none`）、`label-secondary` 字与图标、hover 用
+`--dsw-alias-interactive-bg-hover`、focus-visible 用 2px 焦点环；强调态（已配置）抄 PlanChip：
 `state-business-tertiary` 底、`state-business-primary` 字、`font-weight: 500`、
 hover 用 `color-mix(in srgb, tertiary, primary 6%)`。两态只换颜色不换尺寸，否则切换时
-chip 会横向跳动；尺寸里必须带 `box-sizing: border-box`，否则带边框的那一态会高 2px。
+chip 会横向跳动；尺寸里必须带 `box-sizing: border-box`，不靠边框或内边距的变化区分状态。
+
+> 2026-12-16：space-pack 的合并 chip 按这条落地。默认态（启用的域全在 `default` 上）是
+> 四宫格图标（包图标 `icon.svg` 的路径，16×16 `currentColor`）+ `默认`，中性灰、不用彩色；
+> 有可见非默认 pack 段时是强调态，宽屏保留 emoji 分段文本、不带前导图标。回退态 `SP` 无图标、
+> 中性灰，出现在加载中、读失败、或非默认覆盖全被入口开关藏掉时。≤640px 时整枚折叠为四宫格：
+> 默认态留灰色图标，强调态也只留图标、用浅蓝底与蓝字区分；回退态 `SP` 不折叠。四域开关全关、
+> 或三域入口开关全关时不渲染入口。设置页侧栏的 Space Pack 标签复用同一副四宫格路径
+> （`settings.section.icon`，颜色随宿主导航文字）；四域面板写盘或设置页切换域开关后外壳重读摘要，
+> chip 即时更新。
 
 **7. 内联 style 里的 `background` / `color` 会压掉 `:hover`。**
 内联样式的优先级高于任何类选择器，所以「内联写底色 + CSS 写 hover」的组合一定失败——

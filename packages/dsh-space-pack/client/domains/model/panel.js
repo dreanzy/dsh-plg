@@ -2849,6 +2849,7 @@
 
     /** 面板的实际挂载，由 apply 包一层兜底后调用。 */
     function applyPanel(ctx) {
+      onWriteCommitted = () => ctx.__spacePack?.refreshChip?.()
       const host = createHost(ctx)
 
       /** 目录只在 apply 里加载一次，并在宿主事件上重读：换适配器后下拉必须跟着变。 */

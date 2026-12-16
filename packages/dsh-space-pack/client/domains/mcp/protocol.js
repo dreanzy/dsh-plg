@@ -9,6 +9,12 @@
      */
 
 
+    /**
+     * 写盘成功后通知外壳重读四域摘要的钩子；由本域 `apply(ctx)` 注入。
+     * dryRun 不改盘，也不通知。
+     */
+    let onWriteCommitted = null
+
     const PATHS = {
       global: '/api/mcp-pack/global',
       workspace: '/api/mcp-pack/workspace',
@@ -55,7 +61,10 @@
         const body = { commands: commands }
         if (sessionId) body.sessionId = sessionId
         if (dryRun === true) body.dryRun = true
-        return post(PATHS.apply, body)
+        return post(PATHS.apply, body).then((value) => {
+          if (dryRun !== true) onWriteCommitted?.()
+          return value
+        })
       },
       diag: () => post(PATHS.diag, {}),
       // save / patch / remove / restart：body 原样透传给官方服务器路由，由 op 分派。

@@ -1,11 +1,12 @@
     // ---------- Space Pack 外壳 ----------
     //
     // 四份业务面各自是一个 IIFE，返回 panel.js 末尾那个 `{ __internals, inject, apply }`。
-    // 外壳做三件事：合并 inject、按序调用四个 apply、统一注册设置页分区（ADR-0023）。
+    // 外壳做四件事：合并 inject、按序调用四个 apply、统一注册设置页分区与入口图标、
+    // 注册 chip 与弹层（ADR-0023）。
     //
     // 设置页的四个域现在是一个 section 里的四个 tab：各域把自己的 SettingsSection 通过
     // `settingsView()` 交出来，外壳负责 tab 行、选中态与「启用优先」的排序。
-    // chip 与弹层仍由各域自己注册，合并它们属于下一步。
+    // chip 与弹层也由外壳统一注册（见下方 SpaceChip / SpaceChipOverlay）。
 
     const React = require('react')
     const h = React.createElement
@@ -121,7 +122,10 @@
         const next = domains[id] === false
         spacePost('/api/space-pack/apply', { domains: { [id]: next } })
           .then(() => spacePost('/api/space-pack/settings', {}))
-          .then((value) => rebuild(value))
+          .then((value) => {
+            rebuild(value)
+            refreshChipNow()
+          })
           .catch(() => undefined)
           .then(() => setBusy(''))
       }
@@ -185,11 +189,50 @@
     const SPACE_EMOJI = { model: '🅼', skill: '🅢', mcp: '🅲', plugin: '🅿' }
     const SPACE_NAME = { model: '模型', skill: '技能', mcp: 'mcp', plugin: '插件' }
 
+    /** 回退态的短标签：读不到状态、或非默认覆盖全被「显示入口」隐藏时显示。 */
+    const SPACE_FALLBACK_LABEL = 'SP'
+    /** 全默认态的文本；前面配四宫格图标。 */
+    const SPACE_DEFAULT_LABEL = '默认'
+
+    /** 四宫格图标：与包图标 icon.svg 同一副路径，颜色随 currentColor。 */
+    function SpaceGlyph(size = 16) {
+      return h(
+        'svg',
+        {
+          viewBox: '0 0 24 24',
+          width: size,
+          height: size,
+          fill: 'none',
+          stroke: 'currentColor',
+          strokeWidth: 1.6,
+          strokeLinejoin: 'round',
+          'aria-hidden': 'true',
+          focusable: 'false',
+        },
+        h('rect', { key: 'tl', x: 3.5, y: 3.5, width: 7, height: 7, rx: 1.8 }),
+        h('rect', { key: 'tr', x: 13.5, y: 3.5, width: 7, height: 7, rx: 1.8 }),
+        h('rect', { key: 'bl', x: 3.5, y: 13.5, width: 7, height: 7, rx: 1.8 }),
+        h('rect', { key: 'br', x: 13.5, y: 13.5, width: 7, height: 7, rx: 1.8 }),
+      )
+    }
+
+    /** 设置页侧栏的入口图标：尺寸随 slot 传入，颜色随宿主导航文字。 */
+    function SpaceNavIcon(props) {
+      return SpaceGlyph(props && typeof props.size === 'number' ? props.size : 16)
+    }
+
     const SPACE_CSS =
-      '.space-pack-chip { height:28px; box-sizing:border-box; font-size:13px; border-radius:var(--dsw-radius-sm,8px); gap:4px; display:inline-flex; align-items:center; padding:0 8px; border:1px solid var(--dsw-alias-border-l1, rgba(127,127,127,0.35)); background:transparent; color:var(--dsw-alias-label-secondary, GrayText); cursor:pointer }' +
-      '.space-pack-chip[data-bound="true"] { border-color:transparent; background:var(--dsw-alias-state-business-tertiary); color:var(--dsw-alias-state-business-primary); font-weight:500 }' +
+      '.space-pack-chip { height:28px; box-sizing:border-box; font-size:13px; line-height:20px; border-radius:var(--dsw-radius-sm,8px); gap:4px; display:inline-flex; align-items:center; padding:0 8px; border:none; background:transparent; color:var(--dsw-alias-label-secondary, GrayText); cursor:pointer }' +
+      '.space-pack-chip[data-bound="true"] { background:var(--dsw-alias-state-business-tertiary); color:var(--dsw-alias-state-business-primary); font-weight:500 }' +
       '.space-pack-chip:hover { background:var(--dsw-alias-interactive-bg-hover) }' +
-      '@container (max-width: 640px) { .space-pack-chip-text { display:none } }'
+      '.space-pack-chip[data-bound="true"]:hover { background:color-mix(in srgb, var(--dsw-alias-state-business-tertiary), var(--dsw-alias-state-business-primary) 6%) }' +
+      '.space-pack-chip:focus-visible { outline:var(--dsw-focus-ring-width, 2px) solid var(--dsw-alias-state-business-primary); outline-offset:2px }' +
+      '.space-pack-chip-icon { display:inline-flex; flex:0 0 auto; align-items:center }' +
+      '.space-pack-chip-icon svg { display:block; width:16px; height:16px }' +
+      // 宽屏只有全默认态带四宫格；强调态延续 emoji 分段。窄容器整枚折叠成四宫格，
+      // 强调态靠浅底蓝字区分；回退态 SP 不折叠，照常显示文本。
+      '.space-pack-chip[data-bound="true"] .space-pack-chip-icon { display:none }' +
+      '@container (max-width: 640px) { .space-pack-chip[data-tone="default"] .space-pack-chip-text { display:none } .space-pack-chip[data-bound="true"] .space-pack-chip-icon { display:inline-flex } .space-pack-chip[data-bound="true"] .space-pack-chip-text { display:none } }'
 
     /** chip 的展开状态：chip 与弹层是两个挂载点，靠一个可订阅的值同步。 */
     let spaceChipOpen = false
@@ -208,6 +251,49 @@
 
     /** chip 渲染时把会话 id 记下来：弹层挂在另一棵 DOM 上，拿不到 chip 的 props。 */
     let spaceSessionId = ''
+
+    /**
+     * 外壳持有的四域摘要快照：chip 与弹层的 tab 行都读它。
+     *
+     * 读取时机：会话变化（SpaceChip 的 sessionId effect），以及四域面板写盘成功、
+     * 设置页切换域开关后经 `__spacePack.refreshChip()` 触发。`null` 表示还没读到
+     * 或首次读取失败；刷新失败保留上一次已知快照，不把已显示的状态抹成 SP。
+     */
+    let spaceDomains = null
+    const spaceDomainsListeners = new Set()
+    let spaceDomainsSeq = 0
+    function subscribeSpaceDomains(listener) {
+      spaceDomainsListeners.add(listener)
+      return () => spaceDomainsListeners.delete(listener)
+    }
+    function readSpaceDomains() {
+      return spaceDomains
+    }
+    function setSpaceDomains(next) {
+      spaceDomains = next
+      for (const listener of spaceDomainsListeners) listener()
+      // 四域全关时弹层不能独自留在屏幕上：入口没了就没有开关能关它。
+      if (spaceChipOpen && spaceChipOf(spaceDomains, spaceChipMuted).tone === 'hidden') setSpaceChip(false)
+    }
+    /** 拉一次四域摘要；旧请求晚到不覆盖新快照。成功后 resolve 域列表，失败 resolve 上一次快照。 */
+    function refreshSpaceDomains() {
+      const sessionId = spaceSessionId
+      if (sessionId === '') {
+        spaceDomainsSeq += 1
+        setSpaceDomains(null)
+        return Promise.resolve(null)
+      }
+      const seq = ++spaceDomainsSeq
+      return spacePost('/api/space-pack/state', { sessionId }).then(
+        (value) => {
+          if (seq !== spaceDomainsSeq) return spaceDomains
+          const list = Array.isArray(value?.domains) ? value.domains : []
+          setSpaceDomains(list)
+          return list
+        },
+        () => spaceDomains,
+      )
+    }
 
     /** 有「在输入框右侧显示入口」开关的域。model 没有这个开关，只受域开关控制。 */
     const CHIP_SWITCH_DOMAINS = ['skill', 'mcp', 'plugin']
@@ -242,22 +328,34 @@
       for (const listener of spaceChipMutedListeners) listener()
     }
 
-    /** 拼 chip 文本：关闭的域省略，default 的域省略，全省略时退化回产品名。 */
     /**
-     * chip 文本：标记 + 该域**此刻生效的 pack 名**，不是固定文案。
+     * chip 的显示态与文案。
      *
-     * 例：`🅢 标准 | 🅿 前端`。default pack 的域整段省略、被关掉的域整段省略；
-     * 全部省略时显示产品名——用户看到「Space Pack」就知道四个域都在默认上。
+     * - hidden：四域全关（状态已读到），或三域入口开关全关——不渲染入口。
+     * - default：启用的域全在 default pack → 四宫格图标 + 「默认」，中性灰。
+     * - configured：至少一个启用的域有非 default pack，且它的段没被 showChip 隐藏 →
+     *   `🅢 标准 | 🅿 前端`，浅底蓝字；宽屏不带前导图标。
+     * - fallback：加载中、读失败、或非默认覆盖全被入口开关隐藏 → 中性灰 `SP`，
+     *   不带图标。不能拿它当「默认」，否则会谎报。
+     *
+     * 关闭的域不参与「是否全默认」：它此刻没有生效的 pack。分隔符 `|` 只连接实际显示的项。
      */
-    function spaceLabelOf(domains, muted) {
+    function spaceChipOf(domains, muted) {
+      if (CHIP_SWITCH_DOMAINS.every((id) => muted.has(id))) return { tone: 'hidden', text: '' }
+      const list = Array.isArray(domains) ? domains.filter((domain) => domain !== null && typeof domain === 'object') : []
+      const enabled = list.filter((domain) => domain.enabled === true)
+      if (list.length > 0 && enabled.length === 0) return { tone: 'hidden', text: '' }
       const parts = []
-      for (const domain of domains) {
-        if (!domain.enabled) continue
+      let hasOverride = false
+      for (const domain of enabled) {
         if (domain.packId === 'default') continue
+        hasOverride = true
         if (muted.has(domain.id)) continue
         parts.push((SPACE_EMOJI[domain.id] || '') + ' ' + domain.packName)
       }
-      return parts.length === 0 ? SPACE_TITLE : parts.join(' | ')
+      if (parts.length > 0) return { tone: 'configured', text: parts.join(' | ') }
+      if (list.length > 0 && !hasOverride) return { tone: 'default', text: SPACE_DEFAULT_LABEL }
+      return { tone: 'fallback', text: SPACE_FALLBACK_LABEL }
     }
 
     const SPACE_OVERLAY = {
@@ -293,42 +391,31 @@
       const muted = useSyncExternalStore(subscribeSpaceChipMuted, readSpaceChipMuted, readSpaceChipMuted)
       const sessionId = props && typeof props.sessionId === 'string' ? props.sessionId : ''
       const open = useSyncExternalStore(subscribeSpaceChip, readSpaceChip, readSpaceChip)
-      const [domains, setDomains] = useState(null)
+      const domains = useSyncExternalStore(subscribeSpaceDomains, readSpaceDomains, readSpaceDomains)
 
       useEffect(() => {
         spaceSessionId = sessionId
-        if (sessionId === '') {
-          setDomains([])
-          return undefined
-        }
-        let alive = true
-        spacePost('/api/space-pack/state', { sessionId }).then(
-          (value) => {
-            if (alive) setDomains(Array.isArray(value?.domains) ? value.domains : [])
-          },
-          () => {
-            if (alive) setDomains([])
-          },
-        )
-        return () => {
-          alive = false
-        }
+        void refreshSpaceDomains()
       }, [sessionId])
 
-      const label = domains === null ? SPACE_TITLE : spaceLabelOf(domains, muted)
-      const bound = label !== SPACE_TITLE
-      if (CHIP_SWITCH_DOMAINS.every((id) => muted.has(id))) return null
+      const chip = spaceChipOf(domains, muted)
+      if (chip.tone === 'hidden') return null
+      const configured = chip.tone === 'configured'
       return h(
         'button',
         {
           type: 'button',
           className: 'space-pack-chip',
-          'data-bound': bound ? 'true' : 'false',
-          title: 'Space Pack：' + label,
+          'data-tone': chip.tone,
+          'data-bound': configured ? 'true' : 'false',
+          title: 'Space Pack：' + chip.text,
           onClick: () => setSpaceChip(!open),
         },
         h('style', { key: 'css' }, SPACE_CSS),
-        h('span', { key: 'text', className: 'space-pack-chip-text' }, label),
+        ...(chip.tone === 'fallback'
+          ? []
+          : [h('span', { key: 'icon', className: 'space-pack-chip-icon', 'aria-hidden': 'true' }, SpaceGlyph())]),
+        h('span', { key: 'text', className: 'space-pack-chip-text' }, chip.text),
       )
     }
 
@@ -342,7 +429,8 @@
     function SpaceChipOverlay() {
       const muted = useSyncExternalStore(subscribeSpaceChipMuted, readSpaceChipMuted, readSpaceChipMuted)
       const open = useSyncExternalStore(subscribeSpaceChip, readSpaceChip, readSpaceChip)
-      const [domains, setDomains] = useState([])
+      const storedDomains = useSyncExternalStore(subscribeSpaceDomains, readSpaceDomains, readSpaceDomains)
+      const domains = Array.isArray(storedDomains) ? storedDomains : []
       const [active, setActive] = useState(null)
 
       /**
@@ -358,23 +446,16 @@
       useEffect(() => {
         if (!open || spaceSessionId === '') return undefined
         let alive = true
-        spacePost('/api/space-pack/state', { sessionId: spaceSessionId }).then(
-          (value) => {
-            if (!alive) return
-            const list = Array.isArray(value?.domains) ? value.domains : []
-            setDomains(list)
-            setActive(initialTabOf(list))
-          },
-          () => {
-            if (alive) setDomains([])
-          },
-        )
+        refreshSpaceDomains().then((list) => {
+          if (!alive || list === null) return
+          setActive(initialTabOf(list))
+        })
         return () => {
           alive = false
         }
       }, [open])
 
-      if (!open || CHIP_SWITCH_DOMAINS.every((id) => muted.has(id))) return null
+      if (!open || spaceChipOf(domains, muted).tone === 'hidden') return null
       const panels = __DOMAINS.filter(([, panel]) => typeof panel.chipModal === 'function')
       if (panels.length === 0) return null
       const current = panels.find(([id]) => id === active) ?? panels[0]
@@ -468,6 +549,12 @@
       return muted
     }
 
+    /** 重读入口开关与四域摘要：四域写盘成功或设置页切换域开关后调用。 */
+    function refreshChipNow() {
+      void refreshSpaceDomains()
+      void readChipMuted().then(setSpaceChipMuted, () => setSpaceChipMuted(new Set()))
+    }
+
     /** 四域 inject 的并集。宿主按它决定何时调用 apply。 */
     const __INJECT = [...new Set(__DOMAINS.flatMap(([, panel]) => (Array.isArray(panel?.inject) ? panel.inject : [])))]
 
@@ -479,9 +566,9 @@
         skill: __D_skill.__internals,
         mcp: __D_mcp.__internals,
         plugin: __D_plugin.__internals,
-        // 外壳自己的：chip 文案的逐域裁剪与「哪些域的入口被关了」的读取。
-        // 见 test/shell.test.js——这两段在闭包里，不给出口就只能靠人眼看 chip。
-        shell: { spaceLabelOf, CHIP_SWITCH_DOMAINS, readChipMuted },
+        // 外壳自己的：chip 的显示态、渲染结果与「哪些域的入口被关了」的读取。
+        // 见 test/shell.test.js——这几段在闭包里，不给出口就只能靠人眼看 chip。
+        shell: { spaceChipOf, SpaceChip, CHIP_SWITCH_DOMAINS, readChipMuted },
       },
       apply(ctx) {
         for (const [id, panel] of __DOMAINS) {
@@ -512,13 +599,10 @@
           }
         }
 
-        // 三域设置页改「显示入口」后要立刻反映到 chip 上。四域拿到的是同一个 `ctx`，
-        // 那是外壳与它们之间唯一现成的通道——各域是独立 IIFE，共享层传不过去。
-        ctx.__spacePack = {
-          refreshChip() {
-            void readChipMuted().then(setSpaceChipMuted, () => setSpaceChipMuted(new Set()))
-          },
-        }
+        // 四域拿到的是同一个 `ctx`，那是外壳与它们之间唯一现成的通道——各域是独立 IIFE，
+        // 共享层传不过去。四域面板写盘成功（protocol 的 onWriteCommitted 钩子）与
+        // 设置页切换域开关后都调它：重读入口开关与四域摘要，chip 不用刷新页面即可更新。
+        ctx.__spacePack = { refreshChip: refreshChipNow }
         // 装配时也读一次：插件重载后 chip 该显示哪几段，取决于盘上那三个开关。
         void readChipMuted().then(setSpaceChipMuted, () => undefined)
 
@@ -530,6 +614,19 @@
         } catch (error) {
           try {
             console.error('[space-pack] 设置页分区注册失败：', error)
+          } catch {
+            // 同上。
+          }
+        }
+
+        // 设置页侧栏标签的四宫格图标：`settings.section.icon` 按同名 id 匹配（见上游 SettingsRoot）。
+        try {
+          ctx.slots.inject('settings.section.icon', () =>
+            ctx.slots.register({ name: 'settings.section.icon', id: SPACE_SECTION_ID, order: 60 }, SpaceNavIcon),
+          )
+        } catch (error) {
+          try {
+            console.error('[space-pack] 设置页图标注册失败：', error)
           } catch {
             // 同上。
           }
