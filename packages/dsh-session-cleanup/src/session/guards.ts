@@ -2,8 +2,7 @@ import { readFileSync } from 'node:fs'
 
 /**
  * `~/.dsh-tui/session-mounts.json` 的一个 owner：某个 dst 进程挂着哪些会话。
- * 这份文件不是 dst 的公开契约，形状一旦变化守卫会静默失效——
- * 见 docs/dsh-api-watch.md 的 `tui-session-mounts-occupancy`。
+ * 这份文件不是 dst 的公开契约，形状一旦变化守卫会静默失效。
  */
 export interface OwnerEntry {
   readonly pid: number

@@ -672,7 +672,7 @@ export async function handleApply(
       try {
         target = await resolveSession(ctx, sessionId)
       } catch {
-        // 会话解析失败不影响写入：绑定命令带自己的 cwd。
+        // 会话解析失败不影响写入：bind 操作带自己的 cwd。
       }
     }
 

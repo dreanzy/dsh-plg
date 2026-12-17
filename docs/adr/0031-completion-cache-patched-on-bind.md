@@ -2,6 +2,8 @@
 
 生效版本 0.2.1（2026-12-11）。`/sp` 的补全树在 0.2.0 里只靠「5 秒 TTL 惰性重读」：绑定 pack 之后立刻再敲 `/sp`，候选还显示旧 pack，要等过期才变。本 ADR 换掉缓存的更新时间模型。
 
+> **已被取代**：`/sp` 与补全树缓存已在 2026-12-17 移除，见 [ADR-0046](./0046-remove-space-pack-sp-command-and-tui.md)。
+
 ## 背景
 
 DST 的 `children(path)` 在草稿以 `/` 开头时**每次渲染**都调，前端不做缓存（另见 [docs/dsh-api-watch.md](../dsh-api-watch.md) 的 `tui-command-trees` 条目）。由此两条硬约束：

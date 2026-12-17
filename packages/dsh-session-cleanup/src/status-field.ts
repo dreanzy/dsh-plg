@@ -5,7 +5,7 @@
  * 都没有时整格消失，不打扰。扫描期间临时顶成 `扫描 42%`。
  *
  * 取服务要试两条路：`ctx.get('tuiStatus')` 在依赖刚就绪时可能只给一个壳，属性访问
- * `ctx.tuiStatus` 才是服务本体（见 docs/dsh-api-watch.md）。
+ * `ctx.tuiStatus` 才是服务本体。
  */
 
 import type { ReminderStatus } from './remind.js'

@@ -1,5 +1,7 @@
 # 废弃 dsh-tui 专属插件（DSH 0.3.0-rc.3 收尾）
 
+> 状态：第 2 条中继续观察 dsh-tui、保留其观察条目的部分已被 [ADR-0045](./0045-stop-observing-dsh-tui.md) 修订（2026-12-17）。
+
 跟随 DSH 0.3.0-rc.3 收尾时，废弃两个只服务 dsh-tui 的 private 包：`@dreanzy/dsh-tui-opencode-usage`（底栏用量）与 `@dreanzy/dsh-tui-web-gate`（`/open-web`）。两者未发布 npm、不在任何 profile 装配里，保留它们只增加对第三方私有服务的适配维护面；按工作区裁剪可见性的 Space Pack 与清理会话的 `dsh-session-cleanup` 继续保留，并继续对 dsh-tui 可选服务做探测。删除范围沿用 [ADR-0040](./0040-upgrade-dsh-0.3.0-rc.2.md) 删除 `dsh-lsp-lens` 的先例：包目录、术语表链接与专属观察条目一并清理，历史 ADR 不改写。
 
 ## 决定

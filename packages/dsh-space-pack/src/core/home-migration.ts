@@ -19,7 +19,7 @@ import { SPACE_PACK_OWNER, spacePackPathIn, type SpacePackCategory } from './pat
  * 旧目录（0.2.2 线）到 `dshPath` 分类目录的映射。
  *
  * 只迁本包已知文件：`packs/` 下的策略配置、派生缓存与诊断快照，以及混在宿主
- * `logs/` 里的两份插件日志。宿主的日志、profiles 与临时文件不在范围。
+ * `logs/` 里的插件日志。宿主的日志、profiles 与临时文件不在范围。
  */
 interface LegacyEntry {
   readonly old: readonly string[]
@@ -44,7 +44,6 @@ const ENTRIES: readonly LegacyEntry[] = [
   { old: ['packs', 'plugin', 'workspaces.json'], category: 'config', target: ['plugin', 'workspaces.json'] },
   { old: ['packs', 'plugin', 'catalog.json'], category: 'cache', target: ['plugin', 'catalog.json'] },
   { old: ['packs', 'space', 'settings.json'], category: 'config', target: ['space', 'settings.json'] },
-  { old: ['logs', 'bind-command.log'], category: 'state', target: ['logs', 'bind-command.log'] },
   { old: ['logs', 'skill-pack-diagnose.log'], category: 'state', target: ['logs', 'skill-pack-diagnose.log'] },
 ]
 

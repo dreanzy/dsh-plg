@@ -55,7 +55,7 @@ Space Pack 内被管理对象各自的边界：模型、技能、MCP、插件。
 _Avoid_: 模块、子系统、分区、pack（会把域与域内的表混成同一个东西）
 
 **域开关（Domain switch）**:
-按域关掉它对这个进程的**生效面**：提示词段、工具与拦截，以及绑定命令对该域的执行。命令本身常驻（一条 `/sp` 服务四个域），关掉的域只是拒绝绑定并提示去设置页开启。关闭不等于卸载——名册与配置留在原处，重开即恢复；HTTP 路由属于**配置面**，不随开关撤销，因此关闭的域仍在设置页可读可改，只是不生效。
+按域关掉它对这个进程的**生效面**：提示词段、工具与拦截。关闭不等于卸载——名册与配置留在原处，重开即恢复；HTTP 路由属于**配置面**，不随开关撤销，因此关闭的域仍在设置页可读可改，只是不生效。
 _Avoid_: 禁用插件、卸载、隐藏
 
 **Pack（分包）**:
@@ -65,14 +65,6 @@ _Avoid_: 方案、scheme、配置集、预设
 **Default pack**:
 id 固定为 `default` 的 pack，不可删除、不可改名，但内容可编辑。工作区未绑定、或绑定的 pack 已不存在时用它，它承接了原来的全局层。
 _Avoid_: 全局层、默认配置、兜底方案
-
-**绑定命令（Bind command）**:
-把某个域的工作区绑定改到指定 pack 的命令。四个域共用一条 `/sp`，域名做第一个参数（`/sp mcp code`），无参时打印四域现状；`default` 解绑。它只改绑定，不改 pack 内容（[ADR-0025](./docs/adr/0025-single-sp-command.md)）。
-_Avoid_: pack 命令、切换命令、enable
-
-**补全树（Completion tree）**:
-第三方终端界面（dsh-tui）提供的子命令候选服务，命令可以给自己挂一棵两层树（域 → pack 名）。它是可选增强：探不到就没有候选，命令照常可用。属于脆弱依赖，登记在 [docs/dsh-api-watch.md](./docs/dsh-api-watch.md)。候选来自本地缓存：绑定命令在写后回读时补丁、切会话时按 `tui/session-switched` 校准，5 秒 TTL 只兜外部改动（[ADR-0031](./docs/adr/0031-completion-cache-patched-on-bind.md)）。
-_Avoid_: 补全、自动完成、建议列表
 
 **层（Layer）**:
 决定取值的一级来源。本仓库只有两级：工作区绑定的 pack 与 default pack，后者在最底。
@@ -131,7 +123,7 @@ _Avoid_: 工具函数、辅助函数、helper
 _Avoid_: 生命周期管理、编排层、钩子框架
 
 **快照记账（Snapshot bookkeeping）**:
-域快照的缓存记账，住 `src/core/` 的 `snapshot-cache.ts`：entry 表、cwd → 键反查、在飞单飞、世代号、三种失效（全量 / 按 cwd / 按 cwd + scope）。求值本身由各域以 `compute` 交进来；MCP 域改为直接用官方 `mcp-manager` 后不再使用这份快照记账，现由技能域使用。世代号那条不变式——「失效之后不许回填旧值」——补全缓存原先也漏了，修在 `bindCommand.ts`（[ADR-0036](./docs/adr/0036-snapshot-cache-into-core.md)）。
+域快照的缓存记账，住 `src/core/` 的 `snapshot-cache.ts`：entry 表、cwd → 键反查、在飞单飞、世代号、三种失效（全量 / 按 cwd / 按 cwd + scope）。求值本身由各域以 `compute` 交进来；MCP 域改为直接用官方 `mcp-manager` 后不再使用这份快照记账，现由技能域使用。
 _Avoid_: 缓存层、通用缓存、快照合并
 
 **源码安装**:

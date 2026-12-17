@@ -43,21 +43,6 @@ export {
 } from './routes.js'
 
 export {
-  registerSpaceCommand,
-  registerCommandTrees,
-  summarizeNames,
-  type BindChoice,
-  type BindCommandResult,
-  type BindDomain,
-  type BindDomainId,
-  type BindOutcome,
-  type BindView,
-  type CommandTreesHandle,
-  type CommandTreesSlot,
-  type SpaceCommandSpec,
-} from './bindCommand.js'
-
-export {
   storePaths,
   readText,
   transact,

@@ -1,6 +1,5 @@
-import { readFetchFace, registerRoutes, type BindDomain } from '../../core/index.js'
+import { readFetchFace, registerRoutes } from '../../core/index.js'
 import type { DomainOptions } from '../../domain.js'
-import { bindDomain } from './command.js'
 import { effective } from './effective.js'
 import { installHooks, type ResolvedServer } from './hooks.js'
 import { readOfficial, recentMcpTimings } from './official.js'
@@ -37,7 +36,7 @@ interface PluginContext {
 export function apply(
   ctx: unknown,
   options: DomainOptions = {},
-): { reapply: () => Promise<void>; dispose: () => void; bind: BindDomain } {
+): { reapply: () => Promise<void>; dispose: () => void } {
   const context = ctx as PluginContext
   const isEnabled = options.enabled ?? (() => true)
 
@@ -107,7 +106,6 @@ export function apply(
     }
   }
 
-  const bind = bindDomain(context, afterWrite)
   context.inject(['agents'], () => {
     void hooks.bootstrap().catch((error) => {
       context.logger.warn(`${name}: 补落地失败：${String(error)}`)
@@ -166,6 +164,5 @@ export function apply(
     dispose: () => {
       hooks.dispose()
     },
-    bind,
   }
 }

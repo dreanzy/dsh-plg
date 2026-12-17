@@ -4,7 +4,7 @@
 
 合并（[ADR-0023](./adr/0023-merge-four-packs-into-space-pack.md)）后，下面 `位置` / `判据` 里的路径已改指 `packages/dsh-space-pack/` 下的域目录；行号是合并前的，搬移后可能偏移。
 
-三个 scope：`@deepseek-ai/*`（插件契约主体）、`@deepseek-harness-tui/dsh-tui`（第三方 TUI 宿主，自己的版本线与仓库）、外部端点（无兼容承诺）。scope 决定去哪取新版，判据里必须写明。
+两个 scope：`@deepseek-ai/*`（插件契约主体）与外部端点（无兼容承诺）。scope 决定去哪取新版，判据里必须写明。dsh-tui 相关依赖不再观察（见 [ADR-0045](./adr/0045-stop-observing-dsh-tui.md)）。
 
 三类条目：
 
@@ -222,50 +222,6 @@
 - 备注（2026-12-12）：此前只有 mcp 用 `inject` 形态，skill / model / plugin 在 `apply` 期直接调 `bootstrap()`。那一步实际上空跑（`get` 拿到 `undefined`），而三处注释都写着「重载后补一次施加」——承诺没有兑现，也没有第二次机会。现已统一成 mcp 的形态；三域原先静默的降级分支（服务在册却没有 `list()`、枚举抛错）也各补了一条 warn。
 
 
-### tui-command-trees
-
-- 包：`@deepseek-harness-tui/dsh-tui`
-- 依赖面：`ctx.get('tuiCommandTrees')` 上的 `register({ root, children })`，返回 disposer；`children(canonicalPath)` 返回 `{ name, description }` 节点数组。
-  1. `root` 必须与命令注册名逐字相同，且匹配 `^[a-z][a-z0-9_-]*$`；重复注册抛错。
-  2. `children` 是**同步**调用，读盘来不及——候选只能来自本地缓存，缓存空了补全就消失（不影响执行）。
-  2.2 **`children` 每个渲染帧都会被调**（`PromptInput.js` 里草稿以 `/` 开头时在组件体内重算候选，`command-completions.js:199` → `childrenFor`，无前端缓存；2026-12-11 源码取证）。所以 `children` 里**不准读盘、不准写日志**——同步 `appendFileSync` 一次都不行，它按帧节奏跑。缓存怎么更新见 [ADR-0031](./adr/0031-completion-cache-patched-on-bind.md)。
-  2.1 子项候选还要过 `isArgumentCompletionToken`（`commands.js`）：只接受 `[a-z0-9_.:@/-]`，其余字符的候选被它**静默丢掉**。所以本地把非法字符换成 `_` 再给候选，命令解析按别名兜底（`completionName` / `matchChoice`）。
-  3. 注册走 `requirePluginCaller` + `activationFiber`，但校验的是 service 自己的 ctx，第三方插件在激活期调用能通过。2026-12-06 在真实 profile 实测：拿到 service、register、两层 `children`、`dispose` 后返回空，全部正常。
-  3.1 **取服务要试两条路，不能只信 `ctx.get`**。2026-12-08 在 dsh-tui 0.20.2 实测（插件加载顺序排在 dsh-tui bundle 之后）：`apply` 期 `ctx.get('tuiCommandTrees')` 返回 `undefined`；挂 `inject(['tuiCommandTrees'])` 之后，回调里 `ctx.get('tuiCommandTrees')` 返回的壳**没有 `register` 方法**，而同一回调拿到的 ctx 上 `ctx.tuiCommandTrees` 属性访问是真服务，`register` 成功、Tab 出候选。所以 `packages/dsh-session-cleanup/src/tree.ts` 先当场试一次，取不到就挂 inject 兜底，每条来源都试「属性访问」与 `get()` 两种形态，结果写进 `/session-cleanup status` 输出末行。
-- 位置：`packages/dsh-space-pack/src/core/bindCommand.ts`（`registerCommandTrees`）、`packages/dsh-session-cleanup/src/tree.ts`（带 inject 兜底与双路取值）
-- 起始版本：0.20.2
-- 为什么：DSH 官方的命令注册表只有 `name` / `description` / `input.hint`，没有参数枚举或子命令。`/sp <域> <pack>` 要能 Tab 出 pack 名，只能借 TUI 这个非官方服务；它一变，表现是补全消失而不是报错，最难发现。
-- 判据：从实际运行的 `dsh-tui` 引擎读 `lib/types/dsh-adapter/command-trees.d.ts` 的 `TuiCommandTreeProvider`（`root` / `children` / `descriptions`）与 `CommandCompletionNode`（`name` / `description` / `aliases` / `example`）字段集；在 `lib/bundle` 中按源码注释 `// src/dsh-adapter/command-trees.ts` 定位运行时（0.21.3 为 `lib/bundle/chunks/chunk-LSKCKH64.js`；引擎包不再有独立的 `lib/dsh-adapter/command-trees.js`），确认 `register` 仍校验 root 正则、`children` 仍同步返回数组；跑 `node --test test/core/bindCommand.test.js` 的「补全树」三条
-- 上游在哪查：npm `@deepseek-harness-tui/dsh-tui` 的 dist-tag，与 `api.github.com/repos/ccch1mneyyy/dsh-TUI/releases`；形状以装机文件为准
-- 退役：DSH 官方命令注册表提供参数枚举或子命令机制（ADR-0022 的「何时重新考虑」同一条），或 TUI 把 `tuiCommandTrees` 写成对外稳定契约
-
-### tui-session-switched
-
-- 包：`@deepseek-harness-tui/dsh-tui`
-- 依赖面：cordis 事件 `tui/session-switched`，载荷 `{ kind: 'new' | 'resume' | 'rewind' | 'fork', sessionId, previousSessionId? }`，声明在 `lib/types/dsh-adapter/extension-events.d.ts` 的 `declare module '@deepseek-ai/cordis'` 的 `Events` 里；它是「live session 已替换」的 fire-and-forget 通知，监听器抛错只被记录、不外传。`resume` 也在内，切回已 park 的会话同样触发。
-- 位置：`packages/dsh-space-pack/src/core/bindCommand.ts`（`sessionSwitched`：用 `agents.get(sessionId)` 的 `header.cwd` 校准补全树的工作区）
-- 起始版本：0.20.2
-- 为什么：`agents.list()` 是 registration order（`dsh-agent` 的 `store` 是 `Map`），`list()[0]` 是最早创建、还活着的会话，不是前台会话；`agents` 服务也没有 `active()` / `current()`。多工作区并行时靠下标猜工作区，会安静地显示别的工作区的「当前值」。这是唯一准确的「前台换了」信号。
-- 判据：从实际运行的 `dsh-tui` 引擎的 `lib/types/dsh-adapter/extension-events.d.ts` 确认 `Events` 里仍有 `'tui/session-switched'(event: TuiSessionSwitchedEvent): void | Promise<void>`，且 `TuiSessionSwitchedEvent` 仍含 `sessionId`；在 TUI 里切换一次工作区/会话，确认 `$DSH_HOME/state/space-pack/logs/bind-command.log` 里的 `trees refresh cwd=` 跟着变
-- 上游在哪查：npm `@deepseek-harness-tui/dsh-tui` 的 dist-tag，与 `api.github.com/repos/ccch1mneyyy/dsh-TUI/releases`；形状以装机文件为准
-- 退役：宿主提供「当前前台会话」的查询服务（`agents` 上可现取，而不是事件）——那时本条删除，改为每次检索现取
-- 备注（2026-12-11）：**未做运行期打点验证**。类型与 client 侧派发代码都在，但没在真实 TUI 里确认过一次切换会派发。不派发时退回「只靠 `/sp` 校准」：功能仍成立，只是切到新工作区后要先执行一次命令。同日的实测：删掉 `agent/created` 监听、只留本事件时，重启后第一次 `/sp` 的候选为空（`apply` 与 `inject(['agents'])` 回调跑的时候还没有会话，首个会话也不是一次「切换」）。所以 `agent/created` 仍留着，只做冷启动填充——见 `bindCommand.ts` 的 `agentCreated`。
-
-### tui-status-setfield-budget
-
-- 包：`@deepseek-harness-tui/dsh-tui`
-- 依赖面：三样东西。
-  1. **方法签名**（`status.d.ts:213`）：`setField(key: string, text: string | number | boolean | undefined, options?: TuiStatusFieldOptions, identity?: Context): () => void`。`text` 传 `undefined` 或空文本是清除，`identity` 省略记 `undeclared`，返回值是按 token 判定的 disposer（本插件不用它，清除走 effect 清理）。参数增删是 `TypeError`。
-  2. **`TuiStatusFieldOptions` 的字段名**：本插件传 `slot` / `tone` / `maxCells` / `detail`；宿主另有 `minColumns` / `onClick`。这个对象是可选参数，**字段改名或写错不会报错**，宿主按默认值渲染——静默失准。
-  3. **六个上限常量**（0.21.3 实际引擎 `lib/bundle/chunks/chunk-3XVJI2A4.js:1021-1030`，源码注释 `// src/dsh-adapter/status.ts`；旧布局的独立 `status.js` 已不在引擎包内）：`TEXT_CELLS 200` / `MAX_FIELDS 6` / `MAX_FIELDS_PER_OWNER 2` / `FIELD_CELLS_DEFAULT 16` / `FIELD_CELLS_MAX 32` / `FIELD_DETAIL_CELLS 160`。超字段数（6 或每插件 2）是**整次调用被拒**，只留一行 warn；`maxCells` 超 32 被 `Math.min` 夹到 32；文本与 `detail` 超限被截断。另外宿主在**相邻插件字段之间硬插 ` · `**（`FieldLine`，不可配置），所以本插件只用一个字段把整串拼好。
-- 位置：`packages/dsh-session-cleanup/src/status-field.ts`（运行时 inject + 双路取值）
-- 起始版本：0.20.2
-- 为什么：整个底栏只有这一个外部依赖，而它是最安静的一类——上限被拒只留一行 warn，签名一变整个 TUI 起不来
-- 判据：从实际运行的 `dsh-tui` 引擎读 `lib/types/dsh-adapter/status.d.ts` 的 `TuiStatusRuntime.setField` 签名与 `TuiStatusFieldOptions` 字段集；从 `lib/bundle` 中 `// src/dsh-adapter/status.ts` 代码块（0.21.3 为 `lib/bundle/chunks/chunk-3XVJI2A4.js:1021-1030`）确认 `TEXT_CELLS === 200`、`MAX_FIELDS === 6`、`MAX_FIELDS_PER_OWNER === 2`、`FIELD_CELLS_DEFAULT === 16`、`FIELD_CELLS_MAX === 32`、`FIELD_DETAIL_CELLS === 160`；复跑 `DSH_TUI_HOME=<dsh-tui> node --test test/admission.test.js`（未设 `DSH_TUI_HOME` 时整条 skip，看到 skip 不等于通过）
-- 上游在哪查：npm `@deepseek-harness-tui/dsh-tui` 的 dist-tag，与 `api.github.com/repos/ccch1mneyyy/dsh-TUI/releases`；两者都只作「有新版本」的信号，形状仍以装机文件为准
-- 退役：宿主提供"同一激活多段字段"或段内着色的公开面，本插件不再需要拆两段时删除
-- 备注（2026-12-08）：**取服务要试两条路**。只把 `tuiStatus` 写进 `export const inject` 再 `ctx.tuiStatus.setField(...)` 的做法依赖「插件与 TUI 服务在同一棵树且依赖已声明」；用运行时 `ctx.inject(['tuiStatus'], cb)` 的场景下，`ctx.get('tuiStatus')` 可能只给一个没有 `setField` 的壳，而 `cb` 参数上的 `ctx.tuiStatus` 属性访问才是本体。`packages/dsh-attachment-cleanup` 先试属性访问、再试 `get()`，两条都失败也不抛，把原因交给 `/session-cleanup status` 输出的末行。
-
 ### attachment-cleanup-client-overlay
 
 - 包：`@deepseek-ai/dsh-client-ui-layout`（提供 `slots`）+ 宿主 client boot（`window.__ModuleLoader__`）
@@ -302,39 +258,6 @@
 - 上游在哪查：npm `@deepseek-ai/dsh-client-connection` 的 dist-tag；形状以 `dsh-client-connection/lib/types` 为准
 - 退役：宿主导出路由注册的公开类型，本插件改为 import 类型约束
 
-### dsh-tui-peer-freeze
-
-- 包：`@deepseek-harness-tui/dsh-tui` → `@deepseek-ai/dsh-agent` 等 40+ 个
-- 依赖面：`peerDependencies` 把每个 `@deepseek-ai/*` **逐个列举成精确版本**（形如 `^0.1.0-rc.6 || … || 0.2.2-rc.5`），不是 semver 区间
-- 位置：`packages/dsh-session-cleanup/package.json`、`packages/dsh-space-pack/package.json`（两者都**没有**声明 `dsh-tui` 的 peer；engines 已随 0.3.0-rc.2 升级加 dsh 与 node）
-- 起始版本：0.20.2（dsh-tui）/ 0.2.2-rc.5（dsh）
-- 为什么：这条决定「dsh 能不能升」。dsh 一升到 0.2.3，dsh-tui 0.20.2 的 peer 全断，而本仓库保留的 TUI 兼容插件包没写这条约束——装机不报警，升级后才发现 TUI 起不来。它是升级可行性判据，比「dsh-tui 改了什么」更早
-- 判据：读装机 `dsh-tui/package.json` 的 `peerDependencies`，对当前 dsh 版本的每个 `@deepseek-ai/dsh-*` 判是否落在 `||` 列举里；不在就是升级会断
-- 退役：上游把 `peerDependencies` 改成 semver 区间（如 `^0.2.2`），不再逐版本列举
-- 备注（2026-12-15 复核）：本机 dsh-tui 已升到 0.21.3；其 `peerDependencies` 对 `@deepseek-ai/dsh-*` 的 39 条逐项列举均含 `0.3.0-rc.2`（cordis `^4.0.1` 覆盖 4.2.0，schemastery `^3.18.1` 覆盖 3.20.0），DSH 0.3.0-rc.2 的 peer 阻塞已解除。条目保留：仍逐版本列举（退役条件未达），且两个插件包未声明 dsh-tui peer。旧备注「0.21.2 最高只到 0.3.0-rc.1」已被 0.21.3 取代。
-- 备注（2026-12-17 复核）：本机未找到装机 dsh-tui 副本（全局 npm 根、profiles、pnpm 全局均无），降级用 npm 发布包 `@deepseek-harness-tui/dsh-tui@0.21.3` 静态核验：39 条 `@deepseek-ai/dsh-*` peer 最高 `0.3.0-rc.2`，无一条含 `0.3.0-rc.3`；cordis `^4.0.1` 覆盖 4.2.1、schemastery `^3.18.1` 覆盖 3.20.1。npm dist-tag latest=`0.21.3`、仓库最新 release `v0.21.3`。DSH 升到 rc.3 而 dsh-tui 仍为 0.21.3 时 peer 全断；旧备注「本机已升到 0.21.3」与本次实测冲突，按实测记录。`dsh-tui-opencode-usage`、`dsh-tui-web-gate`（未发布、private）已删除。
-
-### tui-session-mounts-occupancy
-
-- 包：`@deepseek-harness-tui/dsh-tui`（同一份私有文件 `~/.dsh-tui/session-mounts.json`，**另一个读取面**）
-- 依赖面：`owners: [{ pid, startedAt, sessionIds }]` 里的**其他** owner——取 pid ≠ 本进程、且 `process.kill(pid, 0)` 仍成功的那些记录，其 `sessionIds` 即「被占用的会话」
-- 位置：`packages/dsh-session-cleanup/src/session/guards.ts`
-- 起始版本：0.20.2
-- 为什么：删会话前必须知道「另一个 dst 终端是否正在写这份追加日志」。`deleteSessionCore` 只处理本进程的 live 会话，对别的进程按冷会话直接 `rm`，对方还拿着已删目录里的 fd 继续写。dst 没有公开的占用查询（`package.json` exports 里没有 `sessionMounts`，`readSessionOwners` 不可 import），只能手读这份私有 ledger
-- 判据：`session-mounts.json` 的顶层仍是 `{ version, owners: [...] }`，`owners[]` 仍带 `pid` 与 `sessionIds`；且 `pair two dst terminals` 时删除端能从文件里认出对方 pid 为活。形状变了的表现是「读不出 owner、全部判为空闲」——静默失效，不报错
-- 退役：dst 把占用查询作为公开 API 交出来（`channel` 上的 `occupancyOf`、或导出的 `readSessionOwners`）；那时改用 API 并删除本条
-- 备注：与 [`tui-session-mounts`](#tui-session-mounts) 是同一文件的两个用途，**不要合并**——那条关心本进程挂着谁（`pid === process.pid` 的记录），本条关心别的进程是否还占着（`pid !== process.pid` 且活着）；两块读取面先后公开时只删对应的一条
-
-### tui-session-summary-updated-at
-
-- 包：`@deepseek-harness-tui/dsh-tui`
-- 依赖面：`SessionSummary.updatedAt` = `Math.max(derived.modifiedAt 或 facts.modifiedAt, ~/.dsh-tui/last-used.json 的 MRU 记账, createdAt)`——空会话清理拿它当「多久没动过」的判据
-- 位置：`packages/dsh-session-cleanup/src/session/blank.ts`（`BLANK_MIN_AGE_MS` / `isBlankCandidate`）
-- 起始版本：0.20.2
-- 为什么：`hasPrompt === false` 的会话在 `/resume` 里被过滤掉，基本不会被 MRU 记账 touch，所以这条口径只会「多留」，是删空会话时唯一安全的现成时间。一旦 dst 把记账改成「每次枚举都写」，所有空会话的 `updatedAt` 都会变成当下，7 天阈值等于永不命中——表现是「一个都清不掉」，不报错
-- 判据（2026-12-15 在 0.21.3 复核）：实际引擎不再分发独立 `src/*.js`，在 `lib/bundle` 中按源码注释定位（0.21.3：`lib/bundle/chunks/extensions-5IXX4WWY.js:1215` 的 `summaryOf`；`lib/bundle/chunks/chunk-THORXHG4.js:63` 起的 `src/sessionHistory.ts`）。确认 `updatedAt` 仍是 `Math.max(derived.modifiedAt 或 facts.modifiedAt, lastUsed[id] ?? 0, createdAt ?? 0)`。`last-used.json` 在 0.21.3 **已不只由 `/resume` 写入**：`touchSession` 还在新会话绑定、后台挂起、改名等入口调用；但枚举读取 `summaryOf` 本身不写它。结论「只会多留」仍成立：多点写入只会让时间更新；只有将来枚举也写才会让空会话永不过期。
-- 退役：dst 公开「最后一次真人活动时间」（如 `lastPromptAt`）后改用该字段并删除本条
-
 ### projcache-per-record-layout
 
 - 包：`@deepseek-ai/dsh-session-projection-cache`
@@ -344,28 +267,6 @@
 - 为什么：孤儿投影没有官方的「列出/清理」入口，只能读这个目录判断哪一行没有会话了。删除优先走 `sessionProjectionCache.requireTable().delete(key)`，但 `requireTable` 是 **private**，取不到就退回删 per-record 文件；两条路都依赖包内布局。删错了也不会丢数据（缓存自愈），所以它是 `fragile` 而不是 `replica`
 - 判据：读装机 `dsh-session-projection-cache/lib/index.js` 的 `projectionCacheDomainSpec`，确认仍是 `tables: { sessions: domainTable(...) }` 且注释仍写 per-record；确认文件仍在 `<root>/session_projcache/sessions/` 下按会话分文件；并在跑起来的 ctx 上确认 `ctx.sessionProjectionCache` 仍有 `requireTable`
 - 退役：内核提供「列出并清理孤儿投影」的公开 API（或把 `requireTable` 变成公开面）后改用它并删除本条
-
-### dst-session-index-hasprompt
-
-- 包：`@deepseek-harness-tui/dsh-tui`
-- 依赖面：`<DSH_TUI_HOME>/session-index.json` 里每个会话的 `derived.hasPrompt`（schema v4），与 Host 的 `sessionPersistence.list()` 合起来才能算出「空会话候选数」
-- 位置：`packages/dsh-session-cleanup/src/session/host-sessions.ts`
-- 起始版本：0.20.2
-- 为什么：`hasPrompt`（这条会话有没有过真人消息）**没有** Host 服务。dst 自己解析日志后缓存在这个私有索引里，scene 侧的 `channel.cachedSessions()` 是唯一权威来源，而底栏与提醒路由拿不到 scene props。未命中索引的会话一律按 **有** prompt 处理——这条偏保守的判据只会让候选数偏小，不会误报空
-- 判据（2026-12-15 在 0.21.3 复核）：在 `lib/bundle` 中按源码注释定位（0.21.3：`lib/bundle/chunks/extensions-5IXX4WWY.js:932` 起 `SCHEMA_VERSION = 4`、`INDEX_FILE = session-index.json`，`readEntry` 仍读 `derived.hasPrompt`；同文件 `:1228` 的 `summaryOf` 仍是 `hasPrompt: derived?.hasPrompt ?? true`）。确认索引仍为 `{ version: 4, … }`、条目仍有 `derived.hasPrompt` 且回退值没有反转为 `?? false`。形状变了的表现是「底栏永远不报空会话」——静默偏小，不报错
-- 退役：Host 或 dst 给出「空会话候选」的直接投影（不需要插件读私有索引）后，改用它并删除本条
-- 类型：`probe`
-
-### tui-settings-section-write-op
-
-- 包：`@deepseek-harness-tui/dsh-tui`（`tuiSettingsSections`）+ `@deepseek-ai/dsh-settings`（`settings.mutate`）
-- 依赖面：`register({ ns, title, fields: [{ path, label, kind }] })` 声明式设置节；表单初值来自 Host `settings.describe()` 的 `value`，保存走 `settings.mutate(ns, [{ op:'set', path:[...], value }])`
-- 位置：`packages/dsh-session-cleanup/src/index.ts`（注册设置节）、`src/settings.ts`（Config 的四项）
-- 起始版本：0.20.2 / dsh 0.2.2-rc.5
-- 为什么：`TuiSettingsFieldWrite` 只有 `{kind:'set'|'clear'}`，**没有**自定义 get/set 钩子；`tuiSettings` 服务在 dst 进程内、第三方插件拿不到。所以设置只能声明成插件的 `Config`（schemastery + `.volatile()`）交给 Host，插件侧靠 `config.field.get()` 读活值。若上游改掉 volatile 的活引用语义（或只投影非 volatile 字段），表现是「设置页改了不生效」
-- 判据：`node --test` 的 `readConfig` 用例覆盖 `{get()}` 活引用；上线前在真机上改一次 `candidateDays` 并确认 `/session-cleanup status` 立刻反映新值（不重启）。变了的表现是改完仍是旧值
-- 退役：dst 或 Host 提供「插件自管的设置读写钩子」（Section 上出现自定义 read/write）后，改用钩子并删除本条
-- 类型：`probe`
 
 ### client-remote-models-catalog
 

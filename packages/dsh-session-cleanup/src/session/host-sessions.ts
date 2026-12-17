@@ -10,7 +10,7 @@
  * 未命中索引的会话一律按 **有** prompt 处理——这条偏保守的判据只会让候选数偏小，不会误删。
  * 也就是 `scene` 里那份列表才是权威，这里的数字只用于「该不该提醒」。
  *
- * 复刻了 dst 的私有索引形状，登记在 docs/dsh-api-watch.md 的 `dst-session-index-hasprompt`。
+ * 复刻了 dst 的私有索引形状，不作为上游观察项。
  */
 
 import { readFileSync } from 'node:fs'

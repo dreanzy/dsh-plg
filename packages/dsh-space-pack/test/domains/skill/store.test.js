@@ -414,7 +414,7 @@ test('renameGroup 撞上已有名字同样被拒', async () => {
   assert.match(state.warnings.join('\n'), /分组名已存在/)
 })
 
-test('previewCommands 的绑定命令按试算后的 pack 名册判定目标', async () => {  await freshHome()
+test('previewCommands 的 bind 操作按试算后的 pack 名册判定目标', async () => {  await freshHome()
   const cwd = 'D:/work/repo'
   // 同一批里先建 pack 再绑：真写与试算都必须认这一批里的新 pack。
   const state = await previewCommands(cwd, [

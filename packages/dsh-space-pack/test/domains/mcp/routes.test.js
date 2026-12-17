@@ -7,7 +7,6 @@ import { join } from 'node:path'
 process.env['DSH_HOME'] = await mkdtemp(join(tmpdir(), 'dmp-routes-'))
 const { handleGlobal, handleApply, handleServers, parseCommands } = await import('../../../lib/domains/mcp/routes.js')
 const { packsPath, groupsPath, workspacesPath } = await import('../../../lib/domains/mcp/store.js')
-const { bindDomain } = await import('../../../lib/domains/mcp/command.js')
 
 function fakeCtx({ userValue } = {}) {
   const state = {
@@ -176,9 +175,4 @@ test('/servers：save/patch/remove/restart 都走官方接口并触发 afterWrit
   const noManager = await handleServers({ get: () => undefined, logger: { warn() {}, info() {} }, label: 'x' }, { op: 'save', name: 'a', def: { transport: 'stdio', command: 'x' } }, hooks)
   assert.equal(noManager.ok, false)
   assert.equal(noManager.error.code, 'bad-request')
-})
-
-test('/sp mcp：官方 mcp-manager 不在时返回同一原因', async () => {
-  const domain = bindDomain({ get: () => undefined, inject() {}, effect() {}, logger: { warn() {} } }, async () => {})
-  await assert.rejects(() => domain.view('D:/proj'), /mcp-manager/)
 })

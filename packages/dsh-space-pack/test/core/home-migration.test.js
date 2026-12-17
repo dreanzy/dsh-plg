@@ -24,7 +24,6 @@ const MAP = [
   ['packs/plugin/workspaces.json', 'config/space-pack/plugin/workspaces.json'],
   ['packs/plugin/catalog.json', 'cache/space-pack/plugin/catalog.json'],
   ['packs/space/settings.json', 'config/space-pack/space/settings.json'],
-  ['logs/bind-command.log', 'state/space-pack/logs/bind-command.log'],
   ['logs/skill-pack-diagnose.log', 'state/space-pack/logs/skill-pack-diagnose.log'],
 ]
 
@@ -70,7 +69,7 @@ test('旧文件按分类复制到新路径，字节一致，旧文件与无关�
 test('完成标记使后续启动不再读旧目录；删掉新文件不会被旧副本复活', async (t) => {
   const home = await makeHome(t)
   await put(home, 'packs/model/packs.json', 'old\n')
-  await put(home, 'logs/bind-command.log', 'old log\n')
+  await put(home, 'logs/skill-pack-diagnose.log', 'old log\n')
   assert.equal(migrateLegacySpacePackHome(home).copied.length, 2)
 
   const migrated = join(home, 'config', 'space-pack', 'model', 'packs.json')

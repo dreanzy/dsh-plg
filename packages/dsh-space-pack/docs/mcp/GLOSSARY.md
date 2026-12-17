@@ -72,7 +72,7 @@ _Avoid_: 屏蔽、封条、隐藏、禁用、闸门
 _Avoid_: 清单、门控段、MCP 目录（那指官方 on-demand 每台服务器的目录段）
 
 **可用性（Availability）**:
-MCP 域是否可用只看官方 `mcp-manager` 是否挂载：不可用时面板提示需要官方 manager，`/sp mcp` 返回同一原因，本域不提供降级载体。官方 `settings` 不可用只让服务器定义变成只读。
+MCP 域是否可用只看官方 `mcp-manager` 是否挂载：不可用时面板提示需要官方 manager，本域不提供降级载体。官方 `settings` 不可用只让服务器定义变成只读。
 _Avoid_: 降级模式、fallback
 
 **可编辑（Editable）与可删除（Removable）**:

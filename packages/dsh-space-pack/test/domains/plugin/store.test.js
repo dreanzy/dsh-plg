@@ -410,7 +410,7 @@ test('previewCommands 里的非法命令只记 warning，不抛也不改视图',
   assert.equal(state.packs.packs['default'].name, '默认')
 })
 
-test('previewCommands 的绑定命令按试算后的 pack 名册判定目标', async () => {
+test('previewCommands 的 bind 操作按试算后的 pack 名册判定目标', async () => {
   await freshHome()
   const cwd = 'D:/work/repo'
   // 同一批里先建 pack 再绑：真写与试算都必须认这一批里的新 pack。

@@ -7,11 +7,10 @@
  */
 
 import { applyCommands, loadState, previewCommands, resolve, type PackState } from './policy.js'
-import { bindDomain } from './command.js'
 import { installHooks, type PluginContext } from './hooks.js'
 import { BUILTIN_PROMPT, resolvePrompt } from './prompt.js'
 import type { PromptOverrides, Route } from './pack.js'
-import { readFetchFace, registerRoutes, type BindDomain } from '../../core/index.js'
+import { readFetchFace, registerRoutes } from '../../core/index.js'
 import type { DomainOptions } from '../../domain.js'
 import { ROUTES, handleApply, handleRead, type Envelope, type RouteDeps } from './routes.js'
 
@@ -82,7 +81,7 @@ async function syncDefaultModel(context: ApplyContext): Promise<void> {
 export function apply(
   ctx: unknown,
   options: DomainOptions = {},
-): ReturnType<typeof installHooks> & { bind: BindDomain } {
+): ReturnType<typeof installHooks> {
   const context = ctx as ApplyContext
   const enabled = options.enabled ?? (() => true)
   const hooks = installHooks(context, { enabled })
@@ -121,9 +120,6 @@ export function apply(
       context.logger.warn(name + ': 切 pack 后重施加失败：' + String(error))
     }
   }
-
-  // 命令入口：一条 `/sp` 汇聚四域，这里只交出本域的读写面（写后链与面板同一套）。
-  const bind = bindDomain(context, afterWrite)
 
   context.inject(['connection'], () => {
     const face = readFetchFace(context)
@@ -170,5 +166,5 @@ export function apply(
   void syncDefaultModel(context)
 
   context.logger.info(name + ': applied')
-  return { ...hooks, bind }
+  return hooks
 }

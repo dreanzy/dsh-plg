@@ -32,5 +32,5 @@ DSH 0.3.0-rc.2 的 `dsh-mcp-client` 已内置 `toolLoading: on-demand`：每台�
 - 被工作区禁用的服务器仍由官方 manager 连接、启动进程；遮蔽只影响模型可见性与可调用性。要彻底不连，只能在官方设置里全局停用（影响所有工作区）。
 - 失去 `query` 词法过滤、按名查 schema、`mcp_unload` 卸载与启动零连接。
 - `mcp-resource-servers` 段名、排序与文本格式是复刻的宿主实现细节，登记在 `docs/dsh-api-watch.md`；宿主升级需复验。
-- 官方 `mcp-manager` 不存在（例如受限 headless profile）时 MCP 域不可用；`/sp mcp` 与面板给出原因。
+- 官方 `mcp-manager` 不存在（例如受限 headless profile）时 MCP 域不可用；面板给出原因。
 - 验收：`test/domains/mcp/` 覆盖策略、官方适配（读视图/写 Settings/错误映射）、遮蔽（restrict/guard/资源段/域关闭/冷启动 tools/change）、迁移脚本；隔离 e2e 覆盖通过面板路由保存官方服务器定义并生效。

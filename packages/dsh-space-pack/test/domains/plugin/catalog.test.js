@@ -706,10 +706,10 @@ test('npm 全局安装：官方包从进程入口反推，不依赖 app.asar', a
   }
 })
 
-test('TUI 形态：入口不叫 dsh 时也能从 node_modules 根推出官方包', async () => {
-  // `/open-web` 是 dsh-tui 起的 Web 服务，进程入口是 @deepseek-harness-tui/dsh-tui。
-  // 只匹配 @deepseek-ai/dsh 的写法在这里永远推不出来，面板于是每次都说「没识别到官方插件」。
-  const home = await freshHome('tui-official')
+test('入口不叫 dsh 时也能从 node_modules 根推出官方包', async () => {
+  // 入口路径不是 @deepseek-ai/dsh（例如由别的启动器拉起）时，只匹配 dsh 入口名
+  // 的写法推不出来，面板就会说「没识别到官方插件」。
+  const home = await freshHome('alt-entry-official')
   const profile = join(home, 'profile')
   await makeProfile(profile, {})
   process.env['DSH_PROFILE_DIR'] = profile
@@ -721,13 +721,13 @@ test('TUI 形态：入口不叫 dsh 时也能从 node_modules 根推出官方包
     files: { 'lib/index.js': tool('official_tool') },
   })
 
-  const tuiEntry = join(home, 'npm', 'node_modules', '@deepseek-harness-tui', 'dsh-tui', 'bin', 'dsh-tui.js')
+  const altEntry = join(home, 'npm', 'node_modules', 'some-launcher', 'bin', 'run.js')
   const saved = process.argv
-  process.argv = [process.execPath, tuiEntry]
+  process.argv = [process.execPath, altEntry]
   try {
     const catalog = await defaultCatalogFeed.load({ force: true })
     const found = catalog.plugins.find((plugin) => plugin.pkg === '@deepseek-ai/demo-official')
-    assert.notEqual(found, undefined, 'TUI 入口也要能推出官方包目录')
+    assert.notEqual(found, undefined, '非 dsh 的入口也要能推出官方包目录')
     assert.deepEqual(found.tools, ['official_tool'])
   } finally {
     process.argv = saved
@@ -735,7 +735,7 @@ test('TUI 形态：入口不叫 dsh 时也能从 node_modules 根推出官方包
 })
 
 test('argv 里没有 node_modules 时退回 npm 全局默认前缀', async () => {
-  // 实测形态：TUI 经启动器包装，argv 里一条 node_modules 都没有。只靠 argv 反推
+  // 实测形态：启动器包装后 argv 里一条 node_modules 都没有。只靠 argv 反推
   // 会一个官方包都扫不到，面板上就是「14 个包 + 343 条残留键」。
   const home = await freshHome('npm-prefix')
   const profile = join(home, 'profile')
@@ -752,7 +752,7 @@ test('argv 里没有 node_modules 时退回 npm 全局默认前缀', async () =>
 
   const savedArgv = process.argv
   const savedAppData = process.env['APPDATA']
-  process.argv = [process.execPath, 'C:/no-node-modules/bin/tui.js']
+  process.argv = [process.execPath, 'C:/no-node-modules/bin/launcher.js']
   process.env['APPDATA'] = appData
   try {
     const catalog = await defaultCatalogFeed.load({ force: true })
@@ -805,8 +805,6 @@ test('宿主本体不作为插件候选', async () => {
   const profile = join(home, 'profile')
   await makeProfile(profile, {
     '@deepseek-ai/dsh': { version: '0.2.2', files: { 'lib/index.js': '' } },
-    // TUI 本体也是宿主：`/open-web` 起的 Web 服务就跑在它里面。
-    '@deepseek-harness-tui/dsh-tui': { version: '0.5.0', files: { 'lib/index.js': '' } },
     'fake-real': { version: '1.0.0', files: { 'lib/index.js': tool('real_tool') } },
   })
   process.env['DSH_PROFILE_DIR'] = profile
@@ -816,11 +814,6 @@ test('宿主本体不作为插件候选', async () => {
     catalog.plugins.some((plugin) => plugin.pkg === '@deepseek-ai/dsh'),
     false,
     '宿主本体不该进名册',
-  )
-  assert.equal(
-    catalog.plugins.some((plugin) => plugin.pkg === '@deepseek-harness-tui/dsh-tui'),
-    false,
-    'TUI 本体同样不该进名册',
   )
   assert.ok(catalog.plugins.some((plugin) => plugin.pkg === 'fake-real'))
 })

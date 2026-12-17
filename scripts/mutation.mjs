@@ -326,22 +326,6 @@ const SERVER = [
     to: "  return typeof error === 'object'",
   },
   {
-    // 域名参数被忽略：`/sp skill ...` 落到第一个域。症状是「绑定成功，但改的是另一个
-    // 域」——四个域的策略文件互不可见，用户很难发现绑错了地方。
-    name: '域参数被忽略（恒取第一个域）',
-    file: 'packages/dsh-space-pack/src/core/bindCommand.ts',
-    from: '  const target = spec.domains.find((entry) => entry.id === domain)',
-    to: '  const target = spec.domains[0]!',
-  },
-  {
-    // 各包的 applyCommands 永不抛，写失败只进 warnings。删掉回读复核，写失败就变成
-    // 「命令说改好了、盘上没动」——ADR-0022 把复核列为必须，正是这个理由。
-    name: '写后不回读复核',
-    file: 'packages/dsh-space-pack/src/core/bindCommand.ts',
-    from: '  if (after === null || after.binding !== packId) {',
-    to: '  if (after === null) {',
-  },
-  {
     // 对照：任何一层都不该抓住。被抓住说明变异其实改变了可观察行为，或者测试在
     // 断言一件没人能触发的事。
     //
@@ -355,30 +339,6 @@ const SERVER = [
     to: ' * `default` 不参与名字序：它是求值链终点，不是一张普通 pack，混进名字序里用户得',
   },
   {
-    // 2026-12-11 用户报的：切换 pack 后立刻敲 `/sp`，候选还显示旧 pack，要等 5 秒 TTL
-    // 过期才变。删掉「绑定成功即写缓存」，就退回那个症状——这条变异守着 ADR-0031。
-    name: '绑定成功后不写补全缓存',
-    file: 'packages/dsh-space-pack/src/core/bindCommand.ts',
-    from: '  spec.trees?.current?.patch(cwd, domain.id, after)',
-    to: '  void after',
-  },
-  {
-    // 同一天的第二轮：只靠 session-switched 时，重启后第一次 `/sp` 候选为空
-    // （首个会话创建不经过切换）。删掉冷启动那次订阅就复现。
-    name: '冷启动不填补全缓存',
-    file: 'packages/dsh-space-pack/src/core/bindCommand.ts',
-    from: "    subscribe('agent/created', agentCreated)",
-    to: '    void agentCreated',
-  },
-  {
-    // 猜来的主挡住事件：重启恢复多个会话时 `list()[0]` 不是前台，而它先写了
-    // `cacheCwd`。判据必须是「被信号确认过」，不是「已经有主」。
-    name: '冷启动猜来的工作区挡住事件',
-    file: 'packages/dsh-space-pack/src/core/bindCommand.ts',
-    from: '    if (cwdConfirmed) return',
-    to: '    if (cacheCwd !== null) return',
-  },
-  {
     // 重建时不释放上一轮：宿主对同一 agent id 再发一次 `created`（恢复、重连）时，
     // 旧遮蔽副本/旧掩码留在宿主上没人能释放；而新 state 的计划键是空的，
     // 「没变就跳过」会直接返回，旧资源永远撤不掉。
@@ -386,14 +346,6 @@ const SERVER = [
     file: 'packages/dsh-space-pack/src/core/lifecycle.ts',
     from: '        await options.dispose(previous, agent)',
     to: '        void previous',
-  },
-  {
-    // 在飞的重读写回旧工作区的数据：refresh 逐个 await 域的 view，期间可能换工作区。
-    // 去掉世代号比对，那一轮回来仍 `cache = next`——补全显示上一个工作区的 pack 名。
-    name: '补全缓存在飞的一轮照样写回',
-    file: 'packages/dsh-space-pack/src/core/bindCommand.ts',
-    from: '      if (epoch !== cacheEpoch) return',
-    to: '      if (epoch !== cacheEpoch) void epoch',
   },
   {
     // 2026-12-15 真出过：冷启动首扫残缺（complete:false）时 hook 照残目录算掩码，

@@ -547,7 +547,7 @@ test('deletePack 清掉指向它的绑定', async () => {
 
 test('不存在的会话不再阻断写入（原「工作区命令缺少 sessionId」用例的新语义）', async () => {
   // 旧语义：工作区层命令必须带 sessionId，否则拒绝且不落盘。
-  // 新语义：绑定命令自带 cwd，写入不依赖会话；sessionId 只影响返回的视图。
+  // 新语义：bind 操作自带 cwd，写入不依赖会话；sessionId 只影响返回的视图。
   const home = await freshHome()
   const result = await handleApply(
     fakeCtx(),

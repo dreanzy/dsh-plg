@@ -3,6 +3,8 @@
 命令名后简写为 `/sp-skill`、`/sp-plugin`、`/sp-mcp`、`/sp-model`（2026-12-04）。
 
 > **部分被取代**：`/sp-skill` 等四条已由 [ADR-0025](./0025-single-sp-command.md) 收成一条 `/sp <域> <pack>`（0.2.0）。本文的「一个领域一条命令」与「无参弹选择面板」两处结论作废，其余（写后复核、`default` 解绑、不碰 pack 生命周期、命令是可选注入）仍然有效。
+>
+> **全部作废**：`/sp` 命令本身也已在 2026-12-17 被 [ADR-0046](./0046-remove-space-pack-sp-command-and-tui.md) 移除；写后复核、`default` 解绑等写入语义仍保留在各域的 HTTP 路由与 ops 中。
 
 ## 背景与决定
 
