@@ -1,5 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { pendingKeyOf } from '../../../lib/core/pendingKeys.js'
 import { loadClient, loadPanel, walk } from '../../../../../scripts/test-helpers/panel.mjs'
 
@@ -14,11 +15,14 @@ import { loadClient, loadPanel, walk } from '../../../../../scripts/test-helpers
  * 宿主全程是假的：vm 里只有一个捕获 factory 的 window，React 是桩。
  */
 const CLIENT = new URL('../../../client/client.js', import.meta.url)
+const PANEL = new URL('../../../client/domains/mcp/panel.js', import.meta.url)
+const PROTOCOL = new URL('../../../client/domains/mcp/protocol.js', import.meta.url)
 
 test('factory 暴露测试出口', () => {
   const __internals = loadClient(CLIENT).__internals.mcp
   assert.ok(__internals, '缺少 __internals 测试出口')
-  for (const name of ["pendingKey","usePending","TABS","GroupsPage","PackSettings","WorkspacePage","SettingsPanel","ServersBlock","RowsBoard","RowEditor","RowLine","PendingBar","listWorkspaceCwds"]) assert.ok(__internals[name], '测试出口缺少 ' + name)
+  for (const name of ["pendingKey","usePending","TABS","GroupsPage","PackSettings","WorkspacePage","SettingsPanel","RowsBoard","RowEditor","RowLine","PendingBar","listWorkspaceCwds"]) assert.ok(__internals[name], '测试出口缺少 ' + name)
+  for (const name of ["ServerForm","ServersBlock","credentialNotice","isOwned","parseKeyValueText","formatKeyValueText","withRevision"]) assert.equal(__internals[name], undefined, '服务器写面出口应删除：' + name)
 })
 
 test('apply 在服务缺失时只降级，不抛错', () => {
@@ -282,8 +286,6 @@ test('新行形状的纯函数：rowKey/来源/传输/加载方式与 RowPolicy 
     serverName: 'alpha',
     transport: 'streamable-http',
     source: 'settings',
-    editable: true,
-    removable: true,
     officialEnabled: true,
     toolLoading: 'on-demand',
     status: { state: 'ready' },
@@ -299,8 +301,6 @@ test('新行形状的纯函数：rowKey/来源/传输/加载方式与 RowPolicy 
   assert.equal(mcp.rowSourceOf(row), '官方设置')
   assert.equal(mcp.rowSourceOf({ source: 'registered' }), '已注册')
   assert.equal(mcp.rowSourceOf({ source: 'retained' }), '保留')
-  assert.equal(mcp.isOwned(row), true)
-  assert.equal(mcp.isOwned({ source: 'registered', editable: false }), false)
   assert.equal(mcp.toolLoadingLabel('eager'), '常驻')
   assert.equal(mcp.toolLoadingLabel('on-demand'), '按需')
   assert.equal(mcp.toolLoadingLabel(null), '未知')
@@ -317,47 +317,7 @@ test('新行形状的纯函数：rowKey/来源/传输/加载方式与 RowPolicy 
   )
 })
 
-test('KEY=VALUE 文本解析与格式化稳健：缺等号给可读错误，不污染原型', () => {
-  const { parseKeyValueText, formatKeyValueText, withRevision } = loadClient(CLIENT).__internals.mcp
-  // vm 里创建的对象原型属于另一个 realm，转成普通 JSON 结构再比较。
-  const plain = (value) => JSON.parse(JSON.stringify(value))
-  assert.deepEqual(plain(parseKeyValueText('', '环境变量')), {})
-  assert.deepEqual(plain(parseKeyValueText('  \n\r\n', '请求头')), {})
-  assert.deepEqual(plain(parseKeyValueText('A=1\n\n B = two words ', '环境变量')), { A: '1', B: 'two words' })
-  assert.deepEqual(plain(parseKeyValueText('TOKEN=a=b\r\nURL=https://x/y?z=1', '请求头')), { TOKEN: 'a=b', URL: 'https://x/y?z=1' })
-  assert.deepEqual(plain(parseKeyValueText('EMPTY=', '环境变量')), { EMPTY: '' })
-  assert.throws(() => parseKeyValueText('A=1\nBROKEN', '环境变量'), /环境变量第 2 行缺少「=」/)
-  assert.throws(() => parseKeyValueText('=x', '请求头'), /请求头第 1 行缺少键名/)
-  const proto = parseKeyValueText('__proto__=x', '环境变量')
-  assert.equal(Object.getPrototypeOf(proto), Object.getPrototypeOf(parseKeyValueText('A=1', '环境变量')), '不能污染原型')
-  assert.equal(Object.getOwnPropertyDescriptor(proto, '__proto__').value, 'x')
-  assert.equal(formatKeyValueText({ A: '1', B: 'two words' }), 'A=1\nB=two words')
-  assert.equal(formatKeyValueText(null), '')
-  assert.equal(formatKeyValueText(['not', 'a', 'map']), '')
-  assert.deepEqual(plain(withRevision({ op: 'patch' }, 4)), { op: 'patch', expectedRevision: 4 })
-  assert.deepEqual(plain(withRevision({ op: 'patch' }, 0)), { op: 'patch', expectedRevision: 0 })
-  assert.deepEqual(plain(withRevision({ op: 'patch' }, null)), { op: 'patch' })
-  assert.deepEqual(plain(withRevision({ op: 'patch' }, undefined)), { op: 'patch' })
-})
-
-const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
-
-function captureFetch() {
-  const requests = []
-  const fetch = (url, init) => {
-    let body = null
-    if (init && typeof init.body === 'string') {
-      try {
-        body = JSON.parse(init.body)
-      } catch {
-        body = init.body
-      }
-    }
-    requests.push({ url: String(url), body })
-    return Promise.resolve({ status: 200, json: () => Promise.resolve({ ok: true, value: { revision: 2 } }) })
-  }
-  return { requests, fetch }
-}
+const READONLY_GUIDE = /插件 → 连接器 → 自定义 MCP 服务器/u
 
 function rowFixture(extra) {
   return {
@@ -367,8 +327,6 @@ function rowFixture(extra) {
     definition: 'npx -y alpha',
     source: 'settings',
     configured: true,
-    editable: true,
-    removable: true,
     officialEnabled: true,
     toolLoading: 'on-demand',
     status: { state: 'ready' },
@@ -435,385 +393,188 @@ function rawText(node) {
   return ''
 }
 
-test('服务器编辑表单：保存发送 save 新契约并刷新 pending 预览', async () => {
-  const captured = captureFetch()
-  const mcp = loadPanel(CLIENT, { fetch: captured.fetch, initialStates: [true] }).mcp
-  let reloads = 0
-  let resets = 0
-  let refreshes = 0
-  let diagReloads = 0
-  const tree = mcp.RowEditor({
-    row: rowFixture(),
-    revision: 7,
-    reload: async () => {
-      reloads += 1
-    },
-    pending: {
-      resetPreview: () => {
-        resets += 1
-      },
-      refresh: () => {
-        refreshes += 1
-      },
-    },
-    notify: () => {},
-    rowDeps: () => () => false,
-    reloadDiag: () => {
-      diagReloads += 1
-    },
+/** 渲染树里的写控件：原生输入/文本框/下拉/按钮，以及共享写组件。 */
+function writeControlsOf(tree) {
+  const found = []
+  walk(tree, (node) => {
+    if (node.type === 'input' || node.type === 'textarea' || node.type === 'select' || node.type === 'button') {
+      found.push('tag:' + String(node.type))
+      return
+    }
+    if (typeof node.type === 'function' && ['Switch', 'TriState', 'Button', 'ConfirmButton'].includes(node.type.name)) {
+      found.push('component:' + node.type.name)
+    }
   })
-  const save = findButton(tree, '保存')
-  assert.ok(save, '可编辑服务器应渲染保存按钮')
-  save.props.onClick()
-  await tick()
-  await tick()
-  assert.equal(captured.requests.length, 1)
-  assert.equal(captured.requests[0].url, '/api/mcp-pack/servers')
-  assert.deepEqual(captured.requests[0].body, {
-    op: 'save',
-    name: 'alpha',
-    def: {
-      transport: 'stdio',
-      command: 'npx',
-      args: ['-y', 'alpha'],
-      env: { TOKEN: 'abc' },
-      cwd: '/work',
-    },
-    toolLoading: 'on-demand',
-    expectedRevision: 7,
+  return found
+}
+
+test('RowEditor 只读展示：名称、状态、加载方式、transport、definition、source，且没有任何写控件', () => {
+  const mcp = loadPanel(CLIENT, { initialStates: [true] }).mcp
+  const opened = mcp.RowEditor({
+    row: rowFixture({
+      transport: 'streamable-http',
+      definition: 'https://example.test/mcp',
+      source: 'registered',
+      officialEnabled: true,
+      status: { state: 'ready' },
+      toolLoading: 'on-demand',
+    }),
   })
-  assert.equal(reloads, 1, '保存成功必须重读视图')
-  assert.equal(resets, 1, '重读后重置试算预览')
-  assert.equal(refreshes, 1, '重读后刷新试算预览')
-  assert.equal(diagReloads, 1, '保存后重读运行期自检')
+  const text = renderedText(opened)
+  assert.match(text, /alpha/)
+  assert.match(text, /streamable-http/)
+  assert.match(text, /已注册/)
+  assert.match(text, /https:\/\/example\.test\/mcp/)
+  assert.match(text, /状态：ready/)
+  assert.match(text, /加载：按需/)
+  assert.match(text, /（只读）/)
+  assert.deepEqual(writeControlsOf({ type: 'input', props: {} }), ['tag:input'], '写控件探针必须真能抓到输入框')
+  assert.deepEqual(writeControlsOf(opened), [], '只读行不能有输入框、开关或保存/删除/重启按钮')
+  assert.equal(findButton(opened, '保存'), null)
+  assert.equal(findButton(opened, '删除'), null)
+  assert.equal(findButton(opened, '重启连接'), null)
+  assert.equal(findSwitch(opened), null)
+  assert.equal(findDeleteConfirm(opened), null)
+
+  // 行头右侧的状态与加载方式是完整信息：不能被左侧的长定义挤掉，也不能用省略号折叠。
+  const statusStyles = []
+  walk(opened, (node) => {
+    const style = node.props ? node.props.style : undefined
+    const children = node.props ? node.props.children : undefined
+    if (typeof children === 'string' && children.startsWith('状态：') && style !== undefined) statusStyles.push(style)
+  })
+  assert.equal(statusStyles.length, 1, '应找到行头右侧的状态文本')
+  assert.equal(statusStyles[0].flex, '0 0 auto', '右侧状态文本不可被压缩')
+  assert.equal(statusStyles[0].whiteSpace, 'nowrap')
+  assert.notEqual(statusStyles[0].overflow, 'hidden', '状态文本不能被裁切')
+  assert.notEqual(statusStyles[0].textOverflow, 'ellipsis', '状态文本不能用省略号折叠')
+
+  // 折叠态：行头仍给出名称、状态、加载方式与定义摘要。
+  const folded = loadPanel(CLIENT, { initialStates: [false] }).mcp.RowEditor({
+    row: rowFixture({ source: 'settings', transport: 'stdio', definition: 'npx -y alpha' }),
+  })
+  const foldedText = renderedText(folded)
+  assert.match(foldedText, /alpha/)
+  assert.match(foldedText, /stdio/)
+  assert.match(foldedText, /官方设置/)
+  assert.match(foldedText, /npx -y alpha/)
+  assert.match(foldedText, /状态：ready/)
+  assert.match(foldedText, /加载：按需/)
+  assert.deepEqual(writeControlsOf(folded), [])
 })
 
-test('服务器编辑表单：toolLoading 选择参与保存，http 只发 url 与 headers', async () => {
-  const captured = captureFetch()
-  const mcp = loadPanel(CLIENT, { fetch: captured.fetch, initialStates: [true] }).mcp
-  const row = rowFixture({
-    transport: 'streamable-http',
-    definition: 'https://x/mcp',
-    toolLoading: 'eager',
-    config: { transport: 'streamable-http', url: 'https://x/mcp', headers: { Authorization: 'Bearer t' } },
-  })
-  const tree = mcp.RowEditor({ row, revision: null, reload: async () => {} })
-  assert.match(renderedText(tree), /常驻/)
-  const save = findButton(tree, '保存')
-  assert.ok(save)
-  save.props.onClick()
-  await tick()
-  await tick()
-  assert.equal(captured.requests.length, 1)
-  const body = captured.requests[0].body
-  assert.equal(body.op, 'save')
-  assert.equal(body.name, 'alpha')
-  assert.equal(body.toolLoading, 'eager')
-  assert.deepEqual(body.def, { transport: 'streamable-http', url: 'https://x/mcp', headers: { Authorization: 'Bearer t' } })
-  assert.equal('expectedRevision' in body, false, 'revision 为 null 时不带 expectedRevision')
-})
-
-test('服务器官方全局开关即时 patch，不走待保存队列', async () => {
-  const captured = captureFetch()
-  const mcp = loadPanel(CLIENT, { fetch: captured.fetch, initialStates: [true] }).mcp
-  let reloads = 0
-  const tree = mcp.RowEditor({
-    row: rowFixture({ officialEnabled: true }),
-    revision: 3,
-    reload: async () => {
-      reloads += 1
-    },
-  })
-  const toggle = findSwitch(tree)
-  assert.ok(toggle, '可编辑行应渲染官方全局开关')
-  toggle.props.onClick()
-  await tick()
-  await tick()
-  assert.equal(captured.requests.length, 1)
-  assert.equal(captured.requests[0].url, '/api/mcp-pack/servers')
-  assert.deepEqual(captured.requests[0].body, {
-    op: 'patch',
-    name: 'alpha',
-    patch: { officialEnabled: false },
-    expectedRevision: 3,
-  })
-  assert.equal(reloads, 1)
-})
-
-test('重启连接发送 restart，不带 expectedRevision', async () => {
-  const captured = captureFetch()
-  const mcp = loadPanel(CLIENT, { fetch: captured.fetch, initialStates: [true] }).mcp
-  let reloads = 0
-  const tree = mcp.RowEditor({
-    row: rowFixture(),
-    revision: 9,
-    reload: async () => {
-      reloads += 1
-    },
-  })
-  const restart = findButton(tree, '重启连接')
-  assert.ok(restart, '展开的服务器详情应有重启连接按钮')
-  restart.props.onClick()
-  await tick()
-  await tick()
-  assert.equal(captured.requests.length, 1)
-  assert.deepEqual(captured.requests[0].body, { op: 'restart', name: 'alpha' })
-  assert.equal(reloads, 1)
-})
-
-test('服务器删除只在 removable 时出现，发送 remove 并丢弃该行的待保存命令', async () => {
-  const captured = captureFetch()
-  const mcp = loadPanel(CLIENT, { fetch: captured.fetch, initialStates: [true] }).mcp
-  let reloads = 0
-  let resets = 0
-  let refreshes = 0
-  let dropped = null
-  const notices = []
-  const tree = mcp.RowEditor({
-    row: rowFixture({ removable: true }),
-    revision: 4,
-    reload: async () => {
-      reloads += 1
-    },
-    pending: {
-      drop: (predicate) => {
-        dropped = predicate
-        return 2
-      },
-      resetPreview: () => {
-        resets += 1
-      },
-      refresh: () => {
-        refreshes += 1
-      },
-    },
-    notify: (text) => notices.push(text),
-    rowDeps: (rowKey) => (command) =>
-      (command.op === 'packRow' || command.op === 'assign') && command.rowKey === rowKey,
-    reloadDiag: () => {},
-  })
-  const onConfirm = findDeleteConfirm(tree)
-  assert.equal(typeof onConfirm, 'function', 'removable 行应渲染删除入口')
-  onConfirm()
-  await tick()
-  await tick()
-  assert.equal(captured.requests.length, 1)
-  assert.deepEqual(captured.requests[0].body, { op: 'remove', name: 'alpha', expectedRevision: 4 })
-  assert.equal(dropped({ op: 'packRow', packId: 'default', rowKey: 'server:alpha', patch: { enabled: true } }), true)
-  assert.equal(dropped({ op: 'assign', rowKey: 'server:alpha', groupId: 'g1' }), true)
-  assert.equal(dropped({ op: 'packRow', packId: 'default', rowKey: 'server:beta', patch: { enabled: true } }), false)
-  assert.equal(dropped({ op: 'bind', cwd: 'C:/w', packId: 'p1' }), false)
-  assert.equal(notices.length, 1)
-  assert.match(notices[0], /2 项未保存改动/)
-  assert.equal(reloads, 1)
-  assert.equal(resets, 1)
-  assert.equal(refreshes, 1)
-
-  // 继承层 / 不可移除条目：不渲染删除入口。
-  const readonly = loadPanel(CLIENT, { fetch: captureFetch().fetch, initialStates: [true] }).mcp
-  const noDelete = readonly.RowEditor({ row: rowFixture({ removable: false }), revision: 1 })
-  assert.equal(findDeleteConfirm(noDelete), null)
-  assert.equal(findButton(noDelete, '保存') !== null, true, 'removable=false 但 editable 的行仍可编辑保存')
-})
-
-test('删除进行中显示“删除中…”并禁用按钮；空闲时是可点的“删除”', () => {
-  const findConfirm = (tree) => {
-    let found = null
-    walk(tree, (node) => {
-      if (found === null && node.props && typeof node.props.onConfirm === 'function' && typeof node.props.title === 'string' && node.props.title.includes('删除')) found = node
+test('停用行（officialEnabled=false、status=null）显示官方已停用且不崩，行级信息仍只读展示', () => {
+  for (const source of ['registered', 'settings']) {
+    const mcp = loadPanel(CLIENT, { initialStates: [true] }).mcp
+    let tree = null
+    assert.doesNotThrow(() => {
+      tree = mcp.RowEditor({
+        row: rowFixture({
+          source,
+          officialEnabled: false,
+          status: null,
+          toolLoading: 'on-demand',
+          definition: 'npx -y alpha',
+          config: { transport: 'stdio', command: 'npx', args: ['-y', 'alpha'], env: {}, cwd: '' },
+        }),
+      })
     })
-    return found
-  }
-  const removing = loadPanel(CLIENT, { initialStates: [false, null, true, true] }).mcp.RowEditor({
-    row: rowFixture({ removable: true }),
-    revision: 2,
-    reload: async () => {},
-  })
-  const busyConfirm = findConfirm(removing)
-  assert.ok(busyConfirm)
-  assert.equal(busyConfirm.props.label, '删除中…')
-  assert.equal(busyConfirm.props.disabled, true)
-  assert.match(renderedText(removing), /删除中…/)
-
-  const idle = loadPanel(CLIENT, { initialStates: [false, null, false, false] }).mcp.RowEditor({
-    row: rowFixture({ removable: true }),
-    revision: 2,
-    reload: async () => {},
-  })
-  const idleConfirm = findConfirm(idle)
-  assert.equal(idleConfirm.props.label, '删除')
-  assert.equal(idleConfirm.props.disabled, false)
-})
-
-test('registered / retained 只读行：展示状态与未知 toolLoading，不渲染编辑控件', () => {
-  for (const source of ['registered', 'retained']) {
-    const mcp = loadPanel(CLIENT, { fetch: captureFetch().fetch, initialStates: [true] }).mcp
-    const tree = mcp.RowEditor({
-      row: rowFixture({
-        source,
-        configured: source === 'registered',
-        editable: false,
-        removable: false,
-        officialEnabled: true,
-        toolLoading: null,
-        status: { state: 'failed' },
-        config: null,
-        definition: '',
-      }),
-      revision: null,
-    })
-    const controls = []
-    walk(tree, (node) => {
-      if (node.type === 'input' || node.type === 'textarea' || node.type === 'select') controls.push(node)
-    })
-    assert.deepEqual(controls, [], source + ' 不应渲染编辑输入控件')
-    assert.equal(findButton(tree, '保存'), null, source + ' 不应渲染保存按钮')
-    assert.equal(findSwitch(tree), null, source + ' 不应渲染可编辑的官方开关')
-    assert.equal(findDeleteConfirm(tree), null, source + ' 不可删除')
     const text = renderedText(tree)
-    assert.match(text, /failed/, source + ' 应展示官方状态 state')
-    assert.match(text, /未知/, source + ' 的 toolLoading 为 null 时显示未知')
-    assert.match(text, /只读/)
-    assert.match(text, source === 'registered' ? /已注册/ : /保留/)
-    assert.ok(!text.includes('常驻') && !text.includes('按需'), '只读行的空 toolLoading 不显示常驻/按需')
+    assert.match(text, /官方已停用/)
+    assert.match(text, /加载：按需/)
+    assert.match(text, /npx -y alpha/)
+    assert.match(text, source === 'registered' ? /已注册/ : /官方设置/)
+    assert.ok(!text.includes('undefined'), 'status=null 不能把 undefined 漏到界面上')
+    assert.ok(!text.includes('null'), 'status=null 不能把 null 漏到界面上')
+    assert.deepEqual(writeControlsOf(tree), [], '停用行也只能只读展示')
   }
 })
 
-test('新增服务器 ServersBlock：save 新契约、toolLoading 默认 on-demand、env/headers 可选', async () => {
-  // stdio 带 env 与 cwd
-  const captured = captureFetch()
-  const mcp = loadPanel(CLIENT, {
-    fetch: captured.fetch,
-    initialStates: [true, 'new-one', 'stdio', 'npx', '-y server', 'TOKEN=abc\nMODE=fast', '/work', '', '', false, ''],
-  }).mcp
-  let reloads = 0
-  let resets = 0
-  let refreshes = 0
-  let diagReloads = 0
-  const tree = mcp.ServersBlock({
-    data: { revision: 5 },
-    reload: async () => {
-      reloads += 1
-    },
-    pending: {
-      resetPreview: () => {
-        resets += 1
-      },
-      refresh: () => {
-        refreshes += 1
-      },
-    },
-    reloadDiag: () => {
-      diagReloads += 1
-    },
+test('retained 行只读：来源「保留」、toolLoading 为 null 显示未知，不渲染写控件', () => {
+  const mcp = loadPanel(CLIENT, { initialStates: [true] }).mcp
+  const tree = mcp.RowEditor({
+    row: rowFixture({ source: 'retained', officialEnabled: true, status: null, toolLoading: null, definition: '', config: null }),
   })
-  const save = findButton(tree, '保存')
-  assert.ok(save)
-  save.props.onClick()
-  await tick()
-  await tick()
-  assert.equal(captured.requests.length, 1)
-  assert.equal(captured.requests[0].url, '/api/mcp-pack/servers')
-  assert.deepEqual(captured.requests[0].body, {
-    op: 'save',
-    name: 'new-one',
-    def: {
-      transport: 'stdio',
-      command: 'npx',
-      args: ['-y', 'server'],
-      env: { TOKEN: 'abc', MODE: 'fast' },
-      cwd: '/work',
-    },
-    toolLoading: 'on-demand',
-    expectedRevision: 5,
-  })
-  assert.equal(reloads, 1)
-  assert.equal(resets, 1)
-  assert.equal(refreshes, 1)
-  assert.equal(diagReloads, 1)
-
-  // http 带 headers；env/headers 文本为空时解析成空对象
-  const capturedHttp = captureFetch()
-  const http = loadPanel(CLIENT, {
-    fetch: capturedHttp.fetch,
-    initialStates: [true, 'web', 'streamable-http', '', '', '', '', 'https://x/mcp', 'Authorization=Bearer t\nX-Trace=1', false, ''],
-  }).mcp
-  const httpTree = http.ServersBlock({ data: { revision: null }, reload: async () => {} })
-  const httpSave = findButton(httpTree, '保存')
-  assert.ok(httpSave)
-  httpSave.props.onClick()
-  await tick()
-  await tick()
-  assert.equal(capturedHttp.requests.length, 1)
-  assert.deepEqual(capturedHttp.requests[0].body, {
-    op: 'save',
-    name: 'web',
-    def: { transport: 'streamable-http', url: 'https://x/mcp', headers: { Authorization: 'Bearer t', 'X-Trace': '1' } },
-    toolLoading: 'on-demand',
-  })
-
-  // 等号缺失时原地报错，不发请求
-  const capturedBad = captureFetch()
-  const bad = loadPanel(CLIENT, {
-    fetch: capturedBad.fetch,
-    initialStates: [true, 'bad-env', 'stdio', 'npx', '', 'BROKEN', '', '', '', false, ''],
-  }).mcp
-  const badTree = bad.ServersBlock({ data: { revision: 1 }, reload: async () => {} })
-  findButton(badTree, '保存').props.onClick()
-  await tick()
-  assert.equal(capturedBad.requests.length, 0, '解析失败不应发送 save')
+  const text = renderedText(tree)
+  assert.match(text, /保留/)
+  assert.match(text, /只读/)
+  assert.match(text, /状态：未知/)
+  assert.match(text, /加载：未知/)
+  assert.match(text, /（无摘要）/)
+  assert.deepEqual(writeControlsOf(tree), [])
 })
 
-test('新增服务器未输入时的占位与提示说明直接填 key/token，保存自动转存凭据', () => {
-  const placeholders = (tree) => {
-    const out = []
-    walk(tree, (node) => {
-      if (typeof node?.props?.placeholder === 'string') out.push(node.props.placeholder)
-    })
-    return out
-  }
-  const http = loadPanel(CLIENT, { initialStates: [true, '', 'streamable-http'] }).mcp
-  const httpTree = http.ServersBlock({ data: { revision: null }, reload: async () => {} })
-  const httpPlaceholders = placeholders(httpTree)
-  assert.ok(httpPlaceholders.some((text) => text.includes('?token=你的token（保存时自动转存为凭据）')), 'URL 占位应说明可直接填 token')
-  assert.ok(httpPlaceholders.some((text) => text.includes('Authorization=Bearer 你的token（保存时自动转存为凭据）')), '请求头占位应说明可直接填 Bearer token')
-  assert.ok(!httpPlaceholders.some((text) => text.includes('${credential:')), '占位应直接教用户填明文 key/token')
-  const httpText = rawText(httpTree)
-  assert.match(httpText, /直接填在 URL（query 或路径段）或请求头里即可/)
-  assert.match(httpText, /敏感参数、敏感请求头或看起来像密钥的值写入官方凭据存储 \.credentials\.yaml 的 refs/)
-  assert.match(httpText, /改写成 \$\{credential:自动生成的引用名\}/)
-  assert.match(httpText, /普通请求头（如 X-Trace）保持明文/)
-  assert.match(httpText, /不用手工编辑凭据文件/)
-  assert.match(httpText, /\?token=abc123、Authorization=Bearer sk-xxx/)
-
-  const stdio = loadPanel(CLIENT, { initialStates: [true, '', 'stdio'] }).mcp
-  const stdioTree = stdio.ServersBlock({ data: { revision: null }, reload: async () => {} })
-  assert.ok(placeholders(stdioTree).some((text) => text.includes('API_KEY=sk-你的key（保存时自动转存为凭据）')), '环境变量占位应说明可直接填 key')
-  const stdioText = rawText(stdioTree)
-  assert.match(stdioText, /直接填在环境变量或参数里即可（如 API_KEY=sk-xxx、--token sk-xxx）/)
-  assert.match(stdioText, /敏感名称（如 API_KEY、--token）或看起来像密钥的值写入官方凭据存储 \.credentials\.yaml 的 refs/)
-  assert.match(stdioText, /MODE=fast 这类普通值保持明文/)
-  assert.match(stdioText, /不用手工编辑凭据文件/)
-
-  const { credentialNotice } = loadClient(CLIENT).__internals.mcp
-  const notice = credentialNotice([
-    { ref: 'MCP_DEMO_URL_TOKEN', action: 'added' },
-    { ref: 'MCP_DEMO_HEADER_AUTHORIZATION', action: 'added' },
-    { ref: 'MCP_DEMO_URL_APIKEY', action: 'updated' },
-    { ref: 'MCP_DEMO_URL_MODE', action: 'reused' },
-  ])
-  assert.match(notice, /已写入官方凭据存储（\.credentials\.yaml 的 refs）：MCP_DEMO_URL_TOKEN、MCP_DEMO_HEADER_AUTHORIZATION/)
-  assert.match(notice, /已更新凭据：MCP_DEMO_URL_APIKEY/)
-  assert.match(notice, /复用已有同值凭据：MCP_DEMO_URL_MODE/)
-  assert.match(notice, /不用手工编辑凭据文件/)
-  assert.equal(credentialNotice([]), '')
-  assert.equal(credentialNotice(undefined), '')
-})
-
-test('设置页：官方不可用时只渲染不可用原因，不渲染服务器/开关编辑', () => {
+test('RowsBoard 只读清单：显示官方页指引与全部行（含停用行），没有任何写控件', () => {
   const mcp = loadPanel(CLIENT).mcp
+  const rows = [
+    rowFixture(),
+    rowFixture({
+      rowKey: 'server:beta',
+      serverName: 'beta',
+      source: 'registered',
+      officialEnabled: false,
+      status: null,
+      toolLoading: 'eager',
+      definition: 'beta-cmd --serve',
+    }),
+  ]
+  const tree = mcp.RowsBoard({ data: { rows } })
+  const text = renderedText(tree)
+  assert.match(text, /2 台/)
+  assert.match(text, /官方 MCP 服务器/)
+  assert.match(text, /只读/)
+  assert.match(text, READONLY_GUIDE)
+  assert.match(text, /新增、编辑、删除、测试连接与停用/)
+  assert.match(text, /alpha/)
+  assert.match(text, /beta/)
+  assert.match(text, /官方已停用/)
+  assert.match(text, /加载：常驻/)
+  assert.deepEqual(writeControlsOf(tree), [], '只读清单不能出现新增/保存/删除/重启/官方开关控件')
+
+  const empty = mcp.RowsBoard({ data: { rows: [] } })
+  const emptyText = renderedText(empty)
+  assert.match(emptyText, /官方 mcp-manager 里还没有服务器/)
+  assert.match(emptyText, READONLY_GUIDE, '空清单也保留去官方页的指引')
+  assert.deepEqual(writeControlsOf(empty), [])
+})
+
+test('源码只读约束：无服务器表单与写命令；保留行级 TriState 和去官方页的指引', () => {
+  const panel = readFileSync(PANEL, 'utf8')
+  const protocol = readFileSync(PROTOCOL, 'utf8')
+  const prelude = readFileSync(new URL('../../../client/domains/mcp/prelude.js', import.meta.url), 'utf8')
+  const client = readFileSync(CLIENT, 'utf8')
+  for (const source of [panel, protocol]) {
+    assert.ok(!source.includes('/api/mcp-pack/servers'), '源码仍引用已删除的服务器路由')
+    assert.ok(!/\bapi\s*\.\s*servers\b/u.test(source), '源码仍有 api.servers 调用')
+    assert.ok(!/\bop:\s*'(save|patch|remove|restart)'/u.test(source), '源码仍有服务器定义写命令')
+  }
+  assert.ok(!protocol.includes('servers:'), '协议层 PATHS/api 不应再有 servers')
+  assert.ok(!panel.includes('ServerForm'), 'ServerForm 应删除')
+  assert.ok(!panel.includes('ServersBlock'), 'ServersBlock 新增服务器表单应删除')
+  assert.ok(!panel.includes('新增服务器'), '新增服务器表单应删除')
+  assert.ok(!panel.includes('重启连接'), '重启连接按钮应删除')
+  assert.ok(!panel.includes('官方全局开关'), '官方全局开关写控件应删除')
+  assert.ok(!panel.includes('parseKeyValueText') && !protocol.includes('parseKeyValueText'))
+  assert.ok(!panel.includes('formatKeyValueText') && !protocol.includes('formatKeyValueText'))
+  assert.ok(!protocol.includes('withRevision') && !panel.includes('withRevision'))
+  assert.ok(!protocol.includes('isOwned') && !panel.includes('isOwned'))
+  assert.ok(!prelude.includes('toolInput') && !prelude.includes('multiInput'), '只被写表单使用的样式键应删除')
+  assert.ok(!client.includes('/api/mcp-pack/servers'), '产物不应含已删除的服务器路由')
+  assert.ok(!client.includes('api.servers'), '产物不应含 api.servers')
+
+  const rowLineStart = panel.indexOf('function RowLine(props)')
+  const rowLineEnd = panel.indexOf('function PackSettings(props)', rowLineStart)
+  assert.ok(rowLineStart >= 0 && rowLineEnd > rowLineStart, 'RowLine 应仍在 PackSettings 之前')
+  const rowLine = panel.slice(rowLineStart, rowLineEnd)
+  assert.ok(rowLine.includes('h(TriState, {'), '行级 TriState 必须保留')
+  assert.ok(rowLine.includes("op: 'packRow'"), '行级三态仍应发 packRow 命令')
+  assert.match(panel, /插件 → 连接器 → 自定义 MCP 服务器/u, '必须保留去官方页的指引')
+  assert.match(panel, /官方已停用/u)
+})
+
+test('设置页：官方不可用时只渲染不可用原因，不渲染服务器清单与开关编辑', () => {
   const data = {
-    availability: { ok: false, reason: '官方 mcp-manager 未安装', manager: false, settings: true, namespace: null },
+    availability: { ok: false, reason: '官方 mcp-manager 未安装', manager: false },
     rows: [rowFixture()],
     packs: [],
     groups: { groups: [], assignments: {} },
@@ -823,22 +584,21 @@ test('设置页：官方不可用时只渲染不可用原因，不渲染服务�
     ui: { showChip: true, defaultTab: 'groups' },
     complete: false,
     diff: [],
-    revision: null,
   }
   const tree = loadPanel(CLIENT, { initialStates: [{ loading: false, data }, null] }).mcp.SettingsPanel({ host: {} })
   const text = rawText(tree)
   assert.match(text, /官方 mcp-manager 未安装/)
   assert.match(text, /需要官方 MCP manager/)
   assert.ok(!text.includes('打开设置时默认显示'), '不可用时不渲染 tabs/开关编辑')
-  assert.ok(!text.includes('新增服务器'), '不可用时不渲染新增服务器表单')
   assert.ok(!text.includes('官方 MCP 服务器'), '不可用时不渲染服务器清单')
+  assert.ok(!text.includes('插件 → 连接器'), '不可用时不渲染去官方页的指引')
   assert.ok(!text.includes('包内开关'), '不可用时不渲染分包开关')
   assert.ok(!text.includes('在输入框右侧显示入口'), '不可用时不渲染 UI 开关')
 })
 
-test('设置页：清单不完整提示改为官方 manager 文案，自检只展示原始快照', () => {
+test('设置页：清单不完整提示保留，自检展示新 diag 快照', () => {
   const data = {
-    availability: { ok: true, reason: null, manager: true, settings: true, namespace: 'mcp-manager' },
+    availability: { ok: true, reason: null, manager: true },
     complete: false,
     warnings: [],
     stale: [],
@@ -848,17 +608,56 @@ test('设置页：清单不完整提示改为官方 manager 文案，自检只�
     bindings: { bindings: {} },
     ui: { showChip: true, defaultTab: 'servers' },
     diff: [],
-    revision: 3,
   }
+  const diag = { agents: [], availability: { ok: true, reason: null, manager: true }, rows: 0, lastApplied: [] }
   const tree = loadPanel(CLIENT, {
-    initialStates: [{ loading: false, data }, null, 'servers', { ok: true, detail: '新 diag 形状' }, false],
+    initialStates: [{ loading: false, data }, null, 'servers', diag, false],
   }).mcp.SettingsPanel({ host: {} })
   const text = rawText(tree)
   assert.match(text, /官方 MCP manager 清单不完整或不可用/)
   assert.ok(!text.includes('行扫描不完整'), '旧「行扫描不完整」文案不应回潮')
   assert.match(text, /运行期自检（已采集）/)
+  assert.match(text, /"lastApplied"/, '自检展示服务端返回的新 diag 形状')
+  assert.ok(!text.includes('timings'), 'diag 不再含 timings')
   assert.ok(!text.includes('适配器、闸门、连接池'), '自检标题不再引用旧适配器/闸门/连接池')
   assert.ok(!text.includes('个托管 server 没连上'), '不再渲染旧 MountErrorsNotice')
   assert.match(text, /加载方式（常驻\/按需）是官方每台服务器配置里的 toolLoading/)
   assert.ok(!text.includes('工具规则'), '设置页文案不再提工具规则')
+})
+
+test('设置页 MCP 页：只读服务器清单与官方页指引，无服务器写控件', () => {
+  const data = {
+    availability: { ok: true, reason: null, manager: true },
+    complete: true,
+    warnings: [],
+    stale: [],
+    rows: [
+      rowFixture({ source: 'registered' }),
+      rowFixture({
+        rowKey: 'server:beta',
+        serverName: 'beta',
+        source: 'registered',
+        officialEnabled: false,
+        status: null,
+        toolLoading: 'on-demand',
+        definition: 'beta-cmd',
+      }),
+    ],
+    packs: [{ id: 'default', name: '默认', groups: {}, rows: {}, builtin: true }],
+    groups: { groups: [], assignments: {} },
+    bindings: { bindings: {} },
+    ui: { showChip: true, defaultTab: 'servers' },
+    diff: [],
+  }
+  const diag = { agents: [], availability: { ok: true, reason: null, manager: true }, rows: 2, lastApplied: [] }
+  const tree = loadPanel(CLIENT, {
+    initialStates: [{ loading: false, data }, null, 'servers', diag, false],
+  }).mcp.SettingsPanel({ host: {} })
+  const text = renderedText(tree)
+  assert.match(text, /官方 MCP 服务器/)
+  assert.match(text, READONLY_GUIDE)
+  assert.match(text, /官方已停用/)
+  assert.match(text, /只读/)
+  assert.match(text, /alpha/)
+  assert.match(text, /beta/)
 })

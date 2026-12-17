@@ -401,13 +401,6 @@ const SERVER = [
     to: "    if (key !== 'enabled' && key !== 'mode') {",
   },
   {
-    // 新机制：写官方 Settings 必须带 expectedRevision 做并发冲突检查；丢掉它旧编辑器会静默覆盖并发改动。
-    name: '写官方 mcp-manager 配置丢掉 expectedRevision',
-    file: 'packages/dsh-space-pack/src/domains/mcp/official.ts',
-    from: "    await settings.mutate(ns, [{ op: 'set', path: ['servers', name], value: next }], expectedRevision)",
-    to: "    await settings.mutate(ns, [{ op: 'set', path: ['servers', name], value: next }], undefined)",
-  },
-  {
     // 新机制：资源工具也要按 server 参数拒绝被禁服务器；只遮工具名会漏掉共享资源工具。
     name: 'MCP 资源工具守卫不再看 server 参数',
     file: 'packages/dsh-space-pack/src/domains/mcp/hooks.ts',
@@ -421,13 +414,6 @@ const SERVER = [
     file: 'packages/dsh-space-pack/src/domains/mcp/hooks.ts',
     from: '          for (const serverName of [...disabledSet].sort()) {',
     to: '          for (const serverName of ([] as string[])) {',
-  },
-  {
-    // 面板保存自动凭据：URL 不再改写，粘贴带 token/apikey 的 URL 会原样写进 profile patch。
-    name: 'MCP 面板保存不再自动改写 URL 明文凭据',
-    file: 'packages/dsh-space-pack/src/domains/mcp/official.ts',
-    from: '        url: await convertUrlToTemplates(rawDef.url, name, plannerOf),',
-    to: '        url: rawDef.url,',
   },
 ]
 

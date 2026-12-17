@@ -27,8 +27,6 @@ function rowOf(name, extra) {
     definition: 'npx -y ' + name,
     source: 'settings',
     configured: true,
-    editable: true,
-    removable: true,
     officialEnabled: true,
     toolLoading: 'on-demand',
     status: { state: 'ready' },
@@ -61,8 +59,7 @@ function viewOf(packs, rows, extra) {
     diff: [],
     groupRanks: {},
     warnings: [],
-    availability: { ok: true, reason: null, manager: true, settings: true, namespace: 'mcp-manager' },
-    revision: 1,
+    availability: { ok: true, reason: null, manager: true },
     ...extra,
   }
 }
@@ -217,7 +214,7 @@ test('分包页按新 rows 形状渲染：只读官方 toolLoading，显示分�
   const groups = { groups: [{ id: 'g1', name: 'database' }], assignments: {} }
   const rows = [
     rowOf('alpha', { toolLoading: 'eager', groupId: 'g1' }),
-    rowOf('beta', { toolLoading: null, source: 'registered', editable: false, removable: false, config: null }),
+    rowOf('beta', { toolLoading: null, source: 'registered', config: null }),
     rowOf('gamma'),
   ]
   const data = viewOf(packs, rows, { groups })
@@ -284,7 +281,7 @@ test('分组页按新 rows 形状渲染 server 行，不再显示旧描述', () 
   const groups = { groups: [{ id: 'g1', name: 'database' }], assignments: {} }
   const rows = [
     rowOf('alpha', { toolLoading: 'eager' }),
-    rowOf('beta', { source: 'registered', editable: false, removable: false, config: null, toolLoading: null }),
+    rowOf('beta', { source: 'registered', config: null, toolLoading: null }),
   ]
   const packs = [{ id: 'default', name: '默认', groups: {}, rows: {}, builtin: true }]
   const data = viewOf(packs, rows, { groups })
@@ -304,4 +301,49 @@ test('分组页按新 rows 形状渲染 server 行，不再显示旧描述', () 
   assert.match(text, /已注册/)
   assert.ok(!text.includes('（无描述）'))
   assert.ok(!text.includes('加载方式不在这里'))
+})
+
+test('停用行仍在分包页显示并保留三态可写（officialEnabled=false、status=null）', () => {
+  const packs = [
+    { id: 'default', name: '默认', groups: {}, rows: {}, builtin: true },
+    { id: 'p1', name: '工作', groups: {}, rows: {}, builtin: false },
+  ]
+  const queued = []
+  const { PackSettings } = loadPanel(CLIENT, { initialStates: ['p1'] }).mcp
+  const row = rowOf('alpha', {
+    source: 'registered',
+    officialEnabled: false,
+    status: null,
+    toolLoading: 'on-demand',
+    config: { transport: 'stdio', command: 'npx', args: ['-y', 'alpha'] },
+  })
+  const data = viewOf(packs, [row])
+  const tree = PackSettings({
+    data,
+    base: data,
+    run: () => {},
+    queue: (commands) => queued.push(...commands),
+    pending: { count: 0, keys: new Set() },
+  })
+  const text = renderedText(tree)
+  assert.match(text, /alpha/)
+  assert.match(text, /加载：按需/)
+  assert.match(text, /已注册/)
+  assert.ok(!text.includes('undefined'), '停用行的 status=null 不能漏出 undefined')
+  let rowNode = null
+  walk(tree, (node) => {
+    if (rowNode === null && node.props && node.props.key === 'server:alpha') rowNode = node
+  })
+  assert.ok(rowNode, '应找到 server:alpha 行')
+  const buttons = {}
+  walk(rowNode, (node) => {
+    if (node.type === 'button' && (node.props.key === 'on' || node.props.key === 'off' || node.props.key === 'follow')) {
+      buttons[node.props.key] = node
+    }
+  })
+  assert.deepEqual(Object.keys(buttons).sort(), ['follow', 'off', 'on'], '停用行的策略三态仍应可写')
+  buttons.off.props.onClick()
+  assert.deepEqual(JSON.parse(JSON.stringify(queued)), [
+    { op: 'packRow', packId: 'p1', rowKey: 'server:alpha', patch: { enabled: false } },
+  ])
 })

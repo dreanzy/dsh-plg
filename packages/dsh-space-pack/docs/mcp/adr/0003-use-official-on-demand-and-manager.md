@@ -1,6 +1,6 @@
 # 0003 直接用官方 on-demand 与官方 mcp-manager
 
-状态：已生效（2026-12-16）。取代 [0001](./0001-mode-determines-carrier.md)、[0002](./0002-gate-shadows-disabled.md)。
+状态：已生效（2026-12-16）；决定 4 的服务器定义写入与决定 6 的旧迁移已被 [0004](./0004-server-definitions-read-only.md) 修订（2026-12-17）。取代 [0001](./0001-mode-determines-carrier.md)、[0002](./0002-gate-shadows-disabled.md)。
 
 ## 背景与决定
 

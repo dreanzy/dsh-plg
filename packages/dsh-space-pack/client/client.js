@@ -31,7 +31,7 @@ const S_EXTRA = () => ({
         padding: '10px 0',
         borderTop: '1px solid ' + T.border,
       },
-      /** 分包页的一行：行头常驻；服务器详情与编辑在「MCP」页展开。 */
+      /** 分包页的一行：行头常驻；服务器详情在「MCP」页只读展开。 */
       mono: { fontFamily: 'ui-monospace, monospace' },
       stat: {
         fontSize: '12px',
@@ -53,30 +53,6 @@ const S_EXTRA = () => ({
       lineBody: { display: 'grid', gap: '8px', padding: '2px 4px 10px 22px' },
       field: { display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' },
       fieldLabel: { flex: '0 0 84px', color: T.dim, fontSize: '12px' },
-      toolInput: {
-        flex: '1 1 320px',
-        minWidth: '180px',
-        padding: '5px 8px',
-        border: '1px solid ' + T.border,
-        borderRadius: '6px',
-        background: 'transparent',
-        color: T.text,
-        fontSize: '12px',
-      },
-      /** 环境变量 / 请求头：每行 KEY=VALUE 的多行输入。 */
-      multiInput: {
-        flex: '1 1 320px',
-        minWidth: '180px',
-        minHeight: '64px',
-        padding: '5px 8px',
-        border: '1px solid ' + T.border,
-        borderRadius: '6px',
-        background: 'transparent',
-        color: T.text,
-        fontSize: '12px',
-        fontFamily: 'ui-monospace, monospace',
-        resize: 'vertical',
-      },
 })
 
 
@@ -1529,12 +1505,13 @@ const RANK_ORDER = {
 
     /**
 
-     * mcp 的协议层：五条路径、行模型（RowPolicy 只有 enabled）、以及它们的求值。
+     * mcp 的协议层：四条路径、行模型（RowPolicy 只有 enabled）、以及它们的求值。
 
      *
      * 覆盖共享的 `scripts/client-shared/panel-protocol.js`——mcp 的行是官方
-     * mcp-manager 的服务器（`server:<name>`）；加载方式 toolLoading 是官方每台
-     * 服务器的配置，不再存 pack。组件与展示逻辑仍来自 `panel-base.js`。
+     * mcp-manager 的服务器（`server:<name>`）；服务器定义、加载方式 toolLoading 与
+     * 官方停用态都归官方「插件 → 连接器 → 自定义 MCP 服务器」页，本域只读展示
+     * （ADR-0004）。组件与展示逻辑仍来自 `panel-base.js`。
      */
 
 
@@ -1549,11 +1526,10 @@ const RANK_ORDER = {
       workspace: '/api/mcp-pack/workspace',
       apply: '/api/mcp-pack/apply',
       diag: '/api/mcp-pack/diag',
-      servers: '/api/mcp-pack/servers',
     }
 
     /**
-     * 五条路由共用一套信封：{ ok: true, value } 或 { ok: false, error }。
+     * 四条路由共用一套信封：{ ok: true, value } 或 { ok: false, error }。
      * HTTP 状态恒为 200，所以判定只能看 ok 字段，不能看 response.ok。
      */
     async function post(path, body) {
@@ -1596,8 +1572,6 @@ const RANK_ORDER = {
         })
       },
       diag: () => post(PATHS.diag, {}),
-      // save / patch / remove / restart：body 原样透传给官方服务器路由，由 op 分派。
-      servers: (payload) => post(PATHS.servers, payload),
     }
 
 
@@ -1696,11 +1670,7 @@ const RANK_ORDER = {
       return 'unknown'
     }
 
-    /** 官方来源：只有 settings 条目经官方 Settings 的 servers 字典可编辑。 */
-    function isOwned(row) {
-      return Boolean(row) && row.editable === true
-    }
-
+    /** 官方来源只读标签；服务器定义写面在官方连接器页（ADR-0004）。 */
     function rowSourceOf(row) {
       const source = row && row.source
       if (source === 'settings') return '官方设置'
@@ -1810,48 +1780,6 @@ const RANK_ORDER = {
       return true
     }
 
-    /**
-     * 把 KEY=VALUE 的多行文本解析成字符串对象（env / headers 共用）。
-     *
-     * 空行跳过；每行必须有非空键与等号，否则抛出带行号的可读错误。值里可以再有等号。
-     * 用 defineProperty 赋值，`__proto__` 这类键不会改写原型。
-     */
-    function parseKeyValueText(text, label) {
-      const name = typeof label === 'string' && label !== '' ? label : '条目'
-      const out = {}
-      const lines = String(text === null || text === undefined ? '' : text).split(/\r?\n/)
-      for (let index = 0; index < lines.length; index += 1) {
-        const line = lines[index].trim()
-        if (line === '') continue
-        const at = line.indexOf('=')
-        if (at < 0) throw new Error(name + '第 ' + (index + 1) + ' 行缺少「=」，格式应为 KEY=VALUE')
-        const key = line.slice(0, at).trim()
-        if (key === '') throw new Error(name + '第 ' + (index + 1) + ' 行缺少键名，格式应为 KEY=VALUE')
-        const value = line.slice(at + 1).trim()
-        Object.defineProperty(out, key, { value: value, enumerable: true, writable: true, configurable: true })
-      }
-      return out
-    }
-
-    /** 把对象格式化成每行一项的 KEY=VALUE 文本，供表单回显。 */
-    function formatKeyValueText(value) {
-      if (value === null || value === undefined || typeof value !== 'object' || Array.isArray(value)) return ''
-      return Object.keys(value)
-        .map((key) => {
-          const item = value[key]
-          const text = typeof item === 'string' ? item : item === null || item === undefined ? '' : String(item)
-          return key + '=' + text
-        })
-        .join('\n')
-    }
-
-    /** 把视图的 revision 附到写请求上：只有拿到数字修订号才带 expectedRevision。 */
-    function withRevision(body, revision) {
-      return typeof revision === 'number' && Number.isFinite(revision)
-        ? { ...body, expectedRevision: revision }
-        : body
-    }
-
 
     const PANEL_ID = 'mcp-pack'
     const CHIP_ID = 'mcp-pack-chip'
@@ -1861,29 +1789,6 @@ const RANK_ORDER = {
     let __settingsView = null
     /** 外壳渲染合并弹层时把本域的 host 交出去（只有 model 的弹层用它）。 */
     let __chipHost = null
-
-    /** 官方每台服务器的加载方式：eager=常驻，on-demand=按需。 */
-    const TOOL_LOADING_OPTIONS = [
-      { value: 'eager', label: '常驻' },
-      { value: 'on-demand', label: '按需' },
-    ]
-    /** 新增服务器默认走官方按需加载。 */
-    const DEFAULT_TOOL_LOADING = 'on-demand'
-
-    /** 保存成功后说明哪些凭据被自动写入/更新/复用（只含引用名，不含值）。 */
-    function credentialNotice(credentials) {
-      if (!Array.isArray(credentials) || credentials.length === 0) return ''
-      const pick = (action) => credentials.filter((item) => item && item.action === action && typeof item.ref === 'string').map((item) => item.ref)
-      const added = pick('added')
-      const updated = pick('updated')
-      const reused = pick('reused')
-      const parts = []
-      if (added.length > 0) parts.push('已写入官方凭据存储（.credentials.yaml 的 refs）：' + added.join('、'))
-      if (updated.length > 0) parts.push('已更新凭据：' + updated.join('、'))
-      if (reused.length > 0) parts.push('复用已有同值凭据：' + reused.join('、'))
-      if (parts.length === 0) return ''
-      return parts.join('；') + '。表单里的明文已自动改写成 ${credential:引用名}，不用手工编辑凭据文件。'
-    }
 
     /**
      * chip 文字隐藏的断点。
@@ -2453,14 +2358,15 @@ const RANK_ORDER = {
     /**
      * 设置 → MCP Pack。
      *
-     * 四页：MCP 管官方 mcp-manager 的服务器（定义、全局开关、toolLoading），分组管
-     * 结构（行与分组），分包管 pack 名册与包内工作区开关，工作区管目录到 pack 的绑定。
+     * 四页：MCP 只读展示官方 mcp-manager 的服务器清单与状态（服务器定义、官方停用态
+     * 与 toolLoading 归官方「插件 → 连接器 → 自定义 MCP 服务器」页），分组管结构
+     * （行与分组），分包管 pack 名册与包内工作区开关，工作区管目录到 pack 的绑定。
      * 「当前页」与「默认页」是两件事：切页只改当前页，打开设置时落在哪一页由顶部那组
      * 选项写盘（`ui.defaultTab`）——两者混成一个状态时，「临时看一眼分包」会顺手改掉
      * 用户的默认页。
      *
-     * 开关、绑定、归属、改名一律先入队（`usePending`），点「保存」才整批写盘；
-     * 删除是当场写盘的例外。
+     * 工作区可见性策略（开关、绑定、归属、改名）一律先入队（`usePending`），点「保存」
+     * 才整批写盘；删除是当场写盘的例外。服务器定义只读，不在此页写入（ADR-0004）。
      */
     function SettingsPanel(props) {
       const host = props.host
@@ -2470,14 +2376,6 @@ const RANK_ORDER = {
       const [tab, setTab] = useState(null)
       const [diag, setDiag] = useState(null)
       const [busy, setBusy] = useState(false)
-
-      /** 自检快照在服务器增删或重启之后要重读，否则只能重开面板才看到变化。 */
-      const reloadDiag = useCallback(() => {
-        api.diag().then(
-          (value) => setDiag(value),
-          () => setDiag(null),
-        )
-      }, [])
 
       useEffect(() => {
         let alive = true
@@ -2548,13 +2446,6 @@ const RANK_ORDER = {
        */
       const packDeps = (packId) => (command) => command.op !== 'duplicatePack' && command.packId === packId
 
-      /** 引用某一行的待保存命令：行级开关、归属。托管定义删掉后这些命令落不了地。 */
-      const rowDeps = (rowKey) => (command) => {
-        if (command.op === 'packRow') return command.rowKey === rowKey
-        if (command.op === 'assign') return command.rowKey === rowKey
-        return false
-      }
-
       const base = state.data
       // 有待保存改动时，面板按「试算视图」渲染；否则就是真实视图。
       const data = pending.preview.data !== null ? pending.preview.data : base
@@ -2600,7 +2491,7 @@ const RANK_ORDER = {
         h(
           'div',
           { style: { ...S.hint, marginTop: '8px' } },
-          '一张 pack 只是一套具名的工作区开关策略：工作区绑到哪个 pack，就按哪套开关生效；未绑定按默认。加载方式（常驻/按需）是官方每台服务器配置里的 toolLoading，在「MCP」页查看和修改；分包只决定工作区开关。改动先攒着，点「保存」才写盘。',
+          '一张 pack 只是一套具名的工作区开关策略：工作区绑到哪个 pack，就按哪套开关生效；未绑定按默认。加载方式（常驻/按需）是官方每台服务器配置里的 toolLoading，在「MCP」页只读查看；服务器定义的增删改、测试连接与停用在官方「插件 → 连接器 → 自定义 MCP 服务器」页；分包只决定工作区开关。改动先攒着，点「保存」才写盘。',
         ),
         data.complete === false
           ? h(
@@ -2662,22 +2553,7 @@ const RANK_ORDER = {
           ? h(
               'div',
               null,
-              h(ServersBlock, {
-                data: data,
-                reload: view.reload,
-                pending: pending,
-                reloadDiag: reloadDiag,
-              }),
-              h(RowsBoard, {
-                data: data,
-                base: base,
-                queue: enqueue,
-                pending: pending,
-                notify: notify,
-                rowDeps: rowDeps,
-                reload: view.reload,
-                reloadDiag: reloadDiag,
-              }),
+              h(RowsBoard, { data: data }),
             )
           : null,
         current === 'packs'
@@ -2755,7 +2631,7 @@ const RANK_ORDER = {
      * 「分组」页：只做结构，不做策略。
      *
      * 按分组折叠展示成员，展开后在行内直接改归属；工作区开关不在这里——它们属于 pack，
-     * 由「分包」页按 pack 设置；加载方式在「MCP」页每台服务器配置里改。一页只做一件事，
+     * 由「分包」页按 pack 设置；加载方式在「MCP」页只读查看。一页只做一件事，
      * 否则同一个开关会有两个入口。
      *
      * 顺序是「新建 → 搜索 → 列表」：新建入口在列表底下时，用户要滚到最底才看得见。
@@ -2872,7 +2748,7 @@ const RANK_ORDER = {
         h(
           'div',
           { style: { ...S.hint, marginBottom: '6px' } },
-          '点分组展开成员，在行内直接改归属。工作区开关去「分包」页按 pack 设置；加载方式在「MCP」页每台服务器配置里改。',
+          '点分组展开成员，在行内直接改归属。工作区开关去「分包」页按 pack 设置；加载方式在「MCP」页只读查看。',
         ),
         h(GroupCreator, {
           onCreate: (name) => queue([{ op: 'createGroup', name: name }]),
@@ -3051,16 +2927,15 @@ const RANK_ORDER = {
     }
 
     /**
-     * 「MCP」页的上块：官方 mcp-manager 服务器清单。
+     * 「MCP」页的上块：官方 mcp-manager 服务器只读清单。
      *
-     * 服务器定义、官方全局开关与 toolLoading 都来自官方 Settings；分包只决定工作区
-     * 开关。可编辑条目整表单走 save，官方全局开关即时 patch，删除只在 removable 时
-     * 出现；registered / retained 只读展示。
+     * 服务器定义、toolLoading 与官方停用态都归官方「插件 → 连接器 → 自定义 MCP 服务器」
+     * 页（ADR-0004）；本页只读展示，增删改、测试连接、停用都去官方页。工作区可见性
+     * 开关在「分包」页按 pack 设置。
      */
     function RowsBoard(props) {
       const data = props.data || {}
       const rows = rowsOf(data)
-      const revision = data.revision === undefined ? null : data.revision
       return h(
         'div',
         { style: S.block },
@@ -3069,306 +2944,35 @@ const RANK_ORDER = {
           { style: { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' } },
           h('div', { style: S.blockTitle }, '官方 MCP 服务器'),
           h('span', { style: S.stat }, rows.length + ' 台'),
+          h('span', { style: S.badge }, '只读'),
         ),
         h(
           'div',
           { style: { ...S.hint, marginBottom: '8px' } },
-          '服务器定义、加载方式（toolLoading）与官方全局开关来自官方 mcp-manager；分包只决定各工作区里的开关。',
+          '官方 MCP 服务器的只读清单（来自官方 mcp-manager，含官方已停用的服务器）。新增、编辑、删除、测试连接与停用请到官方「插件 → 连接器 → 自定义 MCP 服务器」页；本页不写服务器定义。工作区开关在「分包」页按 pack 设置。',
         ),
         rows.length === 0
           ? h('div', { style: S.empty }, '官方 mcp-manager 里还没有服务器。')
-          : rows.map((row) =>
-              h(RowEditor, {
-                key: rowKeyOf(row),
-                row: row,
-                revision: revision,
-                pending: props.pending,
-                notify: props.notify,
-                rowDeps: props.rowDeps,
-                reload: props.reload,
-                reloadDiag: props.reloadDiag,
-              }),
-            ),
+          : rows.map((row) => h(RowEditor, { key: rowKeyOf(row), row: row })),
       )
     }
 
     /**
-     * 可编辑服务器的整表单：保存走官方 `save`，成功后由 RowEditor 重读视图并刷新试算。
+     * MCP 页的一行只读视图：行头常驻，展开后是官方状态、加载方式、来源与定义摘要。
      *
-     * stdio 与 http 共用组件但各自持有字段状态；Hook 顺序不随传输分支变化。
+     * 服务器定义面归官方连接器页（ADR-0004）：这里不渲染任何写控件。停用行
+     * （officialEnabled=false、status=null）仍只读展示，状态写「官方已停用」。
      */
-    function ServerForm(props) {
-      const row = props.row || {}
-      const config = row.config && typeof row.config === 'object' ? row.config : {}
-      const stdio = row.transport === 'stdio'
-      const [command, setCommand] = useState(typeof config.command === 'string' ? config.command : '')
-      const [args, setArgs] = useState(Array.isArray(config.args) ? config.args.join(' ') : '')
-      const [env, setEnv] = useState(formatKeyValueText(config.env))
-      const [cwd, setCwd] = useState(typeof config.cwd === 'string' ? config.cwd : '')
-      const [url, setUrl] = useState(typeof config.url === 'string' ? config.url : '')
-      const [headers, setHeaders] = useState(formatKeyValueText(config.headers))
-      const [toolLoading, setToolLoading] = useState(row.toolLoading === 'eager' ? 'eager' : 'on-demand')
-      const [busy, setBusy] = useState(false)
-      const [error, setError] = useState(null)
-      const [notice, setNotice] = useState(null)
-
-      const submit = () => {
-        if (busy) return
-        let def
-        try {
-          if (stdio) {
-            const commandText = command.trim()
-            if (commandText === '') throw new Error('stdio 需要填写 command')
-            def = {
-              transport: 'stdio',
-              command: commandText,
-              args: args
-                .split(/\s+/)
-                .map((item) => item.trim())
-                .filter((item) => item !== ''),
-              env: parseKeyValueText(env, '环境变量'),
-              // 总是显式发送 cwd：空串表示清掉旧的工作目录。
-              cwd: cwd.trim(),
-            }
-          } else {
-            const urlText = url.trim()
-            if (urlText === '') throw new Error('streamable-http 需要填写 url')
-            def = { transport: 'streamable-http', url: urlText, headers: parseKeyValueText(headers, '请求头') }
-          }
-        } catch (cause) {
-          setError(String(cause.message || cause))
-          return
-        }
-        setBusy(true)
-        setError(null)
-        setNotice(null)
-        api.servers(
-          withRevision({ op: 'save', name: rowNameOf(row), def: def, toolLoading: toolLoading }, props.revision),
-        ).then(
-          (result) => {
-            setBusy(false)
-            const savedFields = result && result.fields
-            if (savedFields && typeof savedFields === 'object') {
-              // 立即用保存后的模板回填输入框，不把刚才粘贴的明文留在组件状态里。
-              if (savedFields.transport === 'stdio') {
-                if (typeof savedFields.command === 'string') setCommand(savedFields.command)
-                if (Array.isArray(savedFields.args)) setArgs(savedFields.args.join(' '))
-                if (savedFields.env && typeof savedFields.env === 'object') setEnv(formatKeyValueText(savedFields.env))
-                if (typeof savedFields.cwd === 'string') setCwd(savedFields.cwd)
-              } else if (savedFields.transport === 'streamable-http') {
-                if (typeof savedFields.url === 'string') setUrl(savedFields.url)
-                if (savedFields.headers && typeof savedFields.headers === 'object') setHeaders(formatKeyValueText(savedFields.headers))
-              }
-            }
-            const text = credentialNotice(result && result.credentials)
-            if (text !== '') setNotice(text)
-            if (props.onSaved) props.onSaved(result)
-          },
-          (cause) => {
-            setBusy(false)
-            setError(String(cause.message || cause))
-          },
-        )
-      }
-
-      const field = (label, control) =>
-        h('div', { style: S.field }, h('span', { style: S.fieldLabel }, label), control)
-
-      return h(
-        'div',
-        { style: { display: 'grid', gap: '8px' } },
-        stdio
-          ? h(
-              'div',
-              { style: { display: 'grid', gap: '8px' } },
-              field(
-                'command',
-                h('input', {
-                  style: S.toolInput,
-                  placeholder: 'command，例如 npx',
-                  'aria-label': 'command',
-                  value: command,
-                  onChange: (event) => setCommand(event.target.value),
-                }),
-              ),
-              field(
-                '参数',
-                h('input', {
-                  style: S.toolInput,
-                  placeholder: '参数，空格分隔',
-                  'aria-label': 'args',
-                  value: args,
-                  onChange: (event) => setArgs(event.target.value),
-                }),
-              ),
-              field(
-                '环境变量',
-                h('textarea', {
-                  style: S.multiInput,
-                  placeholder: '环境变量，每行一项 KEY=VALUE（可选）；如 API_KEY=sk-你的key（保存时自动转存为凭据）',
-                  'aria-label': 'env',
-                  value: env,
-                  onChange: (event) => setEnv(event.target.value),
-                }),
-              ),
-              field(
-                '工作目录',
-                h('input', {
-                  style: S.toolInput,
-                  placeholder: 'cwd（可选）',
-                  'aria-label': 'cwd',
-                  value: cwd,
-                  onChange: (event) => setCwd(event.target.value),
-                }),
-              ),
-            )
-          : h(
-              'div',
-              { style: { display: 'grid', gap: '8px' } },
-              field(
-                'URL',
-                h('input', {
-                  style: S.toolInput,
-                  placeholder: 'url，例如 http://127.0.0.1:8080/mcp?token=你的token（保存时自动转存为凭据）',
-                  'aria-label': 'url',
-                  value: url,
-                  onChange: (event) => setUrl(event.target.value),
-                }),
-              ),
-              field(
-                '请求头',
-                h('textarea', {
-                  style: S.multiInput,
-                  placeholder: '请求头，每行一项 KEY=VALUE（可选）；如 Authorization=Bearer 你的token（保存时自动转存为凭据）',
-                  'aria-label': 'headers',
-                  value: headers,
-                  onChange: (event) => setHeaders(event.target.value),
-                }),
-              ),
-            ),
-        h(
-          'div',
-          { style: { ...S.hint, lineHeight: 1.6 } },
-          stdio
-            ? 'key/token 直接填在环境变量或参数里即可（如 API_KEY=sk-xxx、--token sk-xxx）：保存时自动把敏感名称（如 API_KEY、--token）或看起来像密钥的值写入官方凭据存储 .credentials.yaml 的 refs，并把这里改写成 ${credential:自动生成的引用名}；MODE=fast 这类普通值保持明文，不用手工编辑凭据文件。'
-            : 'key/token 直接填在 URL（query 或路径段）或请求头里即可（如 ?token=abc123、Authorization=Bearer sk-xxx）：保存时自动把敏感参数、敏感请求头或看起来像密钥的值写入官方凭据存储 .credentials.yaml 的 refs，并把这里改写成 ${credential:自动生成的引用名}；普通请求头（如 X-Trace）保持明文，不用手工编辑凭据文件。',
-        ),
-        h(
-          'div',
-          { style: S.field },
-          h('span', { style: S.fieldLabel }, '加载方式'),
-          h(
-            'div',
-            { style: { flex: '0 0 auto', minWidth: '150px' } },
-            h(McpPicker, {
-              value: toolLoading,
-              options: TOOL_LOADING_OPTIONS,
-              onChange: (next) => setToolLoading(next),
-            }),
-          ),
-          h('span', { style: S.hint }, '常驻 = eager；按需 = on-demand。保存后写入官方服务器配置。'),
-        ),
-        notice ? h('div', { style: { ...S.hint, color: T.ok || T.accent || T.text } }, notice) : null,
-        error ? h('div', { style: S.error }, error) : null,
-        h(
-          'div',
-          { style: { display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '8px' } },
-          h(Button, { variant: 'primary', disabled: busy, onClick: submit }, busy ? '保存中…' : '保存'),
-        ),
-      )
-    }
-
-    /** MCP 页的一行：行头常驻，展开后是官方服务器状态、全局开关与可编辑表单。 */
     function RowEditor(props) {
       const row = props.row || {}
-      const revision = props.revision === undefined ? null : props.revision
       const [open, setOpen] = useState(false)
-      const [error, setError] = useState(null)
-      const [busy, setBusy] = useState(false)
-      const [removing, setRemoving] = useState(false)
       const rowKey = rowKeyOf(row)
       const name = rowNameOf(row)
       const source = rowSourceOf(row)
-      const editable = isOwned(row)
-      const removable = row.removable === true
-      const config = row.config && typeof row.config === 'object' ? row.config : null
       const loadingText = toolLoadingLabel(row.toolLoading)
-      const stateText = statusStateOf(row.status)
-
-      /** 重读视图后让试算跟着重算：定义的增删走独立路由，不经过待保存队列。 */
-      const refresh = () => {
-        const reloaded = props.reload ? props.reload() : undefined
-        return Promise.resolve(reloaded).then(() => {
-          if (props.pending) {
-            props.pending.resetPreview()
-            props.pending.refresh()
-          }
-          if (props.reloadDiag) props.reloadDiag()
-        })
-      }
-
-      // 官方全局开关即时写：不进待保存队列；冲突等错误留在这一行上。
-      const patchOfficialEnabled = (next) => {
-        if (!editable) return
-        setError(null)
-        setBusy(true)
-        api.servers(withRevision({ op: 'patch', name: name, patch: { officialEnabled: next } }, revision)).then(
-          () => {
-            setBusy(false)
-            refresh()
-          },
-          (cause) => {
-            setBusy(false)
-            setError(String(cause.message || cause))
-          },
-        )
-      }
-
-      const restart = () => {
-        setError(null)
-        setBusy(true)
-        api.servers({ op: 'restart', name: name }).then(
-          () => {
-            setBusy(false)
-            refresh()
-          },
-          (cause) => {
-            setBusy(false)
-            setError(String(cause.message || cause))
-          },
-        )
-      }
-
-      // 只有 removable 的行才给删除，并且只删官方 Settings 用户层的覆盖。
-      const removeServer = () => {
-        if (!removable || busy) return
-        const removed = props.pending && props.rowDeps ? props.pending.drop(props.rowDeps(rowKey)) : 0
-        if (removed > 0 && props.notify) props.notify('已删除「' + name + '」，并丢弃对它的 ' + removed + ' 项未保存改动')
-        setError(null)
-        setBusy(true)
-        setRemoving(true)
-        api.servers(withRevision({ op: 'remove', name: name }, revision)).then(
-          () => {
-            // 保持「删除中…」直到重读完成，不让按钮在列表刷新前闪回「删除」。
-            Promise.resolve(refresh()).then(
-              () => {
-                setBusy(false)
-                setRemoving(false)
-              },
-              (cause) => {
-                setBusy(false)
-                setRemoving(false)
-                setError(String(cause.message || cause))
-              },
-            )
-          },
-          (cause) => {
-            setBusy(false)
-            setRemoving(false)
-            setError(String(cause.message || cause))
-          },
-        )
-      }
+      const officialOff = row.officialEnabled === false
+      const stateText = officialOff ? '官方已停用' : statusStateOf(row.status)
+      const definition = typeof row.definition === 'string' ? row.definition : ''
 
       return h(
         'div',
@@ -3386,36 +2990,27 @@ const RANK_ORDER = {
               name,
               h('span', { style: S.badge }, rowTransportOf(row)),
               source !== '' ? h('span', { style: S.badge }, source) : null,
+              officialOff ? h('span', { style: S.badge }, '官方已停用') : null,
             ),
-            h('div', { style: { ...S.rowMeta, ...S.mono } }, rowKey),
+            h(
+              'div',
+              { style: { ...S.rowMeta, ...S.mono } },
+              definition !== '' ? rowKey + ' · ' + definition : rowKey,
+            ),
           ),
           h(
             'span',
             {
               style: {
                 ...S.hint,
-                flex: '0 1 auto',
-                minWidth: '80px',
+                flex: '0 0 auto',
                 whiteSpace: 'nowrap',
-                overflow: 'hidden',
-                textOverflow: 'ellipsis',
                 textAlign: 'right',
               },
             },
             '状态：' + stateText + ' · 加载：' + loadingText,
           ),
-          removable
-            ? h(ConfirmButton, {
-                // 文案走「删除 → 确认」两段：红色只在确认态出现。
-                title: removing ? '正在删除服务器定义…' : '删除这台服务器在官方 Settings 用户层的配置（不可撤销）',
-                label: removing ? '删除中…' : '删除',
-                disabled: busy,
-                onConfirm: removeServer,
-              })
-            : null,
         ),
-        // 失败必须留在这一行上：保存冲突、删除失败都在原位显示。
-        error ? h('div', { style: { ...S.error, paddingLeft: '22px' } }, error) : null,
         open
           ? h(
               'div',
@@ -3424,7 +3019,7 @@ const RANK_ORDER = {
                 'div',
                 { style: S.field },
                 h('span', { style: S.fieldLabel }, '官方状态'),
-                h('span', { style: S.hint }, stateText),
+                h('span', { style: S.hint }, stateText + '（只读）'),
               ),
               h(
                 'div',
@@ -3441,36 +3036,22 @@ const RANK_ORDER = {
               h(
                 'div',
                 { style: S.field },
-                h('span', { style: S.fieldLabel }, '官方全局开关'),
-                editable
-                  ? h(Switch, {
-                      on: row.officialEnabled === true,
-                      onChange: patchOfficialEnabled,
-                      disabled: busy,
-                    })
-                  : h('span', { style: S.hint }, row.officialEnabled === true ? '已开启（只读）' : '已关闭（只读）'),
-                h(
-                  'span',
-                  { style: S.hint },
-                  editable ? '即时写入官方 Settings，不进待保存队列。' : '只读：这台服务器来自官方 manager 的注册或保留条目。',
-                ),
+                h('span', { style: S.fieldLabel }, '来源'),
+                h('span', { style: S.hint }, source !== '' ? source + '（只读）' : '只读'),
               ),
               h(
                 'div',
                 { style: S.field },
-                h('span', { style: S.fieldLabel }, '连接'),
-                h(Button, { variant: 'quiet', onClick: restart, disabled: busy }, '重启连接'),
-                row.definition ? h('span', { style: { ...S.hint, ...S.mono, wordBreak: 'break-word' } }, row.definition) : null,
+                h('span', { style: S.fieldLabel }, '定义'),
+                definition !== ''
+                  ? h('span', { style: { ...S.hint, ...S.mono, wordBreak: 'break-word' } }, definition)
+                  : h('span', { style: S.hint }, '（无摘要）'),
               ),
-              editable && config !== null && (row.transport === 'stdio' || row.transport === 'streamable-http')
-                ? h(ServerForm, { row: row, revision: revision, onSaved: refresh })
-                : h(
-                    'div',
-                    { style: S.hint },
-                    editable
-                      ? '该服务器的传输或配置快照暂不支持在此编辑，可在官方配置里修改。'
-                      : '只读：这台服务器不在官方 Settings 的可编辑服务器清单里。',
-                  ),
+              h(
+                'div',
+                { style: S.hint },
+                '只读展示：定义、加载方式与停用态由官方连接器「插件 → 连接器 → 自定义 MCP 服务器」页管理。',
+              ),
             )
           : null,
       )
@@ -3538,237 +3119,6 @@ const RANK_ORDER = {
             onChange: (next) => queue([{ op: 'packRow', packId: pack.id, rowKey: rowKey, patch: { enabled: next } }]),
           }),
         ),
-      )
-    }
-
-    /**
-     * 新增官方服务器。
-     *
-     * 定义写入官方 Settings 的 `mcp-manager` 命名空间（新契约 `save`），默认按需加载；
-     * 与分包的工作区开关无关。成功后重读视图、刷新试算与自检。
-     */
-    function ServersBlock(props) {
-      const reload = props.reload
-      const [adding, setAdding] = useState(false)
-      const [name, setName] = useState('')
-      const [transport, setTransport] = useState('stdio')
-      const [command, setCommand] = useState('')
-      const [args, setArgs] = useState('')
-      const [env, setEnv] = useState('')
-      const [cwd, setCwd] = useState('')
-      const [url, setUrl] = useState('')
-      const [headers, setHeaders] = useState('')
-      const [busy, setBusy] = useState(false)
-      const [error, setError] = useState('')
-      const [notice, setNotice] = useState('')
-
-      /**
-       * 表单里的单行输入：独占一行、撑满宽度。
-       *
-       * `S.input` 是给横排工具条用的（`flex: 1 1 200px`）；放进普通 block 容器里它退回
-       * `display: inline-block`，宽度按默认字符数算——url 与 env 会挤在同一行，两者都只有
-       * 二十来个字符宽。
-       */
-      const WIDE_INPUT = {
-        ...S.input,
-        display: 'block',
-        boxSizing: 'border-box',
-        width: '100%',
-        minWidth: '0',
-        marginTop: '8px',
-      }
-      const WIDE_MULTI = {
-        ...WIDE_INPUT,
-        ...S.multiInput,
-        display: 'block',
-        boxSizing: 'border-box',
-        width: '100%',
-        minWidth: '0',
-        marginTop: '8px',
-      }
-
-      const close = () => {
-        setAdding(false)
-        setName('')
-        setCommand('')
-        setArgs('')
-        setEnv('')
-        setCwd('')
-        setUrl('')
-        setHeaders('')
-      }
-
-      const submit = () => {
-        const trimmed = name.trim()
-        if (trimmed === '') {
-          setError('先给 server 起个名字')
-          return
-        }
-        let def
-        try {
-          if (transport === 'stdio') {
-            const commandText = command.trim()
-            if (commandText === '') throw new Error('stdio 需要填写 command')
-            def = {
-              transport: 'stdio',
-              command: commandText,
-              args: args
-                .split(/\s+/)
-                .map((item) => item.trim())
-                .filter((item) => item !== ''),
-              env: parseKeyValueText(env, '环境变量'),
-              cwd: cwd.trim(),
-            }
-          } else {
-            const urlText = url.trim()
-            if (urlText === '') throw new Error('streamable-http 需要填写 url')
-            def = { transport: 'streamable-http', url: urlText, headers: parseKeyValueText(headers, '请求头') }
-          }
-        } catch (cause) {
-          setError(String(cause.message || cause))
-          return
-        }
-        setBusy(true)
-        setError('')
-        setNotice('')
-        /** 收尾：重载 → 重算试算视图 → 重读运行期自检。 */
-        const done = () => {
-          setBusy(false)
-          close()
-          const reloaded = reload ? reload() : undefined
-          Promise.resolve(reloaded).then(() => {
-            if (props.pending) {
-              props.pending.resetPreview()
-              props.pending.refresh()
-            }
-            if (props.reloadDiag) props.reloadDiag()
-          })
-        }
-        const revision = props.data ? props.data.revision : null
-        api
-          .servers(
-            withRevision(
-              { op: 'save', name: trimmed, def: def, toolLoading: DEFAULT_TOOL_LOADING },
-              revision,
-            ),
-          )
-          .then((result) => {
-            const text = credentialNotice(result && result.credentials)
-            if (text !== '') setNotice(text)
-            done()
-          }, (cause) => {
-            setBusy(false)
-            setError(String(cause.message || cause))
-          })
-      }
-
-      return h(
-        'div',
-        { style: S.block },
-        h('div', { style: S.blockTitle }, '新增服务器'),
-        h(
-          'div',
-          { style: { ...S.hint, marginBottom: '8px' } },
-          '服务器定义写入官方 mcp-manager 的 Settings，默认按需加载（on-demand）；与分包里的工作区开关无关。删除入口在上面的服务器清单里。',
-        ),
-        adding
-          ? h(
-              'div',
-              { style: { marginTop: '8px' } },
-              h(
-                'div',
-                { style: { display: 'flex', gap: '8px', flexWrap: 'wrap' } },
-                h('input', {
-                  style: { ...S.input, flex: '1 1 140px' },
-                  placeholder: 'serverName，字母数字_-，最多 32 字符',
-                  value: name,
-                  onChange: (event) => setName(event.target.value),
-                }),
-                h(
-                  'div',
-                  { style: { flex: '0 0 auto', minWidth: '120px' } },
-                  h(McpPicker, {
-                    value: transport,
-                    options: [
-                      { value: 'stdio', label: 'stdio' },
-                      { value: 'streamable-http', label: 'HTTP' },
-                    ],
-                    onChange: (next) => setTransport(next),
-                  }),
-                ),
-              ),
-              transport === 'stdio'
-                ? h(
-                    'div',
-                    null,
-                    h('input', {
-                      style: WIDE_INPUT,
-                      placeholder: 'command，例如 npx',
-                      'aria-label': 'command',
-                      value: command,
-                      onChange: (event) => setCommand(event.target.value),
-                    }),
-                    h('input', {
-                      style: WIDE_INPUT,
-                      placeholder: '参数，空格分隔',
-                      'aria-label': 'args',
-                      value: args,
-                      onChange: (event) => setArgs(event.target.value),
-                    }),
-                    h('textarea', {
-                      style: WIDE_MULTI,
-                      placeholder: '环境变量，每行一项 KEY=VALUE（可选）；如 API_KEY=sk-你的key（保存时自动转存为凭据）',
-                      'aria-label': 'env',
-                      value: env,
-                      onChange: (event) => setEnv(event.target.value),
-                    }),
-                    h('input', {
-                      style: WIDE_INPUT,
-                      placeholder: 'cwd，工作目录（可选）',
-                      'aria-label': 'cwd',
-                      value: cwd,
-                      onChange: (event) => setCwd(event.target.value),
-                    }),
-                  )
-                : h(
-                    'div',
-                    null,
-                    h('input', {
-                      style: WIDE_INPUT,
-                      placeholder: 'url，例如 http://127.0.0.1:8080/mcp?token=你的token（保存时自动转存为凭据）',
-                      'aria-label': 'url',
-                      value: url,
-                      onChange: (event) => setUrl(event.target.value),
-                    }),
-                    h('textarea', {
-                      style: WIDE_MULTI,
-                      placeholder: '请求头，每行一项 KEY=VALUE（可选）；如 Authorization=Bearer 你的token（保存时自动转存为凭据）',
-                      'aria-label': 'headers',
-                      value: headers,
-                      onChange: (event) => setHeaders(event.target.value),
-                    }),
-                  ),
-              h(
-                'div',
-                { style: { ...S.hint, marginTop: '8px', lineHeight: 1.6 } },
-                transport === 'stdio'
-                  ? 'key/token 直接填在环境变量或参数里即可（如 API_KEY=sk-xxx、--token sk-xxx）：保存时自动把敏感名称（如 API_KEY、--token）或看起来像密钥的值写入官方凭据存储 .credentials.yaml 的 refs，并把这里改写成 ${credential:自动生成的引用名}；MODE=fast 这类普通值保持明文，不用手工编辑凭据文件。'
-                  : 'key/token 直接填在 URL（query 或路径段）或请求头里即可（如 ?token=abc123、Authorization=Bearer sk-xxx）：保存时自动把敏感参数、敏感请求头或看起来像密钥的值写入官方凭据存储 .credentials.yaml 的 refs，并把这里改写成 ${credential:自动生成的引用名}；普通请求头（如 X-Trace）保持明文，不用手工编辑凭据文件。',
-              ),
-              h(
-                'div',
-                { style: { display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '8px' } },
-                h(Button, { variant: 'quiet', onClick: close }, '取消'),
-                h(Button, { variant: 'primary', disabled: busy, onClick: submit }, busy ? '保存中…' : '保存'),
-              ),
-            )
-          : h(
-              'div',
-              { style: { display: 'flex', justifyContent: 'flex-end', marginTop: '8px' } },
-              h(Button, { onClick: () => setAdding(true) }, '新增服务器'),
-            ),
-        notice !== '' ? h('div', { style: { ...S.hint, color: T.ok || T.accent || T.text } }, notice) : null,
-        error ? h('div', { style: S.error }, error) : null,
       )
     }
 
@@ -4093,7 +3443,7 @@ const RANK_ORDER = {
           h(
             'div',
             { style: { ...S.hint, marginBottom: '8px' } },
-            '组与行都只决定工作区开关：显式打开/关闭压过上一层，「跟随」表示这张 pack 不表态。加载方式（常驻/按需）是官方每台服务器的配置，在「MCP」页查看和修改。',
+            '组与行都只决定工作区开关：显式打开/关闭压过上一层，「跟随」表示这张 pack 不表态。加载方式（常驻/按需）是官方每台服务器的配置，在「MCP」页只读查看。',
           ),
           groups.groups.length === 0
             ? h('div', { style: S.hint }, '还没有分组。到「分组」页新建，或直接在下面逐行设置。')
@@ -4325,13 +3675,11 @@ const RANK_ORDER = {
         usePending,
         orderPacks,
         listWorkspaceCwds,
-        credentialNotice,
         TABS,
         GroupsPage,
         PackSettings,
         WorkspacePage,
         SettingsPanel,
-        ServersBlock,
         RowsBoard,
         RowEditor,
         RowLine,
@@ -4341,13 +3689,9 @@ const RANK_ORDER = {
         rowNameOf,
         rowTransportOf,
         rowSourceOf,
-        isOwned,
         entryField,
         defaultEntryOf,
-        parseKeyValueText,
-        formatKeyValueText,
         toolLoadingLabel,
-        withRevision,
       },
       // `remote` 与 `remote.session` 都是独立服务名：只声明 `remote` 拿不到 session。
       // 声明是「服务在不在 ctx 上」的唯一开关；取用仍要 try/catch（ctx.get 对取不到的

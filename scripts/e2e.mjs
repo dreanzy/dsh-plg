@@ -210,6 +210,116 @@ async function readToken(logPath, timeoutMs = 30000) {
   throw new Error('拿不到启动 token：' + logPath)
 }
 
+/**
+ * 热增/热删测试路由 fixture 的源码。
+ *
+ * ADR-0004：官方「插件 → 连接器 → 自定义 MCP 服务器」把服务器定义写成 profile 组合里的
+ * `@deepseek-ai/dsh-mcp-manager/server` 行，写入口是官方 ConfigEditor 的 insert / remove。
+ * e2e 不能驱动浏览器，所以在隔离 profile 里装一个只用于本次运行的 bundle，注册两条测试路由，
+ * 请求时调用官方 `ctx.get('configEditor').insert/remove`——与官方连接器页同一写入路径，
+ * 不是 Space Pack 的写面（Space Pack 的 `/servers` 已删除）。fixture 只在 `.tmp/e2e` 下生成，
+ * 不入库、不碰真实 profile。
+ */
+const HOT_FIXTURE = 'e2e-mcp-hot-fixture'
+const HOT_FIXTURE_SOURCE = [
+  "export const name = 'e2e-mcp-hot-fixture'",
+  "export const inject = ['connection']",
+  '',
+  "const SERVER_ROW = '@deepseek-ai/dsh-mcp-manager/server'",
+  "const NO_STORE = { 'cache-control': 'no-store' }",
+  'function ok(value) { return Response.json({ ok: true, value }, { headers: NO_STORE }) }',
+  'function fail(error) {',
+  "  return Response.json({ ok: false, error: { code: 'bad-request', message: String(error?.message ?? error) } }, { headers: NO_STORE })",
+  '}',
+  '',
+  '// 每个请求现取官方 configEditor：服务缺失时给出可读错误，不让异常冒泡成 500。',
+  'function editorOf(ctx) {',
+  '  let editor',
+  '  try {',
+  "    editor = ctx.get('configEditor')",
+  '  } catch (error) {',
+  "    throw new Error('configEditor 服务不可用：' + String(error?.message ?? error))",
+  '  }',
+  "  if (editor === null || typeof editor !== 'object' || typeof editor.insert !== 'function' || typeof editor.remove !== 'function' || typeof editor.configuration !== 'function') {",
+  "    throw new Error('configEditor 服务不可用（需要官方 config-editor 插件在运行）')",
+  '  }',
+  '  return editor',
+  '}',
+  '',
+  'function serverNameOf(body) {',
+  '  const value = body.serverName',
+  "  if (typeof value !== 'string' || value === '') throw new Error('serverName 必须是非空字符串')",
+  '  return value',
+  '}',
+  '',
+  'async function addServer(ctx, body) {',
+  '  const serverName = serverNameOf(body)',
+  '  const config = body.config',
+  "  if (config === null || typeof config !== 'object' || Array.isArray(config)) throw new Error('config 必须是对象')",
+  "  const id = 'mcp-server-' + serverName",
+  '  await editorOf(ctx).insert({ id, name: SERVER_ROW, config: { serverName, ...config } })',
+  '  return { id }',
+  '}',
+  '',
+  'async function removeServer(ctx, body) {',
+  '  const serverName = serverNameOf(body)',
+  '  const editor = editorOf(ctx)',
+  "  const id = 'mcp-server-' + serverName",
+  '  const rows = editor.configuration()',
+  '  const row = Array.isArray(rows) ? rows.find((item) => item?.entry?.options?.id === id) : undefined',
+  "  if (row === undefined) throw new Error('找不到官方服务器行：' + id)",
+  '  await editor.remove(row.entry)',
+  '  return { removed: id }',
+  '}',
+  '',
+  'export function apply(ctx) {',
+  '  let connection',
+  '  try {',
+  "    connection = ctx.get('connection')",
+  '  } catch (error) {',
+  "    ctx.logger?.warn?.('e2e-mcp-hot-fixture: 取不到 connection 服务，测试路由未注册：' + String(error?.message ?? error))",
+  '    return',
+  '  }',
+  "  const face = connection === null || typeof connection !== 'object' ? null : connection.fetch",
+  "  if (face === null || typeof face !== 'object' || typeof face.register !== 'function') {",
+  "    ctx.logger?.warn?.('e2e-mcp-hot-fixture: connection 服务没有 fetch.register，测试路由未注册')",
+  '    return',
+  '  }',
+  '  const route = (run) => async (request) => {',
+  '    try {',
+  '      let body = {}',
+  '      try {',
+  '        const parsed = await request.json()',
+  "        if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) body = parsed",
+  '      } catch {',
+  '        // 空体或非 JSON：交给 run 报可读的缺字段错误。',
+  '      }',
+  '      return ok(await run(ctx, body))',
+  '    } catch (error) {',
+  '      return fail(error)',
+  '    }',
+  '  }',
+  '  const disposers = []',
+  "  for (const [path, run] of [['/api/e2e-mcp-hot/add', addServer], ['/api/e2e-mcp-hot/remove', removeServer]]) {",
+  '    try {',
+  "      disposers.push(face.register({ path, methods: ['POST'], requestBody: 'buffered', fetch: route(run) }))",
+  '    } catch (error) {',
+  "      ctx.logger?.warn?.('e2e-mcp-hot-fixture: 注册路由失败（' + path + '）：' + String(error))",
+  '    }',
+  '  }',
+  '  ctx.effect(() => () => {',
+  '    for (const dispose of disposers.splice(0)) {',
+  '      try {',
+  '        const result = dispose()',
+  "        if (result !== null && typeof result === 'object' && typeof result.catch === 'function') result.catch(() => {})",
+  '      } catch {',
+  '        // 卸载失败只影响本次测试路由释放。',
+  '      }',
+  '    }',
+  '  })',
+  '}',
+]
+
 async function main() {
   // ---------- 建隔离 profile ----------
   // 上一轮的服务可能还没退干净，目录被占着时 rm 会 EBUSY。重试几次再放弃。
@@ -227,9 +337,84 @@ async function main() {
   const created = await run(...dshCommand([PROFILE, '--from-default-profile', 'web', '--dump-config']))
   if (created.code !== 0) throw new Error('建 profile 失败：' + created.stderr.slice(-800))
 
+  // ---------- 热增/热删测试路由 fixture ----------
+  //
+  // 建 profile 后、装包前把测试 bundle 写到 .tmp/e2e 下，再和其他包一起 link 进隔离 profile。
+  // 它只在本次运行存在（profile 用后即删），源码见 HOT_FIXTURE_SOURCE。
+  const hotFixtureDir = join(ROOT, '.tmp', 'e2e', 'mcp-hot-fixture')
+  await mkdir(join(hotFixtureDir, 'lib'), { recursive: true })
+  await writeFile(
+    join(hotFixtureDir, 'package.json'),
+    JSON.stringify(
+      {
+        name: HOT_FIXTURE,
+        version: '1.0.0',
+        type: 'module',
+        main: './lib/index.js',
+        dsh: { bundle: { patch: './cordis.patch.yml' } },
+      },
+      null,
+      2,
+    ),
+  )
+  await writeFile(join(hotFixtureDir, 'cordis.patch.yml'), [
+    '- insert:',
+    '    - id: ' + HOT_FIXTURE,
+    '      name: ' + HOT_FIXTURE,
+    '',
+  ].join('\n'))
+  await writeFile(join(hotFixtureDir, 'lib', 'index.js'), HOT_FIXTURE_SOURCE.join('\n') + '\n')
+
   const links = FROM_TARBALL ? await tarballTargets() : PACKAGES.map((pkg) => 'link:' + join(ROOT, 'packages', pkg))
+  // 测试路由 fixture 始终走 link：只有打包产物发现不了它，探针只打给隔离 profile。
+  links.push('link:' + hotFixtureDir)
   const installed = await run(...dshCommand(['plugin', '--profile', PROFILE, 'add', ...links]))
   if (installed.code !== 0) throw new Error('装包失败：' + installed.stderr.slice(-800))
+
+  // ---------- 官方服务器行 fixture（ADR-0004 只读 e2e） ----------
+  //
+  // 服务器定义的唯一写入口是官方「插件 → 连接器 → 自定义 MCP 服务器」，它把定义写成
+  // profile patch 里的 `@deepseek-ai/dsh-mcp-manager/server` 行（行 id `mcp-server-<名>`，
+  // 行自己的 `disabled` 是开关）。这里不经任何 Space Pack 路由，直接在起服务前把两条
+  // 官方服务器行写进隔离 profile 的 patch（与官方 configEditor.insert() 写出的 `- insert:`
+  // 同形），让只读清单在真实装配下读到它们：
+  // - e2e-row：停用行。官方 manager 不列它（不在 mcpManager.list()），只读清单必须仍经
+  //   configEditor.configuration() 列出它，策略键继续有效、不变成残留键。
+  // - e2e-shield：启用的 on-demand 行，用于真实会话的遮蔽记账断言。定义用 node 跑一个
+  //   立刻退出的脚本：连接失败不影响 manager 挂载该项与列出它。
+  const patchYaml = (value) => "'" + value.replaceAll("'", "''") + "'"
+  const patchPath = join(HOME, 'profiles', PROFILE, 'cordis.patch.yml')
+  let patchBefore = ''
+  try { patchBefore = await readFile(patchPath, 'utf8') } catch {}
+  // 新 profile 的 patch 模板是注释 + 顶格 `[]`（flow 空数组）。后面要接 block 序列项，
+  // 必须先把这个 `[]` 拿掉；文件里已有别的条目时（非空 flow、映射项等）不猜，按原样追加。
+  const templateLines = patchBefore.split(/\r?\n/)
+  const emptyFlowAt = templateLines.findIndex((line) => line.trim() === '[]')
+  if (emptyFlowAt >= 0 && templateLines.every((line, index) => index === emptyFlowAt || line.trim() === '' || line.trim().startsWith('#'))) {
+    patchBefore = ''
+  }
+  const serverRowLines = [
+    '- insert:',
+    '    - id: mcp-server-e2e-row',
+    "      name: '@deepseek-ai/dsh-mcp-manager/server'",
+    '      disabled: true',
+    '      config:',
+    '        serverName: e2e-row',
+    '        transport: stdio',
+    '        command: ' + patchYaml(process.execPath),
+    '        args: ["-e", "process.exit(0)"]',
+    '        toolLoading: on-demand',
+    '    - id: mcp-server-e2e-shield',
+    "      name: '@deepseek-ai/dsh-mcp-manager/server'",
+    '      config:',
+    '        serverName: e2e-shield',
+    '        transport: stdio',
+    '        command: ' + patchYaml(process.execPath),
+    '        args: ["-e", "process.exit(0)"]',
+    '        toolLoading: on-demand',
+  ]
+  const patchPrefix = patchBefore === '' || patchBefore.endsWith('\n') ? patchBefore : patchBefore + '\n'
+  await writeFile(patchPath, patchPrefix + '# e2e: 官方服务器行 fixture（profile patch insert，不经 Space Pack）\n' + serverRowLines.join('\n') + '\n')
 
   // 造一份 skill 清单：档位取值要四条不同档位的行才验得出来，隔离 profile 里
   // 默认一条都没有。
@@ -329,6 +514,18 @@ async function main() {
       try { json = JSON.parse(text) } catch { json = { raw: text.slice(0, 200) } }
       return { status: res.status, json }
     }
+
+    // ADR-0004 只读清单形状：RowView 不带 editable/removable，保留展示与状态字段；
+    // RowsView.availability 恰为 { ok, reason, manager }，RowsView 不带 revision。
+    const rowShapeOk = (row) => row !== undefined
+      && !('editable' in row) && !('removable' in row)
+      && typeof row.officialEnabled === 'boolean' && typeof row.configured === 'boolean'
+      && typeof row.source === 'string' && 'toolLoading' in row && 'status' in row && 'config' in row
+    const availabilityOk = (availability) => availability !== undefined
+      && typeof availability.ok === 'boolean'
+      && (availability.reason === null || typeof availability.reason === 'string')
+      && typeof availability.manager === 'boolean'
+      && !('settings' in availability) && !('namespace' in availability)
 
     // ---------- 求值字段的取值 ----------
     //
@@ -431,8 +628,10 @@ async function main() {
         await post(P + '/apply', { commands: [{ op: 'packRow', packId: 'default', rowKey: row.rowKey, patch: { enabled: false } }] })
         const off = await post(P + '/global', {})
         const after = (off.json.value?.rows ?? []).find((entry) => entry.rowKey === row.rowKey)
-        check('mcp: 显式关 → rank=explicit-off', after?.rank === 'explicit-off', after?.rank)
-        check('mcp: 显式关 → open=false', after?.open === false, after?.open)
+        // 全局视图没有选中 pack（policy.pack 为 null），rank 恒为 explicit-on（同 plugin/skill 的全局视图断言）；
+        // 显式关要看 open 与 itemGlobal。
+        check('mcp: 显式关 → rank=explicit-on（全局视图无选中 pack）', after?.rank === 'explicit-on', after?.rank)
+        check('mcp: 显式关 → open=false 且 itemGlobal=false', after?.open === false && after?.itemGlobal === false, after && { open: after.open, itemGlobal: after.itemGlobal })
         await post(P + '/apply', { commands: [{ op: 'packRow', packId: 'default', rowKey: row.rowKey, patch: { enabled: null } }] })
       }
       check('mcp: 视图带 diff', Array.isArray(g.json.value?.diff), typeof g.json.value?.diff)
@@ -447,120 +646,51 @@ async function main() {
       check('mcp: 默认页可改回分组', tabBack.json.ok === true && tabBack.json.value.ui.defaultTab === 'groups',
         tabBack.json.error ?? tabBack.json.value?.ui)
 
-      // 官方 mcp-manager 接入：面板路由直接写官方 Settings 的 servers，再经官方 manager 视图读回。
-      // 定义用 node 跑一个立刻退出的脚本：连接失败不影响 manager 挂载该项与列出它。
-      const viewWith = async (name) => {
-        const v = await post(P + '/global', {})
-        return { view: v.json.value, row: (v.json.value?.rows ?? []).find((entry) => entry.serverName === name) }
-      }
-      // UI 自动凭据：用户在表单里直接粘贴明文 URL token / 请求头，保存后应自动写入 .credentials.yaml 并改写成引用模板。
-      const autoToken = 'fake-url-token-e2e'
-      const autoHeader = 'Bearer fake-header-token-e2e'
-      const auto = await post(P + '/servers', {
-        op: 'save', name: 'e2e-auto-secret',
-        def: {
-          transport: 'streamable-http',
-          url: 'http://127.0.0.1:1/mcp?token=' + autoToken + '&lang=zh',
-          headers: { Authorization: autoHeader },
-        },
-        toolLoading: 'on-demand',
-      })
-      const saveTiming = auto.json.value?.timing
-      if (saveTiming !== undefined) console.log('mcp 添加耗时(ms): ' + JSON.stringify(saveTiming))
-      check('mcp: 添加返回分阶段耗时日志',
-        saveTiming?.handler?.op === 'save-server'
-          && typeof saveTiming.handler.totalMs === 'number'
-          && ['precheck', 'planCredentials', 'writeCredentials', 'writeSettings', 'cleanupCredentials', 'readBack'].every((stage) => typeof saveTiming.handler.stages?.[stage] === 'number')
-          && saveTiming.route?.op === 'servers-route' && typeof saveTiming.route.totalMs === 'number'
-          && typeof saveTiming.route.stages?.afterWriteMs === 'number',
-        saveTiming ?? auto.json.value)
-      check('mcp: 保存明文凭据的服务器成功并返回自动生成的引用',
-        auto.json.ok === true
-          && auto.json.value?.credentials?.some((item) => item.ref === 'MCP_E2E_AUTO_SECRET_URL_TOKEN' && item.action === 'added')
-          && auto.json.value?.credentials?.some((item) => item.ref === 'MCP_E2E_AUTO_SECRET_HEADER_AUTHORIZATION' && item.action === 'added'),
-        auto.json.error ?? auto.json.value)
-      check('mcp: 保存响应已回填模板且不含明文',
-        auto.json.value?.fields?.url === 'http://127.0.0.1:1/mcp?token=${credential:MCP_E2E_AUTO_SECRET_URL_TOKEN}&lang=zh'
-          && auto.json.value?.fields?.headers?.Authorization === '${credential:MCP_E2E_AUTO_SECRET_HEADER_AUTHORIZATION}'
-          && !JSON.stringify(auto.json).includes(autoToken)
-          && !JSON.stringify(auto.json).includes('fake-header-token-e2e'),
-        auto.json.value?.fields)
-      const autoView = await viewWith('e2e-auto-secret')
-      check('mcp: 官方服务器配置只保存引用模板',
-        autoView.row?.config?.url === 'http://127.0.0.1:1/mcp?token=${credential:MCP_E2E_AUTO_SECRET_URL_TOKEN}&lang=zh'
-          && autoView.row?.config?.headers?.Authorization === '${credential:MCP_E2E_AUTO_SECRET_HEADER_AUTHORIZATION}'
-          && autoView.row?.config?.url?.includes('lang=zh'),
-        autoView.row?.config)
-      let credText = ''
-      try { credText = await readFile(join(HOME, '.credentials.yaml'), 'utf8') } catch {}
-      check('mcp: 明文已自动写入官方凭据存储 .credentials.yaml',
-        credText.includes('MCP_E2E_AUTO_SECRET_URL_TOKEN') && credText.includes(autoToken)
-          && credText.includes('MCP_E2E_AUTO_SECRET_HEADER_AUTHORIZATION') && credText.includes(autoHeader),
-        credText ? 'credentials file lacks expected refs/values' : 'credentials file missing')
-      let patchText = ''
-      try { patchText = await readFile(join(HOME, 'profiles', PROFILE, 'cordis.patch.yml'), 'utf8') } catch {}
-      check('mcp: profile patch 不落明文 token',
-        patchText !== '' && !patchText.includes(autoToken) && !patchText.includes('fake-header-token-e2e') && patchText.includes('MCP_E2E_AUTO_SECRET_URL_TOKEN'),
-        patchText === '' ? 'profile patch missing' : 'plaintext remains in profile patch')
-      const autoRemoved = await post(P + '/servers', { op: 'remove', name: 'e2e-auto-secret', expectedRevision: autoView.view?.revision })
-      check('mcp: 自动凭据测试服务器清理成功', autoRemoved.json.ok === true, autoRemoved.json.error)
-      const removeTiming = autoRemoved.json.value?.timing
-      if (removeTiming !== undefined) console.log('mcp 删除耗时(ms): ' + JSON.stringify(removeTiming))
-      check('mcp: 删除返回分阶段耗时日志',
-        removeTiming?.handler?.op === 'remove-server'
-          && ['precheck', 'writeSettings', 'cleanupCredentials', 'readBack'].every((stage) => typeof removeTiming.handler.stages?.[stage] === 'number')
-          && typeof removeTiming.route?.totalMs === 'number',
-        removeTiming ?? autoRemoved.json.value)
-      const diagTiming = await post(P + '/diag', {})
-      check('mcp: /diag 暴露最近操作耗时',
-        Array.isArray(diagTiming.json.value?.timings)
-          && diagTiming.json.value.timings.some((entry) => entry.op === 'save-server' && entry.server === 'e2e-auto-secret')
-          && diagTiming.json.value.timings.some((entry) => entry.op === 'remove-server' && entry.server === 'e2e-auto-secret'),
-        diagTiming.json.value?.timings)
-      let credAfterRemove = ''
-      try { credAfterRemove = await readFile(join(HOME, '.credentials.yaml'), 'utf8') } catch {}
-      check('mcp: 删除服务器后自动生成的凭据已回收',
-        credAfterRemove !== '' && !credAfterRemove.includes('MCP_E2E_AUTO_SECRET_URL_TOKEN')
-          && !credAfterRemove.includes('MCP_E2E_AUTO_SECRET_HEADER_AUTHORIZATION') && !credAfterRemove.includes(autoToken) && !credAfterRemove.includes('fake-header-token-e2e'),
-        'stale auto credential remains after removing server')
-      const saved = await post(P + '/servers', {
-        op: 'save', name: 'e2e-probe',
-        def: { transport: 'stdio', command: process.execPath, args: ['-e', 'process.exit(0)'] },
-        toolLoading: 'on-demand',
-      })
-      check('mcp: 官方接口新增服务器成功', saved.json.ok === true, saved.json.error)
-      let seen = null
-      for (let i = 0; i < 20; i += 1) {
-        seen = await viewWith('e2e-probe')
-        if (seen.row !== undefined) break
-        await new Promise((resolve) => setTimeout(resolve, 100))
-      }
-      check('mcp: 新增后官方 manager 视图列出该服务器',
-        seen?.row?.rowKey === 'server:e2e-probe' && seen.row?.source === 'settings' && seen.row?.editable === true,
-        seen?.row ?? seen?.view?.warnings)
-      check('mcp: 加载方式来自官方 toolLoading', seen?.row?.toolLoading === 'on-demand', seen?.row?.toolLoading)
-      check('mcp: 官方视图可用', seen?.view?.availability?.ok === true && seen?.view?.availability?.namespace === 'mcp-manager',
-        seen?.view?.availability)
-      const listed = await post(P + '/apply', { commands: [{ op: 'packRow', packId: 'default', rowKey: 'server:e2e-probe', patch: { enabled: false } }] })
-      check('mcp: 可按官方行键设策略开合',
-        listed.json.ok === true && (listed.json.value?.rows ?? []).find((entry) => entry.serverName === 'e2e-probe')?.open === false,
-        listed.json.error ?? listed.json.value?.rows?.map((entry) => [entry.serverName, entry.open]))
-      const patched = await post(P + '/servers', { op: 'patch', name: 'e2e-probe', patch: { officialEnabled: false, toolLoading: 'eager' }, expectedRevision: seen?.view?.revision })
-      check('mcp: 可改官方全局开关与加载方式', patched.json.ok === true, patched.json.error)
-      const afterPatch = await viewWith('e2e-probe')
-      check('mcp: 官方全局停用与 eager 生效',
-        afterPatch.row?.officialEnabled === false && afterPatch.row?.toolLoading === 'eager' && afterPatch.row?.open === false,
-        afterPatch.row)
-      const removed = await post(P + '/servers', { op: 'remove', name: 'e2e-probe', expectedRevision: afterPatch.view?.revision })
-      check('mcp: 可删除用户层服务器定义', removed.json.ok === true, removed.json.error)
-      let gone = null
-      for (let i = 0; i < 30; i += 1) {
-        gone = await viewWith('e2e-probe')
-        if (gone.row === undefined) break
-        await new Promise((resolve) => setTimeout(resolve, 100))
-      }
-      check('mcp: 删除后官方 manager 视图不再列出', gone?.row === undefined, gone?.row)
-      await post(P + '/apply', { commands: [{ op: 'packRow', packId: 'default', rowKey: 'server:e2e-probe', patch: { enabled: null } }] })
+      // ADR-0004：服务器定义面只读。官方服务器行由隔离 profile 的 patch 在起服务前写入
+      // （e2e-row 停用、e2e-shield 启用），这里只验只读清单与形状，不经 Space Pack 写定义。
+      const v2 = (await post(P + '/global', {})).json.value
+      check('mcp: 只读清单 availability 为 { ok, reason, manager }', availabilityOk(v2?.availability) && v2.availability.ok === true && v2.availability.manager === true, v2?.availability)
+      check('mcp: 只读清单不带 revision', v2 !== undefined && !('revision' in v2), v2 && Object.keys(v2))
+      const offRow = (v2?.rows ?? []).find((entry) => entry.serverName === 'e2e-row')
+      check('mcp: 停用的官方服务器行出现在只读清单（从 configEditor 读到）',
+        offRow !== undefined && offRow.rowKey === 'server:e2e-row' && rowShapeOk(offRow),
+        offRow ?? v2?.rows?.map((entry) => entry.serverName))
+      check('mcp: 停用行只读字段（来源、停用态、加载方式、配置）',
+        offRow?.source === 'registered' && offRow?.configured === false && offRow?.officialEnabled === false
+          && offRow?.toolLoading === 'on-demand' && offRow?.transport === 'stdio'
+          && typeof offRow?.definition === 'string' && offRow.definition !== ''
+          && offRow?.status === null && offRow?.config !== null && typeof offRow?.config === 'object'
+          && offRow?.config?.enabled === false
+          && Array.isArray(offRow?.config?.args) && offRow.config.args.includes('process.exit(0)'),
+        offRow)
+      check('mcp: 停用行不成为残留键', Array.isArray(v2?.stale) && !v2.stale.some((entry) => entry.key === 'server:e2e-row'), v2?.stale)
+      // 停用行的策略键继续有效：显式关 → open=false；回到跟随 → 复原。全程不写服务器定义。
+      const offApply = await post(P + '/apply', { commands: [{ op: 'packRow', packId: 'default', rowKey: 'server:e2e-row', patch: { enabled: false } }] })
+      const offClosed = (offApply.json.value?.rows ?? []).find((entry) => entry.serverName === 'e2e-row')
+      check('mcp: 停用行可按策略键显式关', offApply.json.ok === true && offClosed?.open === false && offClosed?.itemGlobal === false
+        && offClosed?.rank === 'explicit-on', offApply.json.error ?? { open: offClosed?.open, itemGlobal: offClosed?.itemGlobal, rank: offClosed?.rank })
+      const offRestore = await post(P + '/apply', { commands: [{ op: 'packRow', packId: 'default', rowKey: 'server:e2e-row', patch: { enabled: null } }] })
+      const offBack = (offRestore.json.value?.rows ?? []).find((entry) => entry.serverName === 'e2e-row')
+      check('mcp: 停用行的策略跟随复原', offRestore.json.ok === true && offBack?.open === true && offBack?.itemGlobal === null,
+        offRestore.json.error ?? { rank: offBack?.rank, open: offBack?.open, itemGlobal: offBack?.itemGlobal })
+      const onRow = (v2?.rows ?? []).find((entry) => entry.serverName === 'e2e-shield')
+      check('mcp: 启用的官方服务器行出现在只读清单',
+        onRow !== undefined && onRow.rowKey === 'server:e2e-shield' && rowShapeOk(onRow)
+          && onRow.source === 'registered' && onRow.configured === true && onRow.officialEnabled === true
+          && onRow.toolLoading === 'on-demand' && onRow.status !== null && onRow.status !== undefined
+          && onRow.config !== null && typeof onRow.config === 'object',
+        onRow ?? v2?.rows?.map((entry) => entry.serverName))
+      // `/servers` 写路由已删除：POST 不再命中本插件 handler，宿主按未匹配路由回答 404，不回插件信封。
+      const legacy = await post(P + '/servers', { op: 'save', name: 'e2e-retired', def: { transport: 'stdio', command: process.execPath, args: ['-e', 'process.exit(0)'] } })
+      check('mcp: /api/mcp-pack/servers 已删除（不成功、不回插件信封）', legacy.status === 404 && legacy.json.ok !== true, { status: legacy.status, json: legacy.json })
+      const afterLegacy = (await post(P + '/global', {})).json.value
+      check('mcp: 打已删除的 /servers 不改只读清单', !(afterLegacy?.rows ?? []).some((entry) => entry.serverName === 'e2e-retired'), afterLegacy?.rows?.map((entry) => entry.serverName))
+      const diag = await post(P + '/diag', {})
+      check('mcp: /diag 保留且不再带 timings',
+        diag.json.ok === true && diag.json.value?.timings === undefined && !('timings' in (diag.json.value ?? {}))
+          && typeof diag.json.value?.rows === 'number' && diag.json.value?.availability?.ok === true
+          && availabilityOk(diag.json.value?.availability),
+        diag.json.ok ? { keys: Object.keys(diag.json.value ?? {}), rows: diag.json.value?.rows } : diag.json.error)
     }
 
     // ---------- 会话所属工作区 ----------
@@ -628,17 +758,35 @@ async function main() {
               vb.json.value?.cwd ?? vb.json.error)
           }
 
-          // 真实装配的 agent 上验遮蔽记账：按工作区禁用官方 on-demand 服务器后，
+          // ADR-0004：/workspace 与 /global 同形，也列出来自官方配置的服务器行（含停用行）。
+          {
+            const wm = await post('/api/mcp-pack/workspace', { sessionId: sidA })
+            const wv = wm.json.value
+            check('mcp: 工作区只读清单不带 revision 且 availability 为 { ok, reason, manager }',
+              wm.json.ok === true && wv !== undefined && !('revision' in wv)
+                && availabilityOk(wv.availability) && wv.availability.ok === true && wv.availability.manager === true,
+              wm.json.error ?? wv?.availability)
+            const wOff = (wv?.rows ?? []).find((entry) => entry.serverName === 'e2e-row')
+            check('mcp: 工作区只读清单列出停用服务器行且无可写标志',
+              wOff !== undefined && wOff.rowKey === 'server:e2e-row' && rowShapeOk(wOff)
+                && wOff.officialEnabled === false && wOff.configured === false && wOff.toolLoading === 'on-demand',
+              wOff ?? wv?.rows?.map((entry) => entry.serverName))
+            const wOn = (wv?.rows ?? []).find((entry) => entry.serverName === 'e2e-shield')
+            check('mcp: 工作区只读清单列出启用的服务器行',
+              wOn !== undefined && wOn.rowKey === 'server:e2e-shield' && rowShapeOk(wOn) && wOn.officialEnabled === true,
+              wOn ?? wv?.rows?.map((entry) => entry.serverName))
+          }
+
+          // 真实装配的 agent 上验遮蔽记账：按工作区禁用官方 on-demand 服务器行后，
           // 已落地会话应观察到禁用集、资源名册段与执行守卫（单测只能验假 ctx）。
+          // e2e-shield 由隔离 profile 的 patch 在起服务前写入，这里不经 Space Pack 创建或删除定义。
           {
             const PM = '/api/mcp-pack'
-            const savedShield = await post(PM + '/servers', {
-              op: 'save', name: 'e2e-shield',
-              def: { transport: 'stdio', command: process.execPath, args: ['-e', 'process.exit(0)'] },
-              toolLoading: 'on-demand',
-            })
             const disabledShield = await post(PM + '/apply', { commands: [{ op: 'packRow', packId: 'default', rowKey: 'server:e2e-shield', patch: { enabled: false } }] })
-            check('mcp: 真实会话可保存并禁用 e2e-shield', savedShield.json.ok === true && disabledShield.json.ok === true, savedShield.json.error ?? disabledShield.json.error)
+            const shieldRow = (disabledShield.json.value?.rows ?? []).find((entry) => entry.serverName === 'e2e-shield')
+            check('mcp: 可按策略禁用官方服务器行 e2e-shield',
+              disabledShield.json.ok === true && shieldRow !== undefined && shieldRow.open === false,
+              disabledShield.json.error ?? disabledShield.json.value?.rows?.map((entry) => [entry.serverName, entry.open]))
             let hooked = null
             for (let i = 0; i < 25; i += 1) {
               const d = await post(PM + '/diag', {})
@@ -649,8 +797,183 @@ async function main() {
             }
             check('mcp: 真实会话落地了禁用集、执行守卫、资源名册段与服务器说明遮蔽', hooked !== undefined, (await post(PM + '/diag', {})).json.value?.agents)
             await post(PM + '/apply', { commands: [{ op: 'packRow', packId: 'default', rowKey: 'server:e2e-shield', patch: { enabled: null } }] })
-            const removedShield = await post(PM + '/servers', { op: 'remove', name: 'e2e-shield' })
-            check('mcp: e2e-shield 清理成功', removedShield.json.ok === true, removedShield.json.error)
+          }
+
+          // ---------- 运行期经官方 ConfigEditor 热增/热删服务器行（ADR-0004） ----------
+          //
+          // 官方连接器页写服务器行 = ConfigEditor.insert / remove。这里不经 Space Pack 的
+          // 任何写面，而是经测试 fixture 的 Host 路由在同一进程里调用官方 configEditor，
+          // 插入/删除 `@deepseek-ai/dsh-mcp-manager/server` 行，验只读名册与真实会话的遮蔽
+          // 记账随官方行变化即时联动、无需重启。两台都是真实 stdio MCP 服务器（echo-server.mjs，
+          // 常驻）：e2e-hot 无策略、默认可见；e2e-hot-shield 预置在关闭分组里，其 on-demand
+          // loader 继承工具应被 deny、服务器说明应被空段遮蔽。策略先于行存在时是残留键；
+          // 行热删后旧键按 ADR 0004 变回残留键，遮蔽撤销。
+          {
+            const PM = '/api/mcp-pack'
+            const HOT = '/api/e2e-mcp-hot'
+            const cwdIsA = (value) => typeof value === 'string'
+              && value.replaceAll('\\', '/').toLowerCase().endsWith('e2e-ws-a')
+            const rowBrief = (view) => (view?.rows ?? []).map((row) => ({
+              serverName: row.serverName, rowKey: row.rowKey, open: row.open, officialEnabled: row.officialEnabled,
+              source: row.source, toolLoading: row.toolLoading, decidedVia: row.decidedVia, status: row.status,
+            }))
+            const agentBrief = (agent) => agent === undefined ? undefined : {
+              cwd: agent.cwd, disabled: agent.disabled, visibleResources: agent.visibleResources,
+              deny: agent.deny, hasResourceSection: agent.hasResourceSection,
+              guardInstalled: agent.guardInstalled, shadowedInstructions: agent.shadowedInstructions,
+            }
+            const clip = (value) => {
+              const text = typeof value === 'string' ? value : JSON.stringify(value)
+              return text !== undefined && text.length > 1800 ? text.slice(0, 1800) + '…' : text
+            }
+            // 有上限的轮询：失败时把最后一次视图返回给 check 详情。
+            const pollWorkspace = async (predicate) => {
+              let last = null
+              for (let i = 0; i < 80; i += 1) {
+                last = await post(PM + '/workspace', { sessionId: sidA })
+                if (last.json.ok === true && predicate(last.json.value)) return last
+                await new Promise((resolve) => setTimeout(resolve, 150))
+              }
+              return last
+            }
+            const pollAgent = async (predicate) => {
+              let last = { agent: undefined, all: undefined }
+              for (let i = 0; i < 80; i += 1) {
+                const d = await post(PM + '/diag', {})
+                const agents = d.json.value?.agents ?? []
+                const agent = agents.find((item) => cwdIsA(item.cwd))
+                last = { agent, all: agents.map(agentBrief) }
+                if (agent !== undefined && predicate(agent)) return last
+                await new Promise((resolve) => setTimeout(resolve, 150))
+              }
+              return last
+            }
+
+            // 1) 策略先行：建一个关闭分组，并把还不在官方名册里的行键预置进去。
+            const grouped = await post(PM + '/apply', { commands: [{ op: 'createGroup', name: 'e2e-hot-off' }] })
+            const hotGroupId = (grouped.json.value?.groups?.groups ?? []).find((group) => group.name === 'e2e-hot-off')?.id
+            check('mcp-hot: 建关闭分组 e2e-hot-off', grouped.json.ok === true && typeof hotGroupId === 'string' && hotGroupId !== '',
+              grouped.json.error ?? grouped.json.value?.groups)
+            const assigned = await post(PM + '/apply', { commands: [
+              { op: 'packGroup', packId: 'default', groupId: hotGroupId, value: false },
+              { op: 'assign', rowKey: 'server:e2e-hot-shield', groupId: hotGroupId },
+            ] })
+            check('mcp-hot: 预置策略命令成功（关闭分组 + 行键分派）', assigned.json.ok === true, assigned.json.error)
+            check('mcp-hot: 策略先于服务器行存在时 e2e-hot-shield 是残留键',
+              Array.isArray(assigned.json.value?.stale) && assigned.json.value.stale.some((entry) => entry.key === 'server:e2e-hot-shield'),
+              assigned.json.value?.stale)
+            check('mcp-hot: 预置策略不把不在名册的行塞进只读清单',
+              !(assigned.json.value?.rows ?? []).some((entry) => entry.serverName === 'e2e-hot' || entry.serverName === 'e2e-hot-shield'),
+              rowBrief(assigned.json.value))
+
+            // 2) 经官方 configEditor.insert 热增两台真实 stdio MCP 服务器（echo-server）。
+            const echoServer = join(ROOT, 'packages', 'dsh-space-pack', 'test', 'domains', 'mcp', 'fixtures', 'echo-server.mjs')
+            const hotConfig = {
+              transport: 'stdio',
+              command: process.execPath,
+              args: [echoServer],
+              toolLoading: 'on-demand',
+            }
+            const addedHot = await post(HOT + '/add', { serverName: 'e2e-hot', config: hotConfig })
+            check('mcp-hot: 经 configEditor.insert 热增 e2e-hot 官方行',
+              addedHot.status === 200 && addedHot.json.ok === true && addedHot.json.value?.id === 'mcp-server-e2e-hot',
+              clip(addedHot.json))
+            const addedShield = await post(HOT + '/add', { serverName: 'e2e-hot-shield', config: hotConfig })
+            check('mcp-hot: 经 configEditor.insert 热增 e2e-hot-shield 官方行',
+              addedShield.status === 200 && addedShield.json.ok === true && addedShield.json.value?.id === 'mcp-server-e2e-hot-shield',
+              clip(addedShield.json))
+
+            // 3) 不重启：只读名册即时出现两行、策略即时生效、残留键消失。
+            const hotWorkspace = await pollWorkspace((value) => {
+              const rows = value?.rows ?? []
+              const hot = rows.find((entry) => entry.serverName === 'e2e-hot')
+              const shield = rows.find((entry) => entry.serverName === 'e2e-hot-shield')
+              return hot !== undefined && hot.status?.state === 'connected'
+                && shield !== undefined && shield.open === false && shield.decidedVia === 'group'
+                && !(value?.stale ?? []).some((entry) => entry.key === 'server:e2e-hot-shield')
+            })
+            const hotView = hotWorkspace.json.value
+            const hotRow = (hotView?.rows ?? []).find((entry) => entry.serverName === 'e2e-hot')
+            const shieldRow = (hotView?.rows ?? []).find((entry) => entry.serverName === 'e2e-hot-shield')
+            check('mcp-hot: 热增后 e2e-hot 即时进只读名册并真实连上（registered/on-demand/connected）',
+              hotRow !== undefined && hotRow.rowKey === 'server:e2e-hot' && rowShapeOk(hotRow)
+                && hotRow.open === true && hotRow.officialEnabled === true && hotRow.source === 'registered'
+                && hotRow.toolLoading === 'on-demand' && hotRow.configured === true && hotRow.status?.state === 'connected',
+              clip({ row: hotRow, rows: rowBrief(hotView) }))
+            check('mcp-hot: 热增后 e2e-hot-shield 即时按预置分组关闭（只读名册可见、decidedVia=group）',
+              shieldRow !== undefined && shieldRow.rowKey === 'server:e2e-hot-shield' && rowShapeOk(shieldRow)
+                && shieldRow.open === false && shieldRow.officialEnabled === true && shieldRow.source === 'registered'
+                && shieldRow.toolLoading === 'on-demand' && shieldRow.decidedVia === 'group',
+              clip({ row: shieldRow, rows: rowBrief(hotView) }))
+            check('mcp-hot: 热增后两行都不再是残留键（策略键已命中官方服务器行）',
+              Array.isArray(hotView?.stale) && !hotView.stale.some((entry) => entry.key === 'server:e2e-hot-shield' || entry.key === 'server:e2e-hot'),
+              hotView?.stale)
+
+            // 4) 遮蔽记账随官方行即时联动：e2e-hot 可见；e2e-hot-shield 的 loader 继承工具被
+            //    deny、说明段被顶掉、资源名册不含它。轮询到 deny>=1（真实连上并发布 loader 工具后才有）。
+            const hotHook = await pollAgent((agent) => (
+              Array.isArray(agent.visibleResources) && agent.visibleResources.includes('e2e-hot')
+              && Array.isArray(agent.disabled) && agent.disabled.includes('e2e-hot-shield') && !agent.disabled.includes('e2e-hot')
+              && Array.isArray(agent.shadowedInstructions) && agent.shadowedInstructions.includes('e2e-hot-shield')
+              && !agent.visibleResources.includes('e2e-hot-shield')
+              && agent.guardInstalled === true && agent.hasResourceSection === true
+              && typeof agent.deny === 'number' && agent.deny >= 1
+            ))
+            const hotAgent = hotHook.agent
+            check('mcp-hot: 热增后真实会话即时可见 e2e-hot 且不可见 e2e-hot-shield（visibleResources 联动）',
+              hotAgent !== undefined && Array.isArray(hotAgent.visibleResources)
+                && hotAgent.visibleResources.includes('e2e-hot') && !hotAgent.visibleResources.includes('e2e-hot-shield')
+                && !(hotAgent.disabled ?? []).includes('e2e-hot') && !(hotAgent.disabled ?? []).includes('e2e-shield'),
+              clip(hotHook))
+            check('mcp-hot: 热增后 e2e-hot-shield 即时进 disabled 与 shadowedInstructions（分组关闭生效）',
+              hotAgent !== undefined && Array.isArray(hotAgent.disabled) && hotAgent.disabled.includes('e2e-hot-shield')
+                && Array.isArray(hotAgent.shadowedInstructions) && hotAgent.shadowedInstructions.includes('e2e-hot-shield'),
+              clip(hotHook))
+            check('mcp-hot: 热增后会话守卫与资源名册段仍在，继承到的 e2e-hot-shield loader 被 deny',
+              hotAgent !== undefined && hotAgent.guardInstalled === true && hotAgent.hasResourceSection === true
+                && typeof hotAgent.deny === 'number' && hotAgent.deny >= 1,
+              clip(hotHook))
+
+            // 5) 热删两台：经官方 configEditor.remove 删行，不重启。
+            const removedHot = await post(HOT + '/remove', { serverName: 'e2e-hot' })
+            check('mcp-hot: 经 configEditor.remove 热删 e2e-hot 官方行',
+              removedHot.status === 200 && removedHot.json.ok === true && removedHot.json.value?.removed === 'mcp-server-e2e-hot',
+              clip(removedHot.json))
+            const removedShield = await post(HOT + '/remove', { serverName: 'e2e-hot-shield' })
+            check('mcp-hot: 经 configEditor.remove 热删 e2e-hot-shield 官方行',
+              removedShield.status === 200 && removedShield.json.ok === true && removedShield.json.value?.removed === 'mcp-server-e2e-hot-shield',
+              clip(removedShield.json))
+
+            const goneWorkspace = await pollWorkspace((value) => {
+              const rows = value?.rows ?? []
+              const stillThere = rows.some((entry) => entry.serverName === 'e2e-hot' || entry.serverName === 'e2e-hot-shield'
+                || entry.rowKey === 'server:e2e-hot' || entry.rowKey === 'server:e2e-hot-shield')
+              return !stillThere && Array.isArray(value?.stale)
+                && value.stale.some((entry) => entry.key === 'server:e2e-hot-shield')
+            })
+            const goneView = goneWorkspace.json.value
+            check('mcp-hot: 热删后两行从只读名册消失（不重启）',
+              !(goneView?.rows ?? []).some((entry) => entry.serverName === 'e2e-hot' || entry.serverName === 'e2e-hot-shield'
+                || entry.rowKey === 'server:e2e-hot' || entry.rowKey === 'server:e2e-hot-shield'),
+              clip({ rows: rowBrief(goneView) }))
+            check('mcp-hot: 热删后旧策略键 server:e2e-hot-shield 变回残留键',
+              Array.isArray(goneView?.stale) && goneView.stale.some((entry) => entry.key === 'server:e2e-hot-shield'),
+              clip(goneView?.stale))
+
+            // 6) 遮蔽撤销：热删触发 tools/change（loader 工具注销）后，会话记账回到无这两台的状态。
+            const goneHook = await pollAgent((agent) => (
+              Array.isArray(agent.disabled) && !agent.disabled.includes('e2e-hot-shield')
+              && Array.isArray(agent.shadowedInstructions) && !agent.shadowedInstructions.includes('e2e-hot-shield')
+              && Array.isArray(agent.visibleResources) && !agent.visibleResources.includes('e2e-hot')
+            ))
+            const goneAgent = goneHook.agent
+            check('mcp-hot: 热删后会话不再禁用/遮蔽 e2e-hot-shield（disabled、shadowedInstructions 撤销）',
+              goneAgent !== undefined && Array.isArray(goneAgent.disabled) && !goneAgent.disabled.includes('e2e-hot-shield')
+                && Array.isArray(goneAgent.shadowedInstructions) && !goneAgent.shadowedInstructions.includes('e2e-hot-shield'),
+              clip(goneHook))
+            check('mcp-hot: 热删后 e2e-hot 不再在 visibleResources',
+              goneAgent !== undefined && Array.isArray(goneAgent.visibleResources) && !goneAgent.visibleResources.includes('e2e-hot'),
+              clip(goneHook))
           }
 
           // 两个会话各自读到自己的工作区：验的是真实装配出来的 Agent 上

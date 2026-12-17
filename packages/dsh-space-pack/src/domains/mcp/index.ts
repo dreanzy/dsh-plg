@@ -2,8 +2,8 @@ import { readFetchFace, registerRoutes } from '../../core/index.js'
 import type { DomainOptions } from '../../domain.js'
 import { effective } from './effective.js'
 import { installHooks, type ResolvedServer } from './hooks.js'
-import { readOfficial, recentMcpTimings } from './official.js'
-import { handleApply, handleGlobal, handleServers, handleWorkspace, lastAppliedCommands, type RouteContext, type RouteDeps } from './routes.js'
+import { readOfficial } from './official.js'
+import { handleApply, handleGlobal, handleWorkspace, lastAppliedCommands, type RouteContext, type RouteDeps } from './routes.js'
 import { hasResourceProvider } from './shield.js'
 import { loadState } from './store.js'
 
@@ -22,7 +22,6 @@ const ROUTES = {
   workspace: '/api/mcp-pack/workspace',
   apply: '/api/mcp-pack/apply',
   diag: '/api/mcp-pack/diag',
-  servers: '/api/mcp-pack/servers',
 } as const
 
 interface PluginContext {
@@ -42,7 +41,7 @@ export function apply(
 
   const diag = {
     agents: [] as ReturnType<ReturnType<typeof installHooks>['stats']>['agents'],
-    availability: { ok: false, reason: null as string | null, manager: false, settings: false, namespace: null as string | null },
+    availability: { ok: false, reason: null as string | null, manager: false },
     rows: 0,
   }
 
@@ -53,8 +52,6 @@ export function apply(
         ok: official.available,
         reason: official.reason,
         manager: official.managerAvailable,
-        settings: official.settingsAvailable,
-        namespace: official.namespace,
       }
       diag.rows = official.rows.length
       diag.agents = hooks.stats().agents
@@ -111,7 +108,7 @@ export function apply(
       context.logger.warn(`${name}: 补落地失败：${String(error)}`)
     })
   })
-  for (const service of ['mcpManager', 'settings'] as const) {
+  for (const service of ['mcpManager', 'settings', 'configEditor'] as const) {
     context.inject([service], () => {
       void hooks.reconcileAll().then(() => refreshDiag()).catch((error) => {
         context.logger.warn(`${name}: ${service} 就绪后重算失败：${String(error)}`)
@@ -144,12 +141,10 @@ export function apply(
             value: {
               ...diag,
               lastApplied: lastAppliedCommands(),
-              timings: recentMcpTimings(20),
             },
           }
         },
         global: () => handleGlobal(routeCtx, deps),
-        servers: (body) => handleServers(routeCtx, body, { afterWrite }),
         workspace: (body) => handleWorkspace(routeCtx, body, deps),
         apply: (body) => handleApply(routeCtx, body, { afterWrite }),
       },

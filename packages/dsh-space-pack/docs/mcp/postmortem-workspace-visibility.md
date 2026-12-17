@@ -1,5 +1,7 @@
 # 复盘：工作区可见性为什么反复失效
 
+> 历史注记（2026-12-17）：本文记录 2026-11-05 自研载体时期的问题。文中的 `mcp_load` / `mcp_unload` / `mcp_call`、`diag.json`、工具过滤与 `Entry.disabled` 遮蔽已在后续重构中删除；当前实现见 [ADR-0003](./adr/0003-use-official-on-demand-and-manager.md) 与 [ADR-0004](./adr/0004-server-definitions-read-only.md)。正文保留原样。
+
 2026-11-05。现象：在 Naraka 工作区把 MCP server 设为启用，会话里却看不到、`mcp_load` 报
 `unknown or disabled`。前后修了五轮才通。
 

@@ -1,15 +1,19 @@
 # dsh-mcp-pack
 
-按工作区控制 MCP 服务器可见性的 DSH 插件。MCP 的连接、按需加载与配置都直接用 DSH 官方 `mcp-manager` / `mcp-client`；本域只保留策略、面板与遮蔽。本节只收本域独有的词；DSH 装配语义与仓库约定见[根术语表](../../../../GLOSSARY.md)。
+按工作区控制 MCP 服务器可见性的 DSH 插件。MCP 的连接、按需加载与服务器定义都归 DSH 官方（`mcp-manager` / `mcp-client` / 连接器页）；本域只保留工作区可见性策略、只读面板与遮蔽。本节只收本域独有的词；DSH 装配语义与仓库约定见[根术语表](../../../../GLOSSARY.md)。
 
 ## 术语
 
 **行（Row）**:
-官方 `mcp-manager` 清单里的一台服务器。来源只有官方：官方 Settings 的 `servers` 条目（`settings`）、插件或独立行 `register()` 的条目（`registered`）、已移除但清理未完成的记录（`retained`）。裸 `dsh-mcp-client` 行不再进入本域名册。
+一台 MCP 服务器。来源只有官方：`mcpManager.list()` 列出的条目（Settings 的 `servers` 条目为 `settings`，插件或**服务器行** `register()` 的为 `registered`，已移除但清理未完成的为 `retained`），以及官方配置里停用或未启动的**服务器行**（不在 `list()` 里，读官方服务器行配置得到）。裸 `dsh-mcp-client` 行不再进入本域名册。
 _Avoid_: 托管服务器、全局行、Loader 行
 
+**服务器行（Server row）**:
+profile 组合里 `@deepseek-ai/dsh-mcp-manager/server` 的独立行，官方「插件 → 连接器 → 自定义 MCP 服务器」增删改的单位。行以 `serverName` 加一个 `servers` 条目的字段声明服务器，行 id 为 `mcp-server-<serverName>`；行自己的 `disabled` 是开关，行不接受 `enabled`。行在自身生命周期内 `register()` 服务器；停用的行被卸载，不在 `mcpManager.list()` 里。
+_Avoid_: 独立行、插件行、自定义连接器
+
 **行键（Row key）**:
-行的稳定标识，统一为 `server:<serverName>`。策略、分组归属与残留键都按它索引。
+行的稳定标识，统一为 `server:<serverName>`，不跟随官方服务器行的行 id `mcp-server-<名>`。策略、分组归属与残留键都按它索引。
 _Avoid_: 服务器名、`own:`、`global:`
 
 **Pack（分包）**:
@@ -29,7 +33,7 @@ _Avoid_: 克隆、clone、派生、继承、模板、子 pack
 _Avoid_: 关联、挂载、切换
 
 **加载方式（Loading mode）**:
-只有官方每台服务器的 `toolLoading` 两档：`eager`（工具常驻）与 `on-demand`（按需加载）。它不是 pack 策略，不存 `packs.json`；空间包面板经官方 Settings 读写该字段。不再有 `dynamic` / `lazy` 两档，也没有载体之分。
+只有官方每台服务器的 `toolLoading` 两档：`eager`（工具常驻，官方默认）与 `on-demand`（按需加载）。它不是 pack 策略，不存 `packs.json`；值在官方配置里（旧 `servers` 字典条目或**服务器行**的 `config.toolLoading`），Space Pack 面板只读展示，不再经面板写入。不再有 `dynamic` / `lazy` 两档，也没有载体之分。
 _Avoid_: 模式、载体、动态插入、延迟加载、懒加载
 
 **官方按需加载（Official on-demand）**:
@@ -37,11 +41,11 @@ _Avoid_: 模式、载体、动态插入、延迟加载、懒加载
 _Avoid_: 动态插入、官方 lazy、代理调用
 
 **可见（Open）**:
-按绑定 pack 求值出的 `enabled` 结果：`pack.rows ?? pack.groups ?? default.rows ?? default.groups ?? true`。它只表示本插件是否允许该工作区的模型看到这台服务器的 MCP 入口；官方配置里的 `enabled` 是另一层全局开关（见下）。
+按绑定 pack 求值出的 `enabled` 结果：`pack.rows ?? pack.groups ?? default.rows ?? default.groups ?? true`。它只表示本插件是否允许该工作区的模型看到这台服务器的 MCP 入口；官方启用态是另一层全局开关（见下）。
 _Avoid_: 加载、开启官方服务器
 
 **官方全局开关（Official enabled）**:
-官方每台服务器的 `servers.<name>.enabled`，持久意图：`false` 时官方 manager 不挂载该服务器（不连接，也没有 loader）。由空间包面板经官方 Settings 修改；空间包策略无法把它重新打开。
+官方每台服务器的启用意图：`servers` 字典条目写 `servers.<name>.enabled`，**服务器行**写行自己的 `disabled`（取反）。为关时不挂载该服务器（不连接，也没有 loader）。由官方连接器页修改；空间包策略无法把它重新打开。
 _Avoid_: 托管开关、总开关
 
 **覆盖（Override）**:
@@ -72,25 +76,13 @@ _Avoid_: 屏蔽、封条、隐藏、禁用、闸门
 _Avoid_: 清单、门控段、MCP 目录（那指官方 on-demand 每台服务器的目录段）
 
 **可用性（Availability）**:
-MCP 域是否可用只看官方 `mcp-manager` 是否挂载：不可用时面板提示需要官方 manager，本域不提供降级载体。官方 `settings` 不可用只让服务器定义变成只读。
+MCP 域是否可用只看官方 `mcp-manager` 是否挂载：不可用时面板提示需要官方 manager，本域不提供降级载体。服务器定义本就只读，官方 `settings` 的可用性不再是面板可写性的条件。
 _Avoid_: 降级模式、fallback
-
-**可编辑（Editable）与可删除（Removable）**:
-`editable`：该行在官方 Settings `servers` 里有定义，可经面板保存或改全局开关；`registered` / `retained` 只读展示且仍可按策略遮蔽。`removable`：官方 Settings 的用户层 `user.servers` 有该条目，可删用户覆盖；继承自下层的条目只能覆盖或全局停用，删覆盖只会恢复继承值。
-_Avoid_: 托管、自管、内置行
 
 **残留键（Stale key）**:
 策略里有、当前官方 manager 清单里没有对应行的行键。通用定义见[根术语表](../../../../GLOSSARY.md)。本域的名册是官方 `mcpManager.list()` 的服务器名；行被删掉后，`packs.json` 里针对它的 `enabled` 记录与分组归属都成了残留键。
 _Avoid_: 孤儿、失效项、脏数据
 
 **一次性迁移（One-time migration）**:
-从旧的自研载体迁到官方 manager 的显式操作：旧 `mode`（`eager` → `eager`，`dynamic`/`lazy` → `on-demand`）写进官方 `toolLoading`；旧 `servers.json` 定义写进官方 Settings 命名空间的 `servers`，每个 `env`/`headers` 值改写为 `${credential:MCP_<SERVER>_<FIELD>_<KEY>}` 并写入官方凭据存储；URL query 中的敏感参数（`token`、`apikey`/`api_key`/`api-key`、`key`、`secret`、`auth`、`password` 等，大小写不敏感）由独立的 `scripts/migrate-mcp-url-secrets.mjs` 补迁，仅把参数值逐字替换为 `${credential:MCP_<SERVER>_URL_<PARAM>}` 并写入 `.credentials.yaml` 的 `refs`，保留原始编码、其它参数、顺序与 fragment，userinfo 与疑似敏感路径只告警不自动改；`packs.json` 与 `groups.json` 的行键从 `own:`/`global:` 统一为 `server:`，行策略只留 `enabled`。脚本默认只出清单，`--apply` 才备份并写盘。运行代码不留兼容分支。
+从 `mcp-manager` 的 `servers` 字典（旧的面板写入形态）迁到官方**服务器行**的显式操作：逐条把字典条目转成 `@deepseek-ai/dsh-mcp-manager/server` 行（`id: mcp-server-<名>`），同一次编辑里删掉字典中的同名条目；`enabled: false` 改为行 `disabled: true`，`toolLoading` 与 `${credential:REF}` 模板原样保留。脚本用参数指定 profile，默认只出清单，`--apply` 才备份并写盘，冲突中止不覆盖。旧的 `servers.json` 迁移脚本与自动凭据改写、受管凭据回收随之下线（[ADR-0004](./adr/0004-server-definitions-read-only.md)），运行代码不留兼容分支。
 _Avoid_: 兼容层、双写、旧格式支持
-
-**自动凭据改写（Auto credential rewrite）**:
-Space Pack 面板保存服务器定义时的行为：URL 敏感 query 参数（`token`/`apikey`/`key`/`secret` 等，分词口径同 URL 补迁脚本）、userinfo、URL 路径中敏感关键字后的段或看起来像密钥的段；env / headers 中**敏感名称或值看起来像密钥**的项（普通 `MODE=fast`、`Accept=application/json`、`X-Trace=trace-1` 保持明文）；stdio 的 `args` 中 `--token 值`、`--api-key=值`、`KEY=值` 与像密钥的裸值，以及 `command`/`cwd` 中像密钥的路径段。命中的明文经官方 `credentials` 服务自动写入 `.credentials.yaml` 的 `refs`，并把配置替换为 `${credential:REF}` 模板（`MCP_<SERVER>_<FIELD>_<KEY>`）；返回值只列引用名与动作（新增 / 更新 / 复用），不回显值，保存后表单回填模板并提示。空值与已有模板保持原样。基础引用名已被别的值占用时追加 `_2`、`_3`…；当前服务器已引用的基础名（轮换 token）原地更新；同值复用不重写。先写凭据、后写官方 Settings，后者失败则回滚本次凭据改动。官方设置页直接编辑不经过此路径。
-_Avoid_: 明文保存、手工引用、拒绝明文
-
-**受管凭据（Managed credential）**:
-由自动凭据改写生成、按服务器登记在 `state/space-pack/mcp/managed-credentials.json` 的引用名（只记名字，不记值）。用于回收 orphan：保存成功后若某个受管 ref 不再被任何官方 `servers` 配置的字符串引用，就 `unset` 并从登记移除；删除服务器时，旧配置里匹配 `MCP_<SERVER>_…` 的自动/迁移命名 ref 也会被认领后再判断。仍被任意其它服务器配置引用的不删；保存/删除失败不回收；`unset` 失败保留登记等下次重试。`unset` 只删除 provider 托管存储中的值，之后若存在环境变量回退由官方恢复生效。
-_Avoid_: 孤儿凭据、自动清理、refs 列表

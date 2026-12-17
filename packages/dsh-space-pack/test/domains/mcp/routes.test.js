@@ -5,10 +5,23 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 process.env['DSH_HOME'] = await mkdtemp(join(tmpdir(), 'dmp-routes-'))
-const { handleGlobal, handleApply, handleServers, parseCommands } = await import('../../../lib/domains/mcp/routes.js')
+const routes = await import('../../../lib/domains/mcp/routes.js')
+const { handleGlobal, handleWorkspace, handleApply, parseCommands } = routes
 const { packsPath, groupsPath, workspacesPath } = await import('../../../lib/domains/mcp/store.js')
 
-function fakeCtx({ userValue } = {}) {
+const SERVER_ROW = '@deepseek-ai/dsh-mcp-manager/server'
+
+function serverRow(serverName, config, { disabled = false } = {}) {
+  return {
+    entry: {
+      options: { id: `mcp-server-${serverName}`, name: SERVER_ROW, config: { serverName, ...config } },
+      disabled,
+    },
+    inserted: true,
+  }
+}
+
+function fakeCtx({ userValue, configRows = [], withConfigEditor = true, agents, extraViews = [] } = {}) {
   const state = {
     revision: 3,
     user: userValue ?? { github: { transport: 'stdio', command: 'npx', args: ['-y', 'gh'], cwd: '', toolLoading: 'on-demand', enabled: true } },
@@ -30,13 +43,19 @@ function fakeCtx({ userValue } = {}) {
     list: () => [
       { name: 'github', configured: true, status: { state: 'connected' } },
       { name: 'local', configured: true, status: { state: 'connected' } },
+      ...extraViews,
     ],
     restart: async (name) => { state.calls.push({ restart: name }) },
   }
+  const configEditor = { configuration: () => configRows }
   return {
     state,
     ctx: {
-      get: (name) => (name === 'mcpManager' ? manager : name === 'settings' ? settings : undefined),
+      get: (name) => (name === 'mcpManager' ? manager
+        : name === 'settings' ? settings
+          : name === 'configEditor' ? (withConfigEditor ? configEditor : undefined)
+            : name === 'agents' ? agents
+              : undefined),
       logger: { warn() {}, info() {} },
       label: 'dsh-mcp-pack',
     },
@@ -59,35 +78,115 @@ test('parseCommands：packRow 只接受 enabled；旧 mode/tools/description 拒
   }
 })
 
-test('global 视图：官方清单 × pack 默认全开；不可用时显式空视图', async () => {
+test('global 视图：官方清单 × pack 默认全开；不吐写字段/修订号；不可用时显式空视图', async () => {
   await resetPolicy()
-  const { ctx } = fakeCtx()
+  const { ctx, state } = fakeCtx()
   const view = await handleGlobal(ctx)
   assert.equal(view.ok, true)
   assert.equal(view.value.complete, true)
-  assert.equal(view.value.availability.ok, true)
-  assert.equal(view.value.availability.namespace, 'mcp-manager')
-  assert.equal(view.value.revision, 3)
+  assert.deepEqual(view.value.availability, { ok: true, reason: null, manager: true })
+  assert.equal('revision' in view.value, false)
+  assert.equal('settings' in view.value.availability, false)
+  assert.equal('namespace' in view.value.availability, false)
   assert.deepEqual(view.value.rows.map((r) => r.rowKey), ['server:github', 'server:local'])
   assert.equal(view.value.rows[0].open, true)
   assert.equal(view.value.rows[0].itemWorkspace, null)
   assert.equal(view.value.rows[0].toolLoading, 'on-demand')
-  assert.equal(view.value.rows[0].editable, true)
-  assert.equal(view.value.rows[1].editable, false)
+  assert.equal(view.value.rows[0].source, 'settings')
+  assert.equal(view.value.rows[0].configured, true)
+  assert.equal(view.value.rows[0].officialEnabled, true)
+  assert.equal(view.value.rows[0].config.command, 'npx')
+  assert.deepEqual(view.value.rows[0].status, { state: 'connected' })
+  assert.equal(view.value.rows[1].source, 'registered')
+  assert.equal(view.value.rows[1].toolLoading, null)
+  assert.equal(view.value.rows[1].config, null)
+  for (const row of view.value.rows) {
+    assert.equal('editable' in row, false)
+    assert.equal('removable' in row, false)
+  }
   assert.deepEqual(view.value.paths, { packs: packsPath(), groups: groupsPath(), workspaces: workspacesPath() })
   assert.equal('mode' in view.value.rows[0], false)
+  assert.equal(state.calls.length, 0, '读视图不写官方配置')
 
   const missing = await handleGlobal({ get: () => undefined, logger: { warn() {}, info() {} }, label: 'dsh-mcp-pack' })
   assert.equal(missing.ok, true)
   assert.equal(missing.value.availability.ok, false)
+  assert.equal(missing.value.availability.manager, false)
+  assert.deepEqual(Object.keys(missing.value.availability).sort(), ['manager', 'ok', 'reason'])
   assert.match(missing.value.availability.reason, /mcp-manager/)
+  assert.equal('revision' in missing.value, false)
   assert.equal(missing.value.complete, false)
   assert.deepEqual(missing.value.rows, [])
 })
 
+test('global 视图：停用服务器行不在 list() 也进名册，config 取自行配置且无写字段', async () => {
+  await resetPolicy()
+  const { ctx } = fakeCtx({
+    configRows: [
+      serverRow('alpha', { transport: 'streamable-http', url: 'https://alpha.test/mcp', toolLoading: 'on-demand' }, { disabled: true }),
+      serverRow('docs', { transport: 'stdio', command: 'node', args: ['docs.mjs'], env: { MODE: 'fast' } }),
+    ],
+    extraViews: [{ name: 'docs', configured: true, status: { state: 'connected' } }],
+  })
+  const view = await handleGlobal(ctx)
+  assert.equal(view.ok, true)
+  assert.deepEqual(view.value.rows.map((r) => r.serverName), ['github', 'local', 'docs', 'alpha'])
+  const alpha = view.value.rows.find((r) => r.serverName === 'alpha')
+  assert.equal(alpha.rowKey, 'server:alpha')
+  assert.equal(alpha.source, 'registered')
+  assert.equal(alpha.configured, false)
+  assert.equal(alpha.officialEnabled, false)
+  assert.equal(alpha.status, null)
+  assert.equal(alpha.toolLoading, 'on-demand')
+  assert.equal(alpha.transport, 'streamable-http')
+  assert.equal(alpha.definition, 'https://alpha.test/mcp')
+  assert.equal(alpha.config.url, 'https://alpha.test/mcp')
+  assert.equal(alpha.config.enabled, false)
+  assert.equal(alpha.open, true, '停用行仍参与名册与策略求值')
+  const docs = view.value.rows.find((r) => r.serverName === 'docs')
+  assert.equal(docs.source, 'registered')
+  assert.equal(docs.configured, true)
+  assert.equal(docs.officialEnabled, true)
+  assert.equal(docs.config.command, 'node')
+  assert.deepEqual(docs.config.env, { MODE: 'fast' })
+  assert.equal(docs.toolLoading, 'eager')
+  for (const row of view.value.rows) {
+    assert.equal('editable' in row, false)
+    assert.equal('removable' in row, false)
+  }
+})
+
+test('workspace 视图：新形状同样只有 ok/reason/manager 且无 revision', async () => {
+  await resetPolicy()
+  const { ctx } = fakeCtx({
+    configRows: [serverRow('alpha', { transport: 'stdio', command: 'x', args: [] }, { disabled: true })],
+    agents: {
+      get: (id) => (id === 'sess-1' ? { id: 'sess-1', session: { header: { cwd: 'D:/proj' } } } : undefined),
+    },
+  })
+  const view = await handleWorkspace(ctx, { sessionId: 'sess-1' })
+  assert.equal(view.ok, true)
+  assert.equal(view.value.live, true)
+  assert.equal(view.value.cwd, 'D:/proj')
+  assert.deepEqual(view.value.availability, { ok: true, reason: null, manager: true })
+  assert.equal('revision' in view.value, false)
+  assert.equal(view.value.complete, true)
+  assert.deepEqual(view.value.rows.map((r) => r.rowKey), ['server:github', 'server:local', 'server:alpha'])
+  assert.equal(view.value.rows[2].source, 'registered')
+  assert.equal(view.value.rows[2].status, null)
+  assert.equal('editable' in view.value.rows[0], false)
+
+  const bad = await handleWorkspace(ctx, null)
+  assert.equal(bad.ok, false)
+  assert.equal(bad.error.code, 'bad-request')
+  const unknown = await handleWorkspace(ctx, { sessionId: 'missing' })
+  assert.equal(unknown.ok, false)
+  assert.equal(unknown.error.code, 'unknown-session')
+})
+
 test('/apply：试算只改响应不改磁盘；真写落盘只留 enabled', async () => {
   await resetPolicy()
-  const { ctx } = fakeCtx()
+  const { ctx, state } = fakeCtx()
   let after = 0
   const hooks = { afterWrite: async () => { after += 1 } }
   const commands = [{ op: 'packRow', packId: 'default', rowKey: 'server:github', patch: { enabled: false } }]
@@ -109,6 +208,7 @@ test('/apply：试算只改响应不改磁盘；真写落盘只留 enabled', asy
   assert.ok(!text.includes('mode'))
   assert.ok(!text.includes('tools'))
   assert.ok(!text.includes('description'))
+  assert.equal(state.calls.length, 0, '/apply 只写策略文件，不写官方配置')
 })
 
 test('打包操作：复制只带 enabled，绑定与分组可用', async () => {
@@ -145,34 +245,43 @@ test('残留键：官方清单里已不存在的行与分组归属被报出', as
   await resetPolicy()
 })
 
-test('/servers：save/patch/remove/restart 都走官方接口并触发 afterWrite', async () => {
-  const user = { github: { transport: 'stdio', command: 'npx', args: ['-y', 'gh'], cwd: '', toolLoading: 'on-demand', enabled: true } }
-  const { ctx, state } = fakeCtx({ userValue: user })
-  let after = 0
-  const hooks = { afterWrite: async () => { after += 1 } }
-  const saved = await handleServers(ctx, { op: 'save', name: 'github', def: { transport: 'stdio', command: 'npx', args: ['-y', 'gh2'], env: { A: '${credential:X}' } }, toolLoading: 'on-demand', expectedRevision: 3 }, hooks)
-  assert.equal(saved.ok, true)
-  assert.equal(saved.value.revision, 4)
-  assert.equal(state.calls.at(-1).expected, 3)
-  assert.deepEqual(state.calls.at(-1).ops[0].value.args, ['-y', 'gh2'])
+test('/servers 不再导出也不再注册：index.apply 只注册四条既有路由，diag 无 timings', async () => {
+  assert.equal('handleServers' in routes, false)
+  const { apply } = await import('../../../lib/domains/mcp/index.js')
+  const specs = []
+  const disposers = []
+  const ctx = {
+    get(name) {
+      if (name === 'connection') return { fetch: { register(spec) { specs.push(spec); return () => {} } } }
+      return undefined
+    },
+    inject(_names, callback) { callback(); return () => {} },
+    effect(callback) { disposers.push(callback()); return () => {} },
+    on() { return () => {} },
+    logger: { info() {}, warn() {} },
+  }
+  const app = apply(ctx)
+  assert.deepEqual(specs.map((spec) => spec.path).sort(), [
+    '/api/mcp-pack/apply', '/api/mcp-pack/diag', '/api/mcp-pack/global', '/api/mcp-pack/workspace',
+  ])
+  assert.equal(specs.some((spec) => spec.path === '/api/mcp-pack/servers'), false)
+  assert.ok(specs.every((spec) => spec.methods.length === 1 && spec.methods[0] === 'POST'))
 
-  const patched = await handleServers(ctx, { op: 'patch', name: 'github', patch: { officialEnabled: false, toolLoading: 'eager' } }, hooks)
-  assert.equal(patched.ok, true)
-  assert.equal(state.calls.at(-1).ops[0].value.enabled, false)
-
-  const restart = await handleServers(ctx, { op: 'restart', name: 'github' }, hooks)
-  assert.equal(restart.ok, true)
-  assert.deepEqual(state.calls.at(-1), { restart: 'github' })
-
-  const removed = await handleServers(ctx, { op: 'remove', name: 'github' }, hooks)
-  assert.equal(removed.ok, true)
-  assert.equal(state.calls.at(-1).ops[0].op, 'unset')
-  assert.equal(after, 4)
-
-  const bad = await handleServers(ctx, { op: 'bogus' }, hooks)
-  assert.equal(bad.ok, false)
-  assert.equal(bad.error.code, 'bad-request')
-  const noManager = await handleServers({ get: () => undefined, logger: { warn() {}, info() {} }, label: 'x' }, { op: 'save', name: 'a', def: { transport: 'stdio', command: 'x' } }, hooks)
-  assert.equal(noManager.ok, false)
-  assert.equal(noManager.error.code, 'bad-request')
+  const diagSpec = specs.find((spec) => spec.path === '/api/mcp-pack/diag')
+  const response = await diagSpec.fetch(new Request('http://test/api/mcp-pack/diag', { method: 'POST', body: '{}' }))
+  const envelope = await response.json()
+  assert.equal(envelope.ok, true)
+  assert.deepEqual(Object.keys(envelope.value).sort(), ['agents', 'availability', 'lastApplied', 'rows'])
+  assert.equal('timings' in envelope.value, false)
+  assert.deepEqual(Object.keys(envelope.value.availability).sort(), ['manager', 'ok', 'reason'])
+  assert.equal(envelope.value.availability.ok, false)
+  assert.equal(envelope.value.availability.manager, false)
+  assert.match(envelope.value.availability.reason, /mcp-manager/)
+  assert.equal(envelope.value.rows, 0)
+  assert.deepEqual(envelope.value.agents, [])
+  assert.equal(Array.isArray(envelope.value.lastApplied), true)
+  app.dispose()
+  for (const dispose of disposers) {
+    if (typeof dispose === 'function') dispose()
+  }
 })

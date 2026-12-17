@@ -99,7 +99,7 @@ _Avoid_: 条目、开关、节点
 _Avoid_: 孤儿、失效项、脏数据、无效配置
 
 **当前名册（Current roster）**:
-一次求值里「此刻真实存在的能力项」的集合：插件用当前 profile 装了的包名，skill 用宿主快照，MCP 用官方 `mcp-manager` 清单里的服务器。它只覆盖当前 profile，不跨 profile 汇总——别的 profile 装没装，对这里的开关没有决策价值。
+一次求值里「此刻真实存在的能力项」的集合：插件用当前 profile 装了的包名，skill 用宿主快照，MCP 用官方 `mcp-manager` 清单里的服务器加上官方配置里停用或未启动的**服务器行**。它只覆盖当前 profile，不跨 profile 汇总——别的 profile 装没装，对这里的开关没有决策价值。
 _Avoid_: 全量清单、可用项、已安装列表
 
 **一包一 entry**:

@@ -22,7 +22,7 @@ const S_EXTRA = () => ({
         padding: '10px 0',
         borderTop: '1px solid ' + T.border,
       },
-      /** 分包页的一行：行头常驻；服务器详情与编辑在「MCP」页展开。 */
+      /** 分包页的一行：行头常驻；服务器详情在「MCP」页只读展开。 */
       mono: { fontFamily: 'ui-monospace, monospace' },
       stat: {
         fontSize: '12px',
@@ -44,28 +44,4 @@ const S_EXTRA = () => ({
       lineBody: { display: 'grid', gap: '8px', padding: '2px 4px 10px 22px' },
       field: { display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' },
       fieldLabel: { flex: '0 0 84px', color: T.dim, fontSize: '12px' },
-      toolInput: {
-        flex: '1 1 320px',
-        minWidth: '180px',
-        padding: '5px 8px',
-        border: '1px solid ' + T.border,
-        borderRadius: '6px',
-        background: 'transparent',
-        color: T.text,
-        fontSize: '12px',
-      },
-      /** 环境变量 / 请求头：每行 KEY=VALUE 的多行输入。 */
-      multiInput: {
-        flex: '1 1 320px',
-        minWidth: '180px',
-        minHeight: '64px',
-        padding: '5px 8px',
-        border: '1px solid ' + T.border,
-        borderRadius: '6px',
-        background: 'transparent',
-        color: T.text,
-        fontSize: '12px',
-        fontFamily: 'ui-monospace, monospace',
-        resize: 'vertical',
-      },
 })

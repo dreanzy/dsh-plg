@@ -1,5 +1,4 @@
 import type { Envelope, ErrorCode } from '../../core/index.js'
-import { performance } from 'node:perf_hooks'
 import {
   packViews as corePackViews,
   resolveSession,
@@ -9,7 +8,7 @@ import {
   type SessionResolution,
 } from '../../core/index.js'
 import { effective, type EffectiveDiff } from './effective.js'
-import { OfficialError, patchServer, readOfficial, recordMcpTiming, removeServer, restartServer, saveServer, type CredentialChange, type GetService, type ServerDefInput, type TimingEntry } from './official.js'
+import { readOfficial, type GetService } from './official.js'
 import { defaultPackOf, rowEntryOf } from './policy.js'
 import { applyCommands, groupsPath, loadState, packsPath, previewCommands, workspacesPath, type PolicyState } from './store.js'
 import {
@@ -57,8 +56,6 @@ export interface AvailabilityView {
   readonly ok: boolean
   readonly reason: string | null
   readonly manager: boolean
-  readonly settings: boolean
-  readonly namespace: string | null
 }
 
 export interface RowsView {
@@ -84,8 +81,6 @@ export interface RowsView {
     readonly workspaces: string
   }
   readonly availability: AvailabilityView
-  /** 官方 Settings 命名空间当前修订号；没有时可空。 */
-  readonly revision: number | null
 }
 
 function readString(source: Record<string, unknown> | null, key: string): string | null {
@@ -181,10 +176,7 @@ async function buildView(
         ok: official.available,
         reason: official.reason,
         manager: official.managerAvailable,
-        settings: official.settingsAvailable,
-        namespace: official.namespace,
       },
-      revision: official.revision,
     },
   }
 }
@@ -263,90 +255,5 @@ export async function handleApply(
     return { ok: true, value: { ...view.value, warnings: [...new Set([...applied.warnings, ...view.value.warnings])] } }
   } catch (error) {
     return { ok: false, error: { code: 'internal', message: `读取策略失败：${String(error)}` } }
-  }
-}
-
-/** 官方服务器定义的写操作结果。 */
-export interface ServersWriteView {
-  readonly revision: number | null
-  /** `save` 时表单明文凭据自动写入/更新/复用的引用名。 */
-  readonly credentials?: readonly CredentialChange[]
-  /** `save` 后实际保存的模板化定义（不含明文），供面板回填输入框。 */
-  readonly fields?: ServerDefInput
-  /** 本次操作的分阶段耗时：handler 是官方定义处理，route 含 afterWrite（重算/诊断刷新）。 */
-  readonly timing?: { readonly handler?: TimingEntry; readonly route: TimingEntry }
-}
-
-/**
- * `POST api/mcp-pack/servers`：官方 mcp-manager 配置的增删改、全局开关与重启。
- * 定义写入走官方 Settings（带修订冲突检查）；策略开关仍走 `/apply`。
- */
-export async function handleServers(
-  ctx: RouteContext,
-  body: Record<string, unknown> | null,
-  hooks: { readonly afterWrite?: () => Promise<void> } = {},
-): Promise<Envelope<ServersWriteView>> {
-  const op = body === null ? null : readString(body, 'op')
-  if (op !== 'save' && op !== 'patch' && op !== 'remove' && op !== 'restart') {
-    return { ok: false, error: { code: 'bad-request', message: `不认识的 op：${String(op)}` } }
-  }
-  const routeStartedAt = performance.now()
-  const raw = (body ?? {}) as Record<string, unknown>
-  const serverName = typeof raw['name'] === 'string' ? raw['name'] : undefined
-  try {
-    let revision: number | null = null
-    let credentials: readonly CredentialChange[] | undefined
-    let fields: ServerDefInput | undefined
-    let handlerTiming: TimingEntry | undefined
-    if (op === 'save') {
-      const saved = await saveServer(ctx as unknown as GetService, raw)
-      revision = saved.revision
-      credentials = saved.credentials
-      fields = saved.fields
-      handlerTiming = saved.timing
-    } else if (op === 'patch') revision = await patchServer(ctx as unknown as GetService, raw)
-    else if (op === 'remove') {
-      const removed = await removeServer(ctx as unknown as GetService, raw)
-      revision = removed.revision
-      handlerTiming = removed.timing
-    }
-    else await restartServer(ctx as unknown as GetService, raw)
-    const handlerDone = performance.now()
-    if (hooks.afterWrite !== undefined) {
-      try {
-        await hooks.afterWrite()
-      } catch (error) {
-        ctx.logger.warn(`dsh-mcp-pack: 官方定义写入后刷新失败：${String(error)}`)
-      }
-    }
-    const routeDone = performance.now()
-    const routeTiming = recordMcpTiming(ctx as unknown as GetService, {
-      op: 'servers-route',
-      action: op,
-      ...(serverName === undefined ? {} : { server: serverName }),
-      ok: true,
-      totalMs: Math.round((routeDone - routeStartedAt) * 100) / 100,
-      stages: {
-        handlerMs: Math.round((handlerDone - routeStartedAt) * 100) / 100,
-        afterWriteMs: Math.round((routeDone - handlerDone) * 100) / 100,
-      },
-    })
-    const timing = { ...(handlerTiming === undefined ? {} : { handler: handlerTiming }), route: routeTiming }
-    return {
-      ok: true,
-      value: credentials === undefined ? { revision, timing } : { revision, credentials, fields, timing },
-    }
-  } catch (error) {
-    recordMcpTiming(ctx as unknown as GetService, {
-      op: 'servers-route',
-      action: op,
-      ...(serverName === undefined ? {} : { server: serverName }),
-      ok: false,
-      totalMs: Math.round((performance.now() - routeStartedAt) * 100) / 100,
-    })
-    if (error instanceof OfficialError) {
-      return { ok: false, error: { code: error.kind === 'bad-request' ? 'bad-request' : 'internal', message: error.message } }
-    }
-    return { ok: false, error: { code: 'internal', message: `官方服务器操作失败：${String(error)}` } }
   }
 }

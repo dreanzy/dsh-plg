@@ -193,19 +193,19 @@ importers:
       '@deepseek-ai/dsh-home-paths':
         specifier: ^0.3.0-rc.2
         version: 0.3.0-rc.2(@deepseek-ai/cordis@4.2.0)
+    devDependencies:
       '@modelcontextprotocol/sdk':
         specifier: ^1.32.2
         version: 1.32.2(zod@4.6.7)
-      zod:
-        specifier: ^4.6.7
-        version: 4.6.7
-    devDependencies:
       '@types/node':
         specifier: ^22.0.0
         version: 22.20.5
       typescript:
         specifier: ^5.0.0
         version: 5.9.3
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
 
 packages:
 

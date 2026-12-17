@@ -38,6 +38,8 @@ dsh plugin --profile <profile> add @dreanzy/dsh-space-pack
 
 **关闭的域仍然可以点开配置**，只是不生效：关掉的是生效面（提示词段、工具、拦截），不是配置面。
 
+MCP 页分两块：服务器清单只读展示官方定义与状态，服务器的新增、编辑、删除、停用和测试连接走官方「插件 → 连接器 → 自定义 MCP 服务器」页；工作区可见性策略（pack、三态开关、分组、工作区绑定）仍在 Space Pack 面板里可写。
+
 ## chip
 
 输入栏右侧只有一枚 chip，无边框；显示态按四域此刻的生效状态决定：
@@ -72,7 +74,15 @@ $DSH_HOME/cache/space-pack/plugin/     catalog.json
 $DSH_HOME/state/space-pack/logs/       skill-pack-diagnose.log
 ```
 
-MCP 域只在这里存 pack 策略。服务器定义、加载方式（`toolLoading`）与官方全局开关归官方 `mcp-manager`：写入 profile 的 `cordis.patch.yml` 中 `id: mcp-manager` 条目的 `servers`，面板读官方 `ctx.mcpManager` 清单；`${credential:REF}` 引用的值在 `$DSH_HOME/.credentials.yaml` 的 `refs`。在 Space Pack 面板新增或编辑服务器时，明文 key/token 可以直接填：URL 的敏感 query 参数、userinfo、敏感关键字后的路径段与看起来像密钥的路径段，env / headers 中敏感名称（如 `AUTHORIZATION`、`API_KEY`）或看起来像密钥的值，以及 stdio 的 `--token 值`、`--api-key=值`、`KEY=值` 参数与看起来像密钥的路径段，保存时经官方 `credentials` 服务自动写入 `.credentials.yaml` 的 `refs`，并把配置改写为 `${credential:REF}`（`MCP_<SERVER>_<FIELD>_<KEY>`）；普通值如 `MODE=fast`、`X-Trace: trace-1` 保持明文。保存响应回填模板，官方 Settings 写入失败时回滚本次凭据改动；删除服务器或移除字段/改参数名后，自动回收不再被任何服务器配置引用的自动生成凭据（`state/space-pack/mcp/managed-credentials.json` 只记录归属，不存值）。MCP 面板底部的运行期自检来自 `/api/mcp-pack/diag` 实时读取，不再写 `state/space-pack/mcp/diag.json`；该诊断里的 `timings` 是最近 40 次服务器定义操作的耗时日志（新→旧，`save-server`/`remove-server` 含 `precheck`/`planCredentials`/`writeCredentials`/`writeSettings`/`cleanupCredentials`/`readBack` 各阶段，`servers-route` 含 `handlerMs`/`afterWriteMs`），同时以 `dsh-mcp-pack timing {...}` 写入宿主 info 日志，不含凭据值。旧 `servers.json` 与旧三档策略由一次性脚本 `scripts/migrate-mcp-to-official.mjs`、`scripts/migrate-mcp-url-secrets.mjs` 迁移。
+MCP 域只在这里存 pack 策略。服务器定义与增删改归官方连接器页（「插件 → 连接器 → 自定义 MCP 服务器」）：它管理 profile 里的**服务器行**（`@deepseek-ai/dsh-mcp-manager/server`，行 id `mcp-server-<服务器名>`，行自己的 `disabled` 是官方开关），写在 `cordis.patch.yml` 中。Space Pack 面板的服务器清单只读：名字与运行状态取自官方 `ctx.mcpManager.list()`，服务器行配置取自 `ctx.configEditor.configuration()`（含停用与未启动的行），旧 `servers` 字典条目的展示字段取自官方 `settings.describe()`；读不到 `configEditor` 时退化为只列 `mcpManager.list()` 的名字与状态。清单展示 transport、地址或命令、加载方式（`toolLoading`）与官方停用态；`eager` / `on-demand` 随行原样保留，Space Pack 不再代写（官方连接器表单没有该选项，新建服务器按官方默认 `eager`）。工作区可见性策略（pack、三态开关、分组、工作区绑定、界面项）仍在面板里可写。`${credential:REF}` 引用的值在 `$DSH_HOME/.credentials.yaml` 的 `refs`，由官方页或用户自己维护：Space Pack 不再自动改写明文凭据，也不再回收受管凭据，`state/space-pack/mcp/managed-credentials.json` 不再使用。MCP 面板底部的运行期自检来自 `/api/mcp-pack/diag` 实时读取，不写 `state/space-pack/mcp/diag.json`。
+
+现有 `mcp-manager` 的 `servers` 字典条目一次性迁到官方服务器行（`toolLoading` 与 `${credential:REF}` 模板原样保留）：
+
+```
+node scripts/migrate-mcp-to-server-rows.mjs --profile <name>
+```
+
+默认只出脱敏清单、不写盘；`--apply` 才备份并写盘，遇同名行或其他冲突中止、不覆盖。旧迁移脚本 `scripts/migrate-mcp-to-official.mjs`、`scripts/migrate-mcp-url-secrets.mjs` 已删除，`state/space-pack/mcp/managed-credentials.json` 随之下线。
 
 旧路径（`$DSH_HOME/packs/` 与 `$DSH_HOME/logs/` 下的旧插件日志）在插件启动时自动复制一次：
 只补新路径缺失的文件、校验字节、绝不覆盖已有新文件，全部完成后写

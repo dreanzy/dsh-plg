@@ -1,5 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { installHooks } from '../../../lib/domains/mcp/hooks.js'
 import { denyNamesFor, resourceServerArg, hasResourceProvider, isServerTool } from '../../../lib/domains/mcp/shield.js'
 import { resourceServersText, RESOURCE_SERVERS_SECTION } from '../../../lib/domains/mcp/resource-section.js'
@@ -65,6 +68,8 @@ test('shield 纯规则：deny 只取继承工具里真实存在的被禁服务�
   assert.equal(hasResourceProvider({ state: 'disabled' }), false)
   assert.equal(hasResourceProvider({ state: 'failed', reason: 'load' }), false)
   assert.equal(hasResourceProvider({ state: 'failed', reason: 'cleanup' }), false)
+  assert.equal(hasResourceProvider(null), false, '停用/未启动行没有 status，不算资源 provider')
+  assert.equal(hasResourceProvider(undefined), false)
 })
 
 test('资源名册段文本与官方格式一致；空集不输出', () => {
@@ -213,4 +218,52 @@ test('bootstrap 补已有 live agents，dispose 清理遮蔽', async () => {
   assert.equal(made.disposed.restrict, 1)
   assert.equal(hooks.scopeOf(agent), null)
   hooks.dispose()
+})
+
+test('停用/未启动的服务器行进入名册，但不冒认可用资源服务器', async () => {
+  const previousHome = process.env['DSH_HOME']
+  const home = mkdtempSync(join(tmpdir(), 'dmp-hooks-'))
+  process.env['DSH_HOME'] = home
+  try {
+    const { apply } = await import('../../../lib/domains/mcp/index.js')
+    const evented = eventContext()
+    const { agent, made } = fakeAgent('a1', 'D:/proj', ['mcp__alpha__search', 'list_mcp_resources', 'read_mcp_resource'])
+    const views = []
+    const services = {
+      agents: { list: () => [agent] },
+      mcpManager: { list: () => views },
+      settings: { describe: () => [{ ns: 'mcp-manager', value: { servers: {} }, schema: { servers: true, toolLoading: true } }] },
+      configEditor: {
+        configuration: () => [
+          { entry: { options: { id: 'mcp-server-alpha', name: '@deepseek-ai/dsh-mcp-manager/server', config: { serverName: 'alpha', transport: 'stdio', command: 'x', args: [] } }, disabled: true } },
+          { entry: { options: { id: 'mcp-server-beta', name: '@deepseek-ai/dsh-mcp-manager/server', config: { serverName: 'beta', transport: 'streamable-http', url: 'https://beta.test/mcp' } }, disabled: false } },
+        ],
+      },
+    }
+    const listeners = new Map()
+    const ctx = {
+      get: (key) => (key === 'connection' ? undefined : services[key]),
+      inject: (_names, callback) => { callback(); return () => {} },
+      effect: (callback) => { callback(); return () => {} },
+      on: (event, listener) => { listeners.set(event, listener); return () => listeners.delete(event) },
+      logger: { info() {}, warn: () => {} },
+    }
+    const app = apply(ctx)
+    for (let tries = 0; tries < 100 && made.sections.length === 0; tries += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    }
+    assert.equal(views.length, 0, '两台都不在 mcpManager.list() 里')
+    assert.deepEqual(made.sections.map((item) => item.name), ['mcp-resource-servers'])
+    const section = made.sections[0]
+    assert.equal(section.text(), '', '停用/未启动行不算可见资源服务器')
+    assert.equal(made.sections.some((item) => item.name.startsWith('mcp:')), false, '未挂载的行无需遮蔽说明段')
+    assert.deepEqual(made.restricts.at(-1), ['list_mcp_resources', 'read_mcp_resource'].sort())
+    assert.equal(made.guards.length, 1)
+    assert.equal(made.guards[0]({ name: 'mcp__alpha__search', arguments: {} }), undefined, '未挂载的停用行策略上仍开着，不触发遮蔽')
+    assert.equal(made.guards[0]({ name: 'list_mcp_resources', arguments: {} }), undefined)
+    app.dispose()
+  } finally {
+    if (previousHome === undefined) delete process.env['DSH_HOME']
+    else process.env['DSH_HOME'] = previousHome
+  }
 })

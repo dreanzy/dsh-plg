@@ -6,22 +6,21 @@ export interface McpRow {
   readonly transport: 'stdio' | 'streamable-http' | 'unknown'
   /** 人读摘要：stdio 给 command 与参数，http 给 url；未知时为空串。 */
   readonly definition: string
-  /** 来源：`settings` 可在官方设置里编辑；`registered` 是插件或独立行注册；`retained` 是已移除但清理未完成的记录。 */
+  /**
+   * 来源：`settings` 是官方 Settings 的 `servers` 字典条目；`registered` 是插件或官方服务器行
+   * `@deepseek-ai/dsh-mcp-manager/server` 注册（含停用/未启动的服务器行）；`retained` 是已移除但清理未完成的记录。
+   */
   readonly source: 'settings' | 'registered' | 'retained'
-  /** 官方 manager 视图的 `configured` 原值（含注册条目）。 */
+  /** 官方 manager 视图的 `configured` 原值（含注册条目）；停用/未启动、不在 list() 里的服务器行为 false。 */
   readonly configured: boolean
-  /** 是否经官方 Settings 的 `servers` 字典编辑。 */
-  readonly editable: boolean
-  /** 是否在官方 Settings 的用户层有条目，可经面板删除。 */
-  readonly removable: boolean
-  /** 官方每台服务器的全局启用意图 `servers.<name>.enabled`。 */
+  /** 官方全局启用意图：`servers` 字典条目取 `enabled`，服务器行取行自身 `disabled` 的取反。 */
   readonly officialEnabled: boolean
-  /** 官方每台服务器的加载方式 `toolLoading`；注册条目未知时为 null。 */
+  /** 官方每台服务器的加载方式 `toolLoading`，缺省按官方默认 `eager`；没有配置快照时为 null。 */
   readonly toolLoading: ToolLoading | null
-  /** 官方 manager 的实时状态原样对象（含 state）。 */
+  /** 官方 manager 的实时状态原样对象（含 state）；停用或未启动、不在 list() 里的服务器行为 null。 */
   readonly status: unknown
   readonly authorization?: unknown
-  /** 可编辑条目的官方配置快照（只含可展示字段）。 */
+  /** 官方配置的只读快照（只含可展示字段）。 */
   readonly config: unknown
 }
 

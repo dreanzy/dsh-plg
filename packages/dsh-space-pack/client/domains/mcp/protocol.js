@@ -1,11 +1,12 @@
     /**
 
-     * mcp 的协议层：五条路径、行模型（RowPolicy 只有 enabled）、以及它们的求值。
+     * mcp 的协议层：四条路径、行模型（RowPolicy 只有 enabled）、以及它们的求值。
 
      *
      * 覆盖共享的 `scripts/client-shared/panel-protocol.js`——mcp 的行是官方
-     * mcp-manager 的服务器（`server:<name>`）；加载方式 toolLoading 是官方每台
-     * 服务器的配置，不再存 pack。组件与展示逻辑仍来自 `panel-base.js`。
+     * mcp-manager 的服务器（`server:<name>`）；服务器定义、加载方式 toolLoading 与
+     * 官方停用态都归官方「插件 → 连接器 → 自定义 MCP 服务器」页，本域只读展示
+     * （ADR-0004）。组件与展示逻辑仍来自 `panel-base.js`。
      */
 
 
@@ -20,11 +21,10 @@
       workspace: '/api/mcp-pack/workspace',
       apply: '/api/mcp-pack/apply',
       diag: '/api/mcp-pack/diag',
-      servers: '/api/mcp-pack/servers',
     }
 
     /**
-     * 五条路由共用一套信封：{ ok: true, value } 或 { ok: false, error }。
+     * 四条路由共用一套信封：{ ok: true, value } 或 { ok: false, error }。
      * HTTP 状态恒为 200，所以判定只能看 ok 字段，不能看 response.ok。
      */
     async function post(path, body) {
@@ -67,8 +67,6 @@
         })
       },
       diag: () => post(PATHS.diag, {}),
-      // save / patch / remove / restart：body 原样透传给官方服务器路由，由 op 分派。
-      servers: (payload) => post(PATHS.servers, payload),
     }
 
 
@@ -167,11 +165,7 @@
       return 'unknown'
     }
 
-    /** 官方来源：只有 settings 条目经官方 Settings 的 servers 字典可编辑。 */
-    function isOwned(row) {
-      return Boolean(row) && row.editable === true
-    }
-
+    /** 官方来源只读标签；服务器定义写面在官方连接器页（ADR-0004）。 */
     function rowSourceOf(row) {
       const source = row && row.source
       if (source === 'settings') return '官方设置'
@@ -279,46 +273,4 @@
       const defaultGroup = packGroupOf(defaultPack, gid)
       if (defaultGroup !== null) return defaultGroup
       return true
-    }
-
-    /**
-     * 把 KEY=VALUE 的多行文本解析成字符串对象（env / headers 共用）。
-     *
-     * 空行跳过；每行必须有非空键与等号，否则抛出带行号的可读错误。值里可以再有等号。
-     * 用 defineProperty 赋值，`__proto__` 这类键不会改写原型。
-     */
-    function parseKeyValueText(text, label) {
-      const name = typeof label === 'string' && label !== '' ? label : '条目'
-      const out = {}
-      const lines = String(text === null || text === undefined ? '' : text).split(/\r?\n/)
-      for (let index = 0; index < lines.length; index += 1) {
-        const line = lines[index].trim()
-        if (line === '') continue
-        const at = line.indexOf('=')
-        if (at < 0) throw new Error(name + '第 ' + (index + 1) + ' 行缺少「=」，格式应为 KEY=VALUE')
-        const key = line.slice(0, at).trim()
-        if (key === '') throw new Error(name + '第 ' + (index + 1) + ' 行缺少键名，格式应为 KEY=VALUE')
-        const value = line.slice(at + 1).trim()
-        Object.defineProperty(out, key, { value: value, enumerable: true, writable: true, configurable: true })
-      }
-      return out
-    }
-
-    /** 把对象格式化成每行一项的 KEY=VALUE 文本，供表单回显。 */
-    function formatKeyValueText(value) {
-      if (value === null || value === undefined || typeof value !== 'object' || Array.isArray(value)) return ''
-      return Object.keys(value)
-        .map((key) => {
-          const item = value[key]
-          const text = typeof item === 'string' ? item : item === null || item === undefined ? '' : String(item)
-          return key + '=' + text
-        })
-        .join('\n')
-    }
-
-    /** 把视图的 revision 附到写请求上：只有拿到数字修订号才带 expectedRevision。 */
-    function withRevision(body, revision) {
-      return typeof revision === 'number' && Number.isFinite(revision)
-        ? { ...body, expectedRevision: revision }
-        : body
     }

@@ -130,15 +130,6 @@
 
 ## fragile
 
-### mcp-server-name-pattern
-
-- 包：`@deepseek-ai/dsh-mcp-client`
-- 依赖面：`serverName` 的约束 `SERVER_NAME_PATTERN = /^[A-Za-z0-9_-]{1,32}$/`（本地逐字复刻在 `packages/dsh-space-pack/src/domains/mcp/official.ts` 的 `SERVER_NAME_PATTERN`，用于面板入参校验）
-- 起始版本：0.2.2-rc.1（复刻）；0.3.0-rc.2 起入口不再导出该常量
-- 为什么：宿主对 `serverName` 的约束，超出即无法挂载；常量已不在入口，只能按上游源码比对
-- 判据：比对 `dsh-mcp-client/src/config.ts` 的 `SERVER_NAME_PATTERN` 字符集与长度
-- 退役：上游提供公开名校验入口后，改用入口并删除本条
-
 ### tools-getall-root-scope
 
 - 包：`@deepseek-ai/dsh-tools`
@@ -173,32 +164,32 @@
 ### mcp-manager-service-shape
 
 - 包：`@deepseek-ai/dsh-mcp-manager`
-- 依赖面：Host 服务 `ctx.mcpManager` 的 `list()` 返回 `{ name, configured, status, authorization? }`，`restart(name)` 重建实例；`ctx.get('mcpManager')` 为可选探测（未挂载返回空），不把官方包加入编译依赖
-- 位置：`packages/dsh-space-pack/src/domains/mcp/official.ts`（`managerOf` / `readOfficial` / `restartServer`）
-- 起始版本：0.3.0-rc.2（改为接官方 manager 后新增）
-- 为什么：面板的服务器名册、可编辑判断与状态全部来自该视图。服务名、方法签名或视图字段改名会表现为面板不可用或把所有条目当成未知；本地是鸭子类型调用，编译器不会提醒
-- 判据：比对 `dsh-mcp-manager/src/index.ts` 的 `list()`/`restart()` 与 `src/types.ts` 的 `McpManagedServerView`；跑 `test/domains/mcp/official.test.js` 的四类行用例
+- 依赖面：Host 服务 `ctx.mcpManager` 的 `list()` 返回 `{ name, configured, status, authorization? }`；只读，不再调用 `restart(name)`（ADR-0004 删掉面板重启）。`ctx.get('mcpManager')` 为可选探测（未挂载返回空），不把官方包加入编译依赖
+- 位置：`packages/dsh-space-pack/src/domains/mcp/official.ts`（`managerOf` / `readOfficial`）
+- 起始版本：0.3.0-rc.2（改为接官方 manager 后新增）；0.3.0-rc.3（ADR-0004）起只读
+- 为什么：面板的服务器名册与运行状态来自该视图（停用与未启动的服务器行另经 `configEditor` 读，见下一条 `config-editor-server-rows`）。服务名、方法签名或视图字段改名会表现为面板不可用或把所有条目当成未知；本地是鸭子类型调用，编译器不会提醒
+- 判据：比对 `dsh-mcp-manager/src/index.ts` 的 `list()` 与 `src/types.ts` 的 `McpManagedServerView`；确认 `official.ts` 不再引用 `restart`；跑 `test/domains/mcp/official.test.js` 的 `list()` 条目与降级用例
 - 退役：把 `@deepseek-ai/dsh-mcp-manager` 加进依赖并直接用其公开类型/服务契约后，删除本条（仍保留运行时行为测试）
+
+### config-editor-server-rows
+
+- 包：`@deepseek-ai/dsh-mcp-manager`（服务器行插件 `@deepseek-ai/dsh-mcp-manager/server`）、`@deepseek-ai/dsh-config-editor`（`configEditor` 服务）；筛法参照 `@deepseek-ai/dsh-client-ui-connectors`
+- 依赖面：Host 可选服务 `ctx.get('configEditor').configuration()` 返回 `{ entry, inherited, override, inserted }[]`。本地按 `entry.options.name === '@deepseek-ai/dsh-mcp-manager/server'` 且 `entry.options.config` 是含非空字符串 `serverName` 的对象筛出服务器行，读 `entry.options.id`、`entry.options.config`（行 config：`serverName`、`transport`、`command`/`args`/`env`/`cwd` 或 `url`/`headers`、`toolLoading`、`oauth`/`reconnect` 等；行不接受 `enabled`）与 `entry.disabled` 判断停用；不读 `inherited`/`override`。`configuration()` 列活跃条目（含停用、未启动与启动失败的行），停用的行不在 `mcpManager.list()` 里，但仍须出现在只读清单与名册中。只读 RowView 中服务器行 `source: 'registered'`，在 `list()` 里的 `configured: true`、`status` 取官方状态；不在 `list()` 的 `configured: false`、`status: null`、`officialEnabled: !entry.disabled`。服务器行的 `config` 是展示字段键集（`transport`/`command`/`args`/`env`/`cwd`/`url`/`headers`/`toolLoading`）外加映射的 `enabled: officialEnabled`，不含 `serverName`。读不到 `configEditor` 或其 `configuration()` 抛错时退化为只用 `mcpManager.list()` 的名字与状态
+- 位置：`packages/dsh-space-pack/src/domains/mcp/official.ts`（`configEditorOf` / `readServerRows` / `readOfficial`）
+- 起始版本：0.3.0-rc.3（ADR-0004，2026-12-17）
+- 为什么：ADR-0004 把服务器定义归官方服务器行，Space Pack 只读展示要并入停用/未启动行，只能读组合配置。`configEditor` 没有公开的只读行类型；`configuration()` 只列 `entries()`（profile patch 可寻址、按 id 唯一的活跃条目），行是否停用看 `entry.disabled`。官方改方法名、返回形状、行的 `options.name`/`options.config` 形状，或停用行不再出现在 `entries()` 里时，停用行会从只读清单与名册里消失（策略键误判成残留键），或整份清单退化到只列 `mcpManager.list()`；本地是鸭子类型读取，编译器不会提醒
+- 判据：比对 `dsh-config-editor/src/index.ts` 的 `configuration()` 返回形状（`entry`/`inherited`/`override`/`inserted`）与 `entries()` 的过滤（`entry.parent.tree.ctx.fiber.entry?.id === 'include'`、`entry.options.id` 唯一）；比对 `dsh-client-ui-connectors/src/index.ts` 的 `SERVER_ROW` 常量、`readRows`（筛 `entry.options.name === SERVER_ROW`）与 `readRow`（读 `entry.options.config`、`entry.options.id`、`config.serverName`、`entry.disabled`）；比对 `dsh-mcp-manager/src/server-row.ts` 的 `Config`（`serverName` 必填、`enabled: z.never()`）与 `src/entry.ts` 的 `ServerEntrySchema`（`toolLoading` 默认 `eager`）；跑 `test/domains/mcp/official.test.js` 的服务器行用例（含停用行、读不到 `configEditor` 退化、旧 `servers` 字典条目）与隔离 e2e 的只读清单断言
+- 退役：官方在 `mcpManager.list()`（或公开的只读行视图）里直接给出含停用行的完整定义与状态后，改用该接口并删除本条与 `configEditor` 依赖
 
 ### mcp-settings-servers-shape
 
-- 包：`@deepseek-ai/dsh-mcp-manager`、`@deepseek-ai/dsh-settings`、`@deepseek-ai/dsh-credentials-local`
-- 依赖面：官方 `config.servers` 是 `mcp-manager` entry 的 volatile 字段；经 Host `ctx.settings.describe()` 发现命名空间（默认 id `mcp-manager`），用 `ctx.settings.mutate(ns, [{op:'set'|'unset', path:['servers', name,...]}], expectedRevision)` 写入；条目字段含 `transport/command/args/env/cwd/url/headers/enabled/toolLoading` 等；迁移脚本（`scripts/migrate-mcp-to-official.mjs` 处理 `env`/`headers`，`scripts/migrate-mcp-url-secrets.mjs` 补迁 URL query 敏感参数）直接写 `.credentials.yaml` 的 `refs`。官方 `mcp-manager` 对 `mcp-client` 开启 `expandTemplates: true`，`url`/`env`/`headers`/`command`/`args`/`cwd` 字符串中的 `${credential:REF}` 按 `refs` 值逐字替换；补迁的 URL 引用名为 `MCP_<SERVER>_URL_<PARAM>`，存储原始 URL 编码文本，不做 decode/re-encode，使展开后 URL 与原值逐字相同。面板保存时本地自动把 URL 敏感 query/userinfo/路径段、env/headers 的敏感名称或像密钥的值、stdio args 敏感参数与像密钥的路径段改写成 `${credential:REF}` 并写入官方凭据存储（见下一条 `mcp-credentials-service-shape`）；普通值（`MODE=fast`、`X-Trace=trace-1`）保留明文。官方设置页直接写 `cordis.patch.yml` 时不经过面板，不会自动改写
-- 位置：`packages/dsh-space-pack/src/domains/mcp/official.ts`（`findNamespace` / `saveServer` / `patchServer` / `removeServer`）、`scripts/migrate-mcp-to-official.mjs`、`scripts/migrate-mcp-url-secrets.mjs`
-- 起始版本：0.3.0-rc.2（改为经 Settings 写官方配置后新增）
-- 为什么：官方 manager 不提供写配置方法，配置写入只能借 Settings 的路径写与修订检查。命名空间 id、`volatile` 标记、`servers` 形状或凭据文件结构变化会让保存/迁移被拒或写错位置
-- 判据：确认 `mcp-manager/src/entry.ts` 的 `ServerEntrySchema` 字段与 `index.ts` 的 `Config.servers` 仍为 volatile；确认 `dsh-settings` 的 `describe/mutate` 签名与 `SettingsConflictError` 不变；确认本机安装里 mcp-manager 的 entry id（bundle 默认为 `mcp-manager`）；确认 `dsh-mcp-manager` 传给 `mcp-client` 的 `expandTemplates` 仍为 `true` 且 `mcp-client` 仍把 `url` 纳入模板字段、`TOKEN` 语法为 `${credential:[A-Za-z_][A-Za-z0-9_]*}`，`dsh-credentials-local` 仍只接受非空字符串 `refs` 且 POSIX 下要求 owner-only；跑 `official.test.js`（含自动凭据改写与回滚用例）、`migrate.test.js`、`migrate-url-secrets.test.js` 与隔离 e2e 的保存用例
-- 退役：官方 manager 提供直接写服务器配置的公开 API 后，改走该 API 并删除 Settings 依赖条目；迁移完成后迁移脚本与对应条目一并删除
-
-### mcp-credentials-service-shape
-
-- 包：`@deepseek-ai/dsh-credentials`、`@deepseek-ai/dsh-credentials-local`
-- 依赖面：Host 可选服务 `ctx.get('credentials')`（`CredentialProvider`）：`resolve(ref)` 返回 `{ value, source } | undefined`（store 优先、环境回退）、`describe(ref)` 返回 `{ configured, source?, writable?, masked? }`（`source: 'file'` 表示存在 provider 管理的可写值）、`set(ref, value)` 写入 `.credentials.yaml` 的 `refs` 并拒绝空字符串、`unset(ref)` 移除托管值恢复环境回退；ref 名须匹配 `^[A-Za-z_][A-Za-z0-9_]*$`。本地提供者负责文件锁与热重载
-- 位置：`packages/dsh-space-pack/src/domains/mcp/official.ts`（`credentialsOf`、`CredentialPlanner`、`looksLikeSecretValue`、`convertUrlToTemplates`、`convertArgsToTemplates`、`sweepManagedCredentials`、`saveServer` 的写入/回滚与 `removeServer` 的回收）；受管归属存 `state/space-pack/mcp/managed-credentials.json`；`dsh-space-pack` 未把 `@deepseek-ai/dsh-credentials` 列为依赖，使用鸭子类型调用
-- 起始版本：0.3.0-rc.2（面板保存自动把明文 key/token 写入凭据存储后新增）
-- 为什么：UI 保存服务器定义时明文自动写进 `refs` 并把官方配置改成模板；移除字段/改参数名/删服务器后又要 `unset` 不再引用的受管引用。服务名、方法签名、`source` 取值或 ref 语法变化会导致自动写入失败、冲突换名失效、失败回滚把原本来自环境的引用误写进 store（或该删未删），或回收误删仍被引用的凭据；凭据服务缺失时含明文的保存会显式报错
-- 判据：比对 `dsh-credentials/src/index.ts` 的 `CredentialProvider` 抽象方法签名与 `REF_PATTERN`；比对 `dsh-credentials-local` 的 `describe` 中 `'file'`/`'env'` 来源；确认 `ctx.get('credentials')` 在 web profile 可用、`set`/`unset` 后 `.credentials.yaml` 的 `refs` 即刻更新且 `resolve` 能读到；跑 `test/domains/mcp/official.test.js`（fake credentials：新增/复用/轮换/冲突/回滚/服务缺失/字段移除与删除服务器回收/仍被其它配置引用时保留）与隔离 e2e 的自动写入与删除回收用例（真实凭据服务，核对 `.credentials.yaml` 与 profile patch 无明文）
-- 退役：上游提供「保存服务器配置时声明并托管凭据」的公开 API 后，改走该 API，删除 `CredentialPlanner` 及本条（保留行为测试）
+- 包：`@deepseek-ai/dsh-mcp-manager`、`@deepseek-ai/dsh-settings`
+- 依赖面：只读。经 Host `ctx.get('settings').describe()` 发现命名空间（默认 id `mcp-manager`），读其 `value.servers` 字典：旧形态（`mcp-manager` entry 的 `servers` 字典）条目不在服务器行里，`mcpManager.list()` 只给名字与状态，其 transport、地址或命令、`toolLoading`、官方 `enabled` 等展示字段仍从该字典条目取；条目字段含 `transport/command/args/env/cwd/url/headers/enabled/toolLoading` 等。Space Pack 不再调用 `settings.mutate`，不写 `servers`，也不再自动改写或回收凭据。官方 `mcp-manager` 仍对 `mcp-client` 开启 `expandTemplates: true`，`${credential:REF}` 引用按 `.credentials.yaml` 的 `refs` 逐字替换（由官方页或用户维护，被引用的照常生效）
+- 位置：`packages/dsh-space-pack/src/domains/mcp/official.ts`（`settingsOf` / `findNamespace` / `readOfficial` 的只读读取）
+- 起始版本：0.3.0-rc.2（改为经 Settings 读写官方配置后新增）；0.3.0-rc.3（ADR-0004）起只读
+- 为什么：官方 manager 不提供读配置的方法，旧 `servers` 字典条目的展示字段只能从 Settings 描述里读。命名空间 id、`servers` 形状或脱敏行为变化会让旧条目配置显示为空或错位
+- 判据：确认 `mcp-manager/src/entry.ts` 的 `ServerEntrySchema` 字段与 `index.ts` 的 `Config.servers` 仍存在且 `describe()` 的 `value.servers` 仍是字典；确认 `dsh-settings` 的 `describe()` 签名不变；确认本机安装里 mcp-manager 的 entry id（bundle 默认为 `mcp-manager`）；确认 `dsh-mcp-manager` 传给 `mcp-client` 的 `expandTemplates` 仍为 `true`、`TOKEN` 语法为 `${credential:[A-Za-z_][A-Za-z0-9_]*}`；跑 `test/domains/mcp/official.test.js` 的旧字典条目只读展示用例与隔离 e2e 的只读清单断言
+- 退役：旧 `servers` 字典条目全部迁到服务器行（或官方在 `list()` 或公开接口里直接给出定义与状态）、本地不再读 `settings.describe()` 后，删除本条与 `settingsOf` / `findNamespace` 读取
 
 ### skills-register-cache-invalidation
 

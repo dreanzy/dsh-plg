@@ -1,5 +1,7 @@
 # dsh-mcp-manager 规格
 
+> **已过时（历史设计，2026-12-17 标注）**：本文件是 2026-11-05 的旧设计，已被 [ADR-0003](../../packages/dsh-space-pack/docs/mcp/adr/0003-use-official-on-demand-and-manager.md) 与 [ADR-0004](../../packages/dsh-space-pack/docs/mcp/adr/0004-server-definitions-read-only.md) 取代，不再作为契约。正文保留原样仅供追溯；当前术语与边界见 [MCP 术语表](../../packages/dsh-space-pack/docs/mcp/GLOSSARY.md)。
+
 状态：设计已冻结（2026-11-05）。来源：与用户逐条确认 Q1–Q15；调研见 `research/community-and-host.md` 与 `research/repo-patterns.md`。
 
 ## 1 目标与边界
