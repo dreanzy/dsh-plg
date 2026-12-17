@@ -10,9 +10,6 @@
   - [插件域](./packages/dsh-space-pack/docs/plugin/GLOSSARY.md): 按工作区停用插件（工具 + 提示词段）的领域词汇
 
 - [仓库全局](./GLOSSARY.md): DSH 装配语义、四个域共有的作用域词汇，以及仓库组织约定
-- [dsh-tui-opencode-usage](./packages/dsh-tui-opencode-usage/GLOSSARY.md): 在 dsh-tui 底栏常显 opencode-go 订阅用量的终端插件领域词汇（底栏字段、字段槽、用量窗口、峰谷档、重显、会话挂载）
-- [dsh-tui-web-gate](./packages/dsh-tui-web-gate/GLOSSARY.md): 在 dsh-tui 里按需打开本进程 Web GUI 的领域词汇（Web GUI 门、本进程 Web GUI、登录 URL、按需打开、宿主终端、宿主浏览器块、浏览器块通道、终端内打开、失败退化）
-
 - [dsh-session-cleanup](./packages/dsh-session-cleanup/GLOSSARY.md): 一条命令四个域的清理插件——会话（逐条删 / 空会话批量）、孤儿附件（扫描后直接删）、状态与设置；术语覆盖可删判据、提醒的三个面、设置与记账的分工（合并自旧的 dsh-attachment-cleanup 与 dsh-tui-session-cleanup）
 
 ## Relationships

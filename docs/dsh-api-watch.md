@@ -142,11 +142,11 @@
 ### tools-getall-root-scope
 
 - 包：`@deepseek-ai/dsh-tools`
-- 依赖面：`tools.getAll(scope?)` 只列所选根注册表的可见条目：native 根列全表，PTC 根只有 `run_code`，无公开 API 列 PTC 绑定；`restrict({ deny })` 接受尚无来源提供的名字（0.3.0-rc.2 起不校验未知名）且只隐藏继承工具；`guard(fn)` 在调用作用域注册执行前拒绝，返回精确 disposer，覆盖自身作用域工具
+- 依赖面：`tools.getAll(scope?)` 只列所选根注册表的可见条目：native 根列全表（例外：配置 `dsh-tool-registry-native` 的 `Config.allow` 后只暴露白名单内工具；0.3.0-rc.3 起内置 `chat` 预设 `allow: [web_search, web_fetch]`），PTC 根只有 `run_code`，无公开 API 列 PTC 绑定；`restrict({ deny })` 接受尚无来源提供的名字（0.3.0-rc.2 起不校验未知名）且只隐藏继承工具；`guard(fn)` 在调用作用域注册执行前拒绝，返回精确 disposer，覆盖自身作用域工具
 - 位置：`packages/dsh-space-pack/src/domains/mcp/hooks.ts`（`inheritedToolNames` / `denyNamesFor`）、`src/domains/plugin/hooks.ts`、`src/domains/plugin/routes.ts`
 - 起始版本：0.3.0-rc.2
 - 为什么：两域的遮蔽都不再依赖带 scope 的 `getAll(agent)` 列工具名（见 [ADR-0041](./adr/0041-plugin-shield-cold-catalog-and-ptc-root.md)）：插件域在 PTC 根下按完整目录里停用包的声明名/唯一候选名直接 deny（2026-12-15 实测 ptc 会话停用 `dsh-tool-jobs` 后 `run_code` 的 `tools` 不再含 `job_*`）；MCP 域用不带 scope 的 `getAll()` 列继承层里实际存在的 `mcp__*` 名字，只对真实存在的名字发 `restrict({ deny })`；同名资源工具也按该表遮。已加载到 agent 自身 scope 的工具不在此表，由 `tools.guard` 实时拒绝。带 scope 的视图在 PTC 根只返回 `run_code`、在 native 根会被自己的限制清空，都不能用来算 deny。
-- 判据：确认 `dsh-tools` 的 `get(name, scope?)` / `getAll(scope?)` 仍公开且返回 ToolDefinition；确认 PTC 根下 `getAll(agent)` 只有 `run_code`、`getAll()`（unscoped）仍列全局层工具；确认 `restrict({ deny })` 仍接受目录里声明、当前不可见的名字，`guard(fn)` 仍返回 disposer 且拒绝自身作用域同名工具；跑 `test/domains/plugin/hooks.test.js` 的 PTC、自身作用域工具与 guard 失败用例及 `test/domains/mcp/hooks.test.js` 的遮蔽用例
+- 判据：确认 `dsh-tools` 的 `get(name, scope?)` / `getAll(scope?)` 仍公开且返回 ToolDefinition；确认 PTC 根下 `getAll(agent)` 只有 `run_code`、`getAll()`（unscoped）仍列全局层工具（配置 `allow` 的 native 根只列白名单内工具，`chat` 预设见 `packages/bundle/web-app/presets/chat.patch.yml` 的 `tool-registry-native.allow`）；确认 `restrict({ deny })` 仍接受目录里声明、当前不可见的名字，`guard(fn)` 仍返回 disposer 且拒绝自身作用域同名工具；跑 `test/domains/plugin/hooks.test.js` 的 PTC、自身作用域工具与 guard 失败用例及 `test/domains/mcp/hooks.test.js` 的遮蔽用例
 - 退役：上游提供列出全部作用域工具（含 PTC 绑定）的公开 API 后，改用该 API 并删除本条
 
 
@@ -251,16 +251,6 @@
 - 退役：宿主提供「当前前台会话」的查询服务（`agents` 上可现取，而不是事件）——那时本条删除，改为每次检索现取
 - 备注（2026-12-11）：**未做运行期打点验证**。类型与 client 侧派发代码都在，但没在真实 TUI 里确认过一次切换会派发。不派发时退回「只靠 `/sp` 校准」：功能仍成立，只是切到新工作区后要先执行一次命令。同日的实测：删掉 `agent/created` 监听、只留本事件时，重启后第一次 `/sp` 的候选为空（`apply` 与 `inject(['agents'])` 回调跑的时候还没有会话，首个会话也不是一次「切换」）。所以 `agent/created` 仍留着，只做冷启动填充——见 `bindCommand.ts` 的 `agentCreated`。
 
-### tui-status-field-ownership
-
-- 包：`@deepseek-harness-tui/dsh-tui`
-- 依赖面：`tuiStatus.setField` 只在**调用 activation 自己的上下文**里被接受。宿主走 `requirePluginCaller` → `assertLiveContext` 检查 `AsyncLocalStorage` 里的 activation token；会话事件派发期间栈上是**事件源**的 token，插件监听器里的写入被判 `stale activation`——不抛错，只在宿主 logger 留一行 warn 并返回空 disposer。落笔因此只能在插件上下文里做（`ctx.effect` 里创建的定时器、取数的异步续体）
-- 位置：`packages/dsh-tui-opencode-usage/src/index.ts`（`dirty` / `write` / `FLUSH_MS`；决定见 [ADR 0038](./adr/0038-footer-write-from-plugin-context.md)）
-- 起始版本：0.20.2
-- 为什么：这依赖的是宿主的实现细节，不是契约文档里的承诺。表现是"底栏要等下一次轮询才出现"，而插件自己的日志显示 `render visible=true` 已发出——同一份代码从定时器里调用就成功、从事件回调里调用就被拒，最容易误判成"投影没就绪"
-- 判据：`OPENCODE_USAGE_DEBUG=<文件>` 复现"切到新工作区"，看日志里的 `write text=… landed=true`，并比对 `~/.dsh-tui/effect-ledger.jsonl` 是否出现对应的 `status-field` 记录；两处不一致即为被拒（`landed=false`）
-- 退役：宿主文档化"任何上下文都能写"，或提供不检查 activation 上下文的写入面；那时删掉标脏与落笔定时器，直接写
-
 ### tui-status-setfield-budget
 
 - 包：`@deepseek-harness-tui/dsh-tui`
@@ -268,7 +258,7 @@
   1. **方法签名**（`status.d.ts:213`）：`setField(key: string, text: string | number | boolean | undefined, options?: TuiStatusFieldOptions, identity?: Context): () => void`。`text` 传 `undefined` 或空文本是清除，`identity` 省略记 `undeclared`，返回值是按 token 判定的 disposer（本插件不用它，清除走 effect 清理）。参数增删是 `TypeError`。
   2. **`TuiStatusFieldOptions` 的字段名**：本插件传 `slot` / `tone` / `maxCells` / `detail`；宿主另有 `minColumns` / `onClick`。这个对象是可选参数，**字段改名或写错不会报错**，宿主按默认值渲染——静默失准。
   3. **六个上限常量**（0.21.3 实际引擎 `lib/bundle/chunks/chunk-3XVJI2A4.js:1021-1030`，源码注释 `// src/dsh-adapter/status.ts`；旧布局的独立 `status.js` 已不在引擎包内）：`TEXT_CELLS 200` / `MAX_FIELDS 6` / `MAX_FIELDS_PER_OWNER 2` / `FIELD_CELLS_DEFAULT 16` / `FIELD_CELLS_MAX 32` / `FIELD_DETAIL_CELLS 160`。超字段数（6 或每插件 2）是**整次调用被拒**，只留一行 warn；`maxCells` 超 32 被 `Math.min` 夹到 32；文本与 `detail` 超限被截断。另外宿主在**相邻插件字段之间硬插 ` · `**（`FieldLine`，不可配置），所以本插件只用一个字段把整串拼好。
-- 位置：`packages/dsh-tui-opencode-usage/src/index.ts`（`write`、effect 清理、`FIELD_CELLS`、`inject`）、`packages/dsh-session-cleanup/src/status-field.ts`（运行时 inject + 双路取值）
+- 位置：`packages/dsh-session-cleanup/src/status-field.ts`（运行时 inject + 双路取值）
 - 起始版本：0.20.2
 - 为什么：整个底栏只有这一个外部依赖，而它是最安静的一类——上限被拒只留一行 warn，签名一变整个 TUI 起不来
 - 判据：从实际运行的 `dsh-tui` 引擎读 `lib/types/dsh-adapter/status.d.ts` 的 `TuiStatusRuntime.setField` 签名与 `TuiStatusFieldOptions` 字段集；从 `lib/bundle` 中 `// src/dsh-adapter/status.ts` 代码块（0.21.3 为 `lib/bundle/chunks/chunk-3XVJI2A4.js:1021-1030`）确认 `TEXT_CELLS === 200`、`MAX_FIELDS === 6`、`MAX_FIELDS_PER_OWNER === 2`、`FIELD_CELLS_DEFAULT === 16`、`FIELD_CELLS_MAX === 32`、`FIELD_DETAIL_CELLS === 160`；复跑 `DSH_TUI_HOME=<dsh-tui> node --test test/admission.test.js`（未设 `DSH_TUI_HOME` 时整条 skip，看到 skip 不等于通过）
@@ -312,78 +302,17 @@
 - 上游在哪查：npm `@deepseek-ai/dsh-client-connection` 的 dist-tag；形状以 `dsh-client-connection/lib/types` 为准
 - 退役：宿主导出路由注册的公开类型，本插件改为 import 类型约束
 
-### tui-session-projection-model-selection
-
-- 包：`@deepseek-ai/dsh-session-projection` / `@deepseek-ai/dsh-agent` / `@deepseek-ai/dsh-session`（**不含 dsh-tui**：`sessionProjections` 是官方服务，在 `dsh-session-projection/src/index.ts:32` 声明）
-- 依赖面：用 `ctx.sessionProjections.getProjections(session, ['modelSelection']).values` 与 `onChanged` 读 **wire view** `{ lastUsed, next }`（内部 state 是 `{ lastUsed, pending }`；`snapshot` 已弃用）；**投影优先，Agent 的 `model.current()` 只兜底**（见 [ADR 0032](./adr/0032-model-selection-projection-first.md)）；**不用**默认模型，读不到就不显示；当前会话靠 `ctx.sessions.list()` 的进入顺序与 `~/.dsh-tui/session-mounts.json` 认定；子代理用 `session.header.parentSession` 区分
-- 位置：`packages/dsh-tui-opencode-usage/src/index.ts`（`fromProjection` / `fromAgents` / `syncSession`）、`packages/dsh-tui-opencode-usage/src/mounts.ts`
-- 起始版本：0.2.2-rc.5
-- 为什么：`dsh-tui` 的 16 个 `ctx.tui*` 里没有模型服务，插件只能借 DSH 核心的投影与 Agent 路由。投影一旦不再随切换更新，就会退化成 Agent 兜底，而 Agent 的 live 路由在切 provider 后可能滞后——表现是"切到 opencode-go 后底栏一直空白"，不报错；`OPENCODE_USAGE_DEBUG=<文件>` 是唯一探针
-- 判据：确认 `dsh-agent` 的 `modelSelection` 投影 **wire view** 仍为 `{ lastUsed, next }`（内部 state 为 `{ lastUsed, pending }`；读取走 `getProjections(...).values`，不是内部 `stateOf`），且切换模型会写 `model/selection` 事件；`dsh-agent` 的 Agent 仍暴露 `model.current()`；`dsh-session` 的 `list()` 仍返回进入顺序（0.3.0-rc.2 起 `sessions` 服务由 `dsh-session-store` 提供）
-- 退役：`dsh-tui` 公开"当前会话的模型"读取面后，改用它并删除本条
-
-### opencode-go-usage-endpoint
-
-- 包：外部（`opencode.ai`，非 `@deepseek-ai/*`）
-- 依赖面：`GET /inference/go/v1/usage` 返回 `{ usage: { rolling, weekly, monthly } }`，每项 `{ percent: 0-100, resetsAt, status }`；`GET /inference/go/v1/models` 的 `cost.multipliers[].when` 决定峰谷档
-- 位置：`packages/dsh-tui-opencode-usage/src/index.ts:34`、`:35`；解析在 `packages/dsh-tui-opencode-usage/src/usage.ts` 与 `packages/dsh-tui-opencode-usage/src/peak.ts`
-- 起始版本：2026-12-04 实测（`percent` 为整数，rolling/weekly/monthly 各一）
-- 为什么：订阅服务的私有接口，没有任何兼容承诺。窗口改名、`percent` 改成小数或字符串、`multipliers` 换形状，表现都是"字段消失"或"峰谷档恒为 off"——不报错
-- 判据：`node .tmp/opencode-usage/probe-usage.mjs` 看三个窗口仍带 `percent/status/resetsAt`；`curl https://opencode.ai/inference/go/v1/models` 看 `cost.multipliers` 仍在
-- 退役：opencode 发布带版本的公开用量 API 后，改为按该 API 实现并删除本条
-
-### web-gui-open-services
-
-- 包：`@deepseek-ai/dsh-host-webserver` + `@deepseek-ai/dsh-web-app` + `@deepseek-ai/dsh-host-authentication-token`
-- 依赖面：`ctx.webServer.getOrigin()`、`ctx.webApp.getAdvertisedUrl()`、`ctx.emit(server, 'webserver/entry-url', base, entries)`（认证插件贡献带 token 的入口 URL）；旧宿主回退 `connection.authenticatedUrl(base)`（0.3.0-rc.2 已删）
-- 位置：`packages/dsh-tui-web-gate/src/index.ts`（`resolveTarget`）
-- 起始版本：0.2.2-rc.5（0.3.0-rc.2 改走 `webserver/entry-url`）
-- 为什么：`/open-web` 的整个价值就是「现取端口 + 现拼 token」。插件用 `ctx.get()` 结构式取服务、没有 import 宿主类型，所以任一方法改名或改签名都不会编译报错，只会让命令返回「拼登录 URL 失败」或「没启用 web 服务」——一句看不出根因的中文。
-- 判据：`packages/dsh-tui-web-gate/test/open-web.test.js` 断言 entry-url 带 `?token=`、advertised URL 作 base、无贡献回退裸地址；同时 grep 宿主 `dsh-host-webserver/src/index.ts` 的 `getOrigin`、`dsh-web-app/src/index.ts` 的 `getAdvertisedUrl`、`dsh-host-authentication-token/src/index.ts` 的 `webserver/entry-url` 仍在
-- 退役：上游提供「打开本进程 Web GUI」的公开命令或服务端点后，改为调用它并删除本条
-
-### tern-ctl-browser-open
-
-- 包：外部（Tern，`docs.stencil.so/tern`，非 `@deepseek-ai/*`）
-- 依赖面：`TERM_PROGRAM=tern` 判定宿主；`tern ctl browser open <URL>` 在 pane 内免端点、由 daemon 转给「显示该 pane 的窗口」，答复一行 JSON `{"ok":true}` / `{"ok":false,"error":"…"}`。转发目标是 daemon 挑的（焦点窗口显示该会话时优先，否则最近连接的），`ctl` 没有窗口参数，`--control` 端点只监听 `127.0.0.1`，所以插件侧无法指定窗口
-- 位置：`packages/dsh-tui-web-gate/src/index.ts`（`inTern`、`browserBlockCommand`、`parseBlockReply`）
-- 起始版本：Tern 0.9.x（2026-12 文档）
-- 为什么：`tern ctl` 与 `browser` 命令族是控制端点，面向脚本与自动化，无兼容承诺。改名或改答复形状不会报错，只会让 `/open-web` 静默退回系统浏览器——用户看到的是"Tern 里没打开"，看不出是上游变了
-- 判据：比对 [browser 脚本命令页](https://docs.stencil.so/tern/scripts/browser.html) 仍有 `browser open`，[handshake 页](https://docs.stencil.so/tern/protocol/handshake.html) 仍写 `TERM_PROGRAM=tern`；`packages/dsh-tui-web-gate/test/open-web.test.js` 断言 argv 与答复解析
-- 退役：Tern 给出「在 pane 内开浏览器块」的正式程序接口（协议、SDK 或 CLI 的稳定命令）后，改用它并删除本条
-
 ### dsh-tui-peer-freeze
 
 - 包：`@deepseek-harness-tui/dsh-tui` → `@deepseek-ai/dsh-agent` 等 40+ 个
 - 依赖面：`peerDependencies` 把每个 `@deepseek-ai/*` **逐个列举成精确版本**（形如 `^0.1.0-rc.6 || … || 0.2.2-rc.5`），不是 semver 区间
-- 位置：`packages/dsh-tui-opencode-usage/package.json`、`packages/dsh-tui-web-gate/package.json`（两者都**没有**声明 `dsh-tui` 的 peer；engines 已随 0.3.0-rc.2 升级加 dsh 与 node）
+- 位置：`packages/dsh-session-cleanup/package.json`、`packages/dsh-space-pack/package.json`（两者都**没有**声明 `dsh-tui` 的 peer；engines 已随 0.3.0-rc.2 升级加 dsh 与 node）
 - 起始版本：0.20.2（dsh-tui）/ 0.2.2-rc.5（dsh）
-- 为什么：这条决定「dsh 能不能升」。dsh 一升到 0.2.3，dsh-tui 0.20.2 的 peer 全断，而本仓库两个插件包没写这条约束——装机不报警，升级后才发现 TUI 起不来。它是升级可行性判据，比「dsh-tui 改了什么」更早
+- 为什么：这条决定「dsh 能不能升」。dsh 一升到 0.2.3，dsh-tui 0.20.2 的 peer 全断，而本仓库保留的 TUI 兼容插件包没写这条约束——装机不报警，升级后才发现 TUI 起不来。它是升级可行性判据，比「dsh-tui 改了什么」更早
 - 判据：读装机 `dsh-tui/package.json` 的 `peerDependencies`，对当前 dsh 版本的每个 `@deepseek-ai/dsh-*` 判是否落在 `||` 列举里；不在就是升级会断
 - 退役：上游把 `peerDependencies` 改成 semver 区间（如 `^0.2.2`），不再逐版本列举
 - 备注（2026-12-15 复核）：本机 dsh-tui 已升到 0.21.3；其 `peerDependencies` 对 `@deepseek-ai/dsh-*` 的 39 条逐项列举均含 `0.3.0-rc.2`（cordis `^4.0.1` 覆盖 4.2.0，schemastery `^3.18.1` 覆盖 3.20.0），DSH 0.3.0-rc.2 的 peer 阻塞已解除。条目保留：仍逐版本列举（退役条件未达），且两个插件包未声明 dsh-tui peer。旧备注「0.21.2 最高只到 0.3.0-rc.1」已被 0.21.3 取代。
-
-### tui-session-mounts
-
-- 包：`@deepseek-harness-tui/dsh-tui`（私有文件 `~/.dsh-tui/session-mounts.json`）
-- 依赖面：`{ version, owners: [{ pid, startedAt, sessionIds }] }`；插件按 `process.pid` 取本进程挂着的**会话集合**——它是 attached + parked 后台会话的并集，**没有顺序语义**，所以只用于「本进程是否还挂着它」与「只有一个挂载会话时的初值」，不能当成"屏幕上的那个会话"
-- 位置：`packages/dsh-tui-opencode-usage/src/mounts.ts`
-- 起始版本：0.20.2
-- 为什么：TUI 没向插件公开本进程挂着了哪些会话。`session-mounts.json` 只是集合，没有顺序语义，只能回答"还挂着吗"与单会话时的初值。它是私有文件，变了只表现为"退回启发式"，不报错
-- 判据：`/resume` 切一个会话后，`session-mounts.json` 里本进程 pid 的 `sessionIds` 包含它
-- 退役：`dsh-tui` 公开挂载账本的读取面（如导出 `readSessionOwners`）后，改用它并删除本条
-
-### tui-session-switched-notification
-
-- 包：`@deepseek-harness-tui/dsh-tui`
-- 依赖面：`tui/session-switched` 是 **fire-and-forget 通知**（`ctx.dispatchNotification`），载荷 `{ kind, sessionId, previousSessionId, cwd }`；它不在 `TUI_DECISION_EVENT_NAMES` 里，所以不需要 `session.switch.intercept` 授权就能 `ctx.on`
-- 位置：`packages/dsh-tui-opencode-usage/src/index.ts`（订阅）
-- 起始版本：0.20.2
-- 为什么：这是唯一能直接说"屏幕会话变了"的信号。名字与 `tui/session-switch`（决策事件，veto-only、需授权）只差时态，容易被混为一谈——把通知当成决策来订阅会永久 pending
-- 判据：`OPENCODE_USAGE_DEBUG=<文件>` 启动后看 `switch subscription via host:` 一行。实测 0.20.2：`ctx.get('tuiPluginHost', false)` 与 `ctx.tuiPluginHost` 都是 `undefined`（`host=false`），补的 `ctx.inject(['tuiPluginHost'])` 回调也从未触发，`session-switched` 日志 0 条。结论：该服务在第三方插件上下文里不可见，`/resume` 只能靠 `session/created` 与 `session/event`
-- 备注（2026-12-14）：上一条只对一半。启动日志显示 `ctx.inject(['tuiPluginHost'])` 的回调**会执行**、也确实拿到了 host（`dsh-tui-extensions` 另打了一行 `direct subscription … denied`）。真正拦下订阅的是身份：`subscribeDecision` 走 `requireComponentIdentity`，包根没有 `dsh-plugin.json` 就报 `ComponentIdentityError: the calling activation has no verified dsh-plugin.json Component identity`。补齐 manifest（`requires.contracts` 含 `tui.dsh/v1alpha1#DecisionEvents`）后应能订阅，属未验证的后续改动；当前切会话靠 `session/created` + `session/event` + 3 秒对账，落笔延迟已由 ADR 0038 压到 ≤120ms
-- 退役：存在更正式的"当前会话"读取面后，本条与挂载账本条目一起删
-
+- 备注（2026-12-17 复核）：本机未找到装机 dsh-tui 副本（全局 npm 根、profiles、pnpm 全局均无），降级用 npm 发布包 `@deepseek-harness-tui/dsh-tui@0.21.3` 静态核验：39 条 `@deepseek-ai/dsh-*` peer 最高 `0.3.0-rc.2`，无一条含 `0.3.0-rc.3`；cordis `^4.0.1` 覆盖 4.2.1、schemastery `^3.18.1` 覆盖 3.20.1。npm dist-tag latest=`0.21.3`、仓库最新 release `v0.21.3`。DSH 升到 rc.3 而 dsh-tui 仍为 0.21.3 时 peer 全断；旧备注「本机已升到 0.21.3」与本次实测冲突，按实测记录。`dsh-tui-opencode-usage`、`dsh-tui-web-gate`（未发布、private）已删除。
 
 ### tui-session-mounts-occupancy
 
@@ -450,10 +379,10 @@
 
 ### client-remote-llm-adapters-event
 
-- 包：`@deepseek-ai/dsh-api-gateway`（remote events）
+- 包：`@deepseek-ai/dsh-api-remotes`（remote events 转发 allowlist，`src/remote-events.ts:47`）+ `@deepseek-ai/dsh-api-gateway`（客户端 `ctx.remote.$on`，`src/client/index.ts:226-232`）+ `@deepseek-ai/dsh-llm`（事件声明，`src/types.ts:24`）
 - 依赖面：`llm/adapters-updated` 是 remote event，只经 `ctx.remote.$on(event, cb)` 下发（返回取消订阅函数）；本地 `ctx.on` 收不到
 - 位置：`packages/dsh-space-pack/client/domains/model/panel.js`（适配器变化订阅）
-- 起始版本：0.3.0-rc.2
+- 起始版本：0.3.0-rc.2；2026-12-17 复核 allowlist 与 `$on` 出处
 - 为什么：事件名或 `$on` 消失时模型目录不会随适配器增删刷新，只表现为下拉过期
 - 判据：`client-label.test.js` 的「模型目录走 remote.models.catalog，适配器变化经 remote.$on 触发重读」；真机新增/禁用 provider 后下拉自动更新
 - 退役：宿主提供可观察的模型目录订阅（`remote.models` 自带变更通知）后改用它并删除本条

@@ -571,64 +571,81 @@
         shell: { spaceChipOf, SpaceChip, CHIP_SWITCH_DOMAINS, readChipMuted },
       },
       apply(ctx) {
-        for (const [id, panel] of __DOMAINS) {
-          try {
-            if (typeof panel?.apply === 'function') panel.apply(ctx)
-          } catch (error) {
+        try {
+          for (const [id, panel] of __DOMAINS) {
             try {
-              console.error('[space-pack] ' + id + ' 面板挂载失败：', error)
-            } catch {
-              // console 也不可用时无计可施。
+              if (typeof panel?.apply === 'function') panel.apply(ctx)
+            } catch (error) {
+              try {
+                console.error('[space-pack] ' + id + ' 面板挂载失败：', error)
+              } catch {
+                // console 也不可用时无计可施。
+              }
             }
           }
-        }
 
-        // chip 与弹层：四域各自的那一份已摘掉，这里只注册一个入口。
-        try {
-          ctx.slots.inject('conversation.input.right', () =>
-            ctx.slots.register({ name: 'conversation.input.right', id: 'space-pack-chip', order: 40 }, SpaceChip),
-          )
-          ctx.slots.inject('shell.overlay', () =>
-            ctx.slots.register({ name: 'shell.overlay', id: 'space-pack-chip-modal', order: 40 }, SpaceChipOverlay),
-          )
-        } catch (error) {
+          // chip 与弹层：四域各自的那一份已摘掉，这里只注册一个入口。
           try {
-            console.error('[space-pack] chip 注册失败：', error)
-          } catch {
-            // 同上。
+            ctx.slots.inject('conversation.input.right', () =>
+              ctx.slots.register({ name: 'conversation.input.right', id: 'space-pack-chip', order: 40 }, SpaceChip),
+            )
+            ctx.slots.inject('shell.overlay', () =>
+              ctx.slots.register({ name: 'shell.overlay', id: 'space-pack-chip-modal', order: 40 }, SpaceChipOverlay),
+            )
+          } catch (error) {
+            try {
+              console.error('[space-pack] chip 注册失败：', error)
+            } catch {
+              // 同上。
+            }
           }
-        }
 
-        // 四域拿到的是同一个 `ctx`，那是外壳与它们之间唯一现成的通道——各域是独立 IIFE，
-        // 共享层传不过去。四域面板写盘成功（protocol 的 onWriteCommitted 钩子）与
-        // 设置页切换域开关后都调它：重读入口开关与四域摘要，chip 不用刷新页面即可更新。
-        ctx.__spacePack = { refreshChip: refreshChipNow }
-        // 装配时也读一次：插件重载后 chip 该显示哪几段，取决于盘上那三个开关。
-        void readChipMuted().then(setSpaceChipMuted, () => undefined)
-
-        // 设置页分区由外壳统一注册：四域各自的那一份已在 B2b 里摘掉。
-        try {
-          ctx.slots.inject('settings.section', () =>
-            ctx.slots.register({ name: 'settings.section', id: SPACE_SECTION_ID, order: 60, label: () => SPACE_TITLE }, SpaceSettings),
-          )
-        } catch (error) {
+          // 四域拿到的是同一个 `ctx`，那是外壳与它们之间唯一现成的通道——各域是独立 IIFE，
+          // 共享层传不过去。四域面板写盘成功（protocol 的 onWriteCommitted 钩子）与
+          // 设置页切换域开关后都调它：重读入口开关与四域摘要，chip 不用刷新页面即可更新。
+          // ctx 不可扩展或属性被拒时只丢刷新，不连坐后面几段注册与外层 apply。
           try {
-            console.error('[space-pack] 设置页分区注册失败：', error)
-          } catch {
-            // 同上。
+            ctx.__spacePack = { refreshChip: refreshChipNow }
+          } catch (error) {
+            try {
+              console.error('[space-pack] 登记外壳刷新通道失败：', error)
+            } catch {
+              // 同上。
+            }
           }
-        }
+          // 装配时也读一次：插件重载后 chip 该显示哪几段，取决于盘上那三个开关。
+          void readChipMuted().then(setSpaceChipMuted, () => undefined)
 
-        // 设置页侧栏标签的四宫格图标：`settings.section.icon` 按同名 id 匹配（见上游 SettingsRoot）。
-        try {
-          ctx.slots.inject('settings.section.icon', () =>
-            ctx.slots.register({ name: 'settings.section.icon', id: SPACE_SECTION_ID, order: 60 }, SpaceNavIcon),
-          )
+          // 设置页分区由外壳统一注册：四域各自的那一份已在 B2b 里摘掉。
+          try {
+            ctx.slots.inject('settings.section', () =>
+              ctx.slots.register({ name: 'settings.section', id: SPACE_SECTION_ID, order: 60, label: () => SPACE_TITLE }, SpaceSettings),
+            )
+          } catch (error) {
+            try {
+              console.error('[space-pack] 设置页分区注册失败：', error)
+            } catch {
+              // 同上。
+            }
+          }
+
+          // 设置页侧栏标签的四宫格图标：`settings.section.icon` 按同名 id 匹配（见上游 SettingsRoot）。
+          try {
+            ctx.slots.inject('settings.section.icon', () =>
+              ctx.slots.register({ name: 'settings.section.icon', id: SPACE_SECTION_ID, order: 60 }, SpaceNavIcon),
+            )
+          } catch (error) {
+            try {
+              console.error('[space-pack] 设置页图标注册失败：', error)
+            } catch {
+              // 同上。
+            }
+          }
         } catch (error) {
           try {
-            console.error('[space-pack] 设置页图标注册失败：', error)
+            console.error('[space-pack] 外壳挂载失败：', error)
           } catch {
-            // 同上。
+            // console 也不可用时无计可施。
           }
         }
       },

@@ -57,6 +57,31 @@ test('apply 在共用的 ctx 上挂 refreshChip', () => {
   )
 })
 
+test('apply 兜住通道登记失败：ctx 拒绝写 __spacePack 时不外抛且其余注册照常', () => {
+  const { apply } = loadClient(CLIENT)
+  const ctx = fakeCtx()
+  Object.defineProperty(ctx, '__spacePack', {
+    configurable: true,
+    set() {
+      throw new Error('ctx is not extensible')
+    },
+  })
+  const errors = []
+  const original = console.error
+  console.error = (...args) => errors.push(args.map((part) => String(part)).join(' '))
+  try {
+    assert.doesNotThrow(() => apply(ctx), 'apply 外抛会把 client entry 判 failed，整个 web boot 起不来')
+  } finally {
+    console.error = original
+  }
+  const channelErrors = errors.filter((line) => line.includes('[space-pack] 登记外壳刷新通道失败'))
+  assert.equal(channelErrors.length, 1, '通道登记失败只记一条日志')
+  assert.ok(
+    ctx.registrations.some((entry) => entry.options.name === 'settings.section'),
+    '通道登记失败后，设置页分区等其他注册仍应继续',
+  )
+})
+
 test('refreshChip 可调用且不抛（读不到三域视图时按「显示」处理）', async () => {
   const { apply } = loadClient(CLIENT)
   const ctx = fakeCtx()

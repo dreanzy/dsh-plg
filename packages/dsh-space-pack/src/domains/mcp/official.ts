@@ -13,8 +13,8 @@ import { spacePackPath } from '../../core/paths.js'
 /** 官方 manager 视图的最小形状（`McpManagedServerView`）。 */
 export interface OfficialManagerView {
   readonly name: string
-  readonly configured?: boolean
-  readonly status?: unknown
+  readonly configured: boolean
+  readonly status: unknown
   readonly authorization?: unknown
 }
 
