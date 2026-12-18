@@ -3,6 +3,9 @@ import assert from 'node:assert/strict'
 import { mkdtemp, readFile, writeFile, mkdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { loadPanel, walk } from '../../../../../scripts/test-helpers/panel.mjs'
+
+const CLIENT = new URL('../../../client/client.js', import.meta.url)
 
 process.env['DSH_HOME'] = await mkdtemp(join(tmpdir(), 'dmp-routes-'))
 const routes = await import('../../../lib/domains/mcp/routes.js')
@@ -284,4 +287,60 @@ test('/servers 不再导出也不再注册：index.apply 只注册四条既有�
   for (const dispose of disposers) {
     if (typeof dispose === 'function') dispose()
   }
+})
+
+test('残留键清理：面板「清理全部」生成的命令经 /apply 能把 stale 清空并落盘', async () => {
+  await mkdir(join(process.env.DSH_HOME, 'config', 'space-pack', 'mcp'), { recursive: true })
+  await writeFile(packsPath(), JSON.stringify({
+    version: 1,
+    ui: { showChip: true, defaultTab: 'groups' },
+    packs: {
+      default: { name: '默认', rows: { 'server:ghost-row': { enabled: false } } },
+      p1: { name: '工作', rows: { 'server:ghost-row': { enabled: true } }, groups: { 'g-host': true, 'g-ghost': false } },
+    },
+  }))
+  await writeFile(groupsPath(), JSON.stringify({
+    version: 1,
+    groups: [{ id: 'g-host', name: '保留' }],
+    assignments: { 'server:ghost-assign': 'g-host' },
+  }))
+  await writeFile(workspacesPath(), JSON.stringify({ version: 1, bindings: {} }))
+  const { ctx } = fakeCtx()
+  const before = await handleGlobal(ctx)
+  assert.equal(before.ok, true)
+  assert.deepEqual(
+    before.value.stale.map((entry) => entry.kind + ':' + entry.key),
+    ['group:g-ghost', 'assignment:server:ghost-assign', 'item:server:ghost-row'],
+  )
+
+  const { StaleKeys } = loadPanel(CLIENT).mcp
+  assert.equal(typeof StaleKeys, 'function', '缺少 StaleKeys 测试出口')
+  let cleared = null
+  const tree = StaleKeys({ entries: before.value.stale, onClear: (commands) => { cleared = commands } })
+  let clearAll = null
+  walk(tree, (node) => {
+    if (clearAll === null && node.type === 'button' && node.props.children === '清理全部 3 个') clearAll = node
+  })
+  assert.ok(clearAll, '缺少「清理全部」按钮')
+  clearAll.props.onClick()
+  // 命令数组来自 vm 里的客户端闭包，跨 realm 的原型不同；按 JSON 形状比较。
+  assert.deepEqual(JSON.parse(JSON.stringify(cleared)), [
+    { op: 'packGroup', packId: 'p1', groupId: 'g-ghost', value: null },
+    { op: 'assign', rowKey: 'server:ghost-assign', groupId: null },
+    { op: 'packRow', packId: 'default', rowKey: 'server:ghost-row', patch: { enabled: null } },
+    { op: 'packRow', packId: 'p1', rowKey: 'server:ghost-row', patch: { enabled: null } },
+  ])
+
+  const applied = await handleApply(ctx, { commands: cleared }, {})
+  assert.equal(applied.ok, true, applied.ok ? '' : applied.error.code + ': ' + applied.error.message)
+  assert.deepEqual(applied.value.stale, [])
+  assert.deepEqual((await handleGlobal(ctx)).value.stale, [])
+  const packsOnDisk = JSON.parse(await readFile(packsPath(), 'utf8'))
+  assert.deepEqual(packsOnDisk.packs.default.rows ?? {}, {})
+  assert.deepEqual(packsOnDisk.packs.p1.rows ?? {}, {})
+  assert.deepEqual(packsOnDisk.packs.p1.groups, { 'g-host': true })
+  const groupsOnDisk = JSON.parse(await readFile(groupsPath(), 'utf8'))
+  assert.deepEqual(groupsOnDisk.groups, [{ id: 'g-host', name: '保留' }])
+  assert.deepEqual(groupsOnDisk.assignments, {})
+  await resetPolicy()
 })

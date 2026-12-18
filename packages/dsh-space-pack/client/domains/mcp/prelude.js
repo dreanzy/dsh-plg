@@ -7,6 +7,25 @@
 /** 残留键里「能力项」这一类的名字：mcp 关的是一行服务器配置。 */
 const STALE_ITEM_LABEL = '服务器'
 
+/**
+ * 残留键的清理命令。
+ *
+ * mcp 的行已迁到官方服务器行：`packRow` 只认 `rowKey` + `patch.enabled`，
+ * 归属也只认 `rowKey`；不能沿用 `packItem` / `name` 的老形状。
+ */
+const STALE_CLEAR_COMMANDS = (entry) => {
+  if (entry.kind === 'assignment') return [{ op: 'assign', rowKey: entry.key, groupId: null }]
+  if (entry.kind === 'group') {
+    return (entry.packs || []).map((packId) => ({ op: 'packGroup', packId: packId, groupId: entry.key, value: null }))
+  }
+  return (entry.packs || []).map((packId) => ({
+    op: 'packRow',
+    packId: packId,
+    rowKey: entry.key,
+    patch: { enabled: null },
+  }))
+}
+
 /** `ui` 段里「显示官方项」的字段名。mcp 没有这个开关，但协议层拼默认 UI 时要这个键名。 */
 const SHOW_OFFICIAL_FIELD = 'showOfficialServers'
 

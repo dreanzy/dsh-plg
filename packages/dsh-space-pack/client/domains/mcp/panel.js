@@ -1901,6 +1901,7 @@
         RowEditor,
         RowLine,
         PendingBar,
+        StaleKeys,
         landingOf,
         rowKeyOf,
         rowNameOf,

@@ -636,8 +636,13 @@ const RANK_ORDER = {
       const entries = Array.isArray(props.entries) ? props.entries : []
       if (entries.length === 0) return null
 
-      /** 一个残留键对应的清理命令：按种类发不同的 op，键空间不同不能合并。 */
-      const commandsFor = (entry) => {
+      /**
+       * 一个残留键对应的清理命令：按种类发不同的 op，键空间不同不能合并。
+       *
+       * 默认是 `name` + `packItem` 的老形状；行的字段/op 已迁到 `rowKey` + `packRow`
+       * 的域（mcp）在 prelude 里声明 `STALE_CLEAR_COMMANDS` 覆盖，不能默认发老命令。
+       */
+      const commandsFor = typeof STALE_CLEAR_COMMANDS === 'function' ? STALE_CLEAR_COMMANDS : (entry) => {
         if (entry.kind === 'assignment') return [{ op: 'assign', name: entry.key, groupId: null }]
         if (entry.kind === 'group') {
           return (entry.packs || []).map((packId) => ({ op: 'packGroup', packId: packId, groupId: entry.key, value: null }))
